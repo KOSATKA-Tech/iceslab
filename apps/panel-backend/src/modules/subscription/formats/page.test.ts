@@ -66,6 +66,28 @@ describe('buildSubscriptionPage', () => {
     expect(html).toContain('format=wgconf&node=awg-de');
   });
 
+  it('offers platform downloads and imports for the updated setup clients', () => {
+    const subUrl = 'https://panel.example.com/sub/abc123';
+    const html = buildSubscriptionPage(base({ subUrl, protocols: ['xray', 'hysteria'] }));
+    expect(html).toContain('https://apps.apple.com/app/onexray/id6745748773');
+    expect(html).toContain('https://github.com/YuanDevTeam/OneXray/releases/tag/v26.11.6');
+    expect(html).toContain('https://github.com/2dust/v2rayNG/releases/tag/2.4.3');
+    expect(html).toContain('https://apps.apple.com/app/sing-box-mt/id6785326793');
+    const appleTv = html.split('data-p="appletv" role="tabpanel">')[1]?.split('role="tabpanel"')[0];
+    expect(appleTv).toContain('sing-box MT');
+    expect(html).toContain(`onexray://onexray.com/sub/add?url=${encodeURIComponent(subUrl)}&amp;panel=generic`);
+    expect(html).toContain(`sing-box://import-remote-profile?url=${encodeURIComponent(subUrl + '?format=singbox')}#VPN`);
+  });
+
+  it('does not offer Xray or TV app downloads for AmneziaWG-only subscriptions', () => {
+    const html = buildSubscriptionPage(base({
+      protocols: ['amneziawg'],
+      awgNodes: [{ nodeName: 'awg' }],
+    }));
+    expect(html).not.toContain('id6745748773');
+    expect(html).not.toContain('id6785326793');
+  });
+
   it('always offers the generic proxy format downloads', () => {
     const html = buildSubscriptionPage(base());
     for (const f of ['format=clash', 'format=singbox', 'format=xrayjson', 'format=plain']) {
