@@ -126,7 +126,7 @@ const PLATFORM_LABEL: Record<PlatformId, string> = {
 // xray/ss subscription clients are NOT listed for amneziawg, and vice versa.
 
 type AppAction =
-  | { kind: 'deeplink'; scheme: 'hiddify' | 'streisand' | 'v2rayng' | 'clash' | 'singbox' | 'shadowrocket' | 'incy' }
+  | { kind: 'deeplink'; scheme: 'hiddify' | 'streisand' | 'v2rayng' | 'clash' | 'singbox' | 'shadowrocket' | 'incy' | 'onexray' }
   | { kind: 'awg-vpn' } // scan the AmneziaVPN vpn:// QR below
   | { kind: 'awg-conf' } // scan the AmneziaWG .conf QR below
   | { kind: 'download' } // grab the per-node .conf below
@@ -138,19 +138,29 @@ interface AppDef {
   protocols: ProtocolName[];
   action: AppAction;
   recommended?: boolean;
+  install?: Partial<Record<PlatformId, string>>;
 }
 
 const APPS: AppDef[] = [
-  // INCY (Xray-core) — listed first + recommended: imports this subscription on
-  // every platform via `incy://import/`, and (unlike some engines) parses XHTTP
-  // transports incl. CDN-fronted / packet-up, which matters for whitelist-bypass
-  // setups.
+  {
+    name: 'OneXray',
+    platforms: ['ios', 'android', 'windows', 'macos', 'linux'],
+    protocols: ['xray', 'shadowsocks', 'hysteria'],
+    action: { kind: 'deeplink', scheme: 'onexray' },
+    recommended: true,
+    install: {
+      ios: 'https://apps.apple.com/app/onexray/id6745748773',
+      android: 'https://onexray.com/docs/install/#choose-your-platform',
+      windows: 'https://github.com/YuanDevTeam/OneXray/releases/tag/v26.11.6',
+      macos: 'https://apps.apple.com/app/onexray/id6745748773',
+      linux: 'https://onexray.com/docs/install/#linux',
+    },
+  },
   {
     name: 'INCY',
     platforms: ['ios', 'android', 'androidtv', 'windows', 'macos', 'linux'],
     protocols: ['xray', 'shadowsocks', 'hysteria'],
     action: { kind: 'deeplink', scheme: 'incy' },
-    recommended: true,
   },
   // Universal subscription clients (xray / shadowsocks / hysteria via the link).
   {
@@ -158,7 +168,6 @@ const APPS: AppDef[] = [
     platforms: ['ios', 'macos', 'windows', 'linux', 'android', 'androidtv'],
     protocols: ['amneziawg', 'xray', 'shadowsocks', 'hysteria'],
     action: { kind: 'deeplink', scheme: 'hiddify' },
-    recommended: true,
   },
   {
     name: 'sing-box',
@@ -168,10 +177,18 @@ const APPS: AppDef[] = [
   },
   {
     name: 'Streisand',
-    platforms: ['ios', 'macos', 'appletv'],
+    platforms: ['ios', 'macos'],
     protocols: ['xray', 'shadowsocks', 'hysteria'],
     action: { kind: 'deeplink', scheme: 'streisand' },
+    install: { ios: 'https://apps.apple.com/app/streisand/id6450534064' },
+  },
+  {
+    name: 'sing-box MT',
+    platforms: ['appletv'],
+    protocols: ['xray', 'shadowsocks', 'hysteria'],
+    action: { kind: 'deeplink', scheme: 'singbox' },
     recommended: true,
+    install: { appletv: 'https://apps.apple.com/app/sing-box-mt/id6785326793' },
   },
   {
     name: 'Shadowrocket',
@@ -185,6 +202,10 @@ const APPS: AppDef[] = [
     protocols: ['xray', 'shadowsocks'],
     action: { kind: 'deeplink', scheme: 'v2rayng' },
     recommended: true,
+    install: {
+      android: 'https://github.com/2dust/v2rayNG/releases/tag/2.4.3',
+      androidtv: 'https://github.com/2dust/v2rayNG/releases/tag/2.4.3',
+    },
   },
   {
     name: 'NekoBox',
@@ -256,6 +277,8 @@ function deeplinkHref(
 ): string {
   const enc = encodeURIComponent(subUrl);
   switch (scheme) {
+    case 'onexray':
+      return `onexray://onexray.com/sub/add?url=${enc}&panel=generic`;
     case 'incy':
       // INCY (Xray-core) — `incy://import/{url}` one-taps the subscription. It
       // parses XHTTP transports (incl. CDN-fronted / packet-up) that some other
@@ -269,8 +292,11 @@ function deeplinkHref(
       return `v2rayng://install-sub?url=${enc}`;
     case 'clash':
       return `clash://install-config?url=${enc}`;
-    case 'singbox':
-      return `sing-box://import-remote-profile?url=${enc}`;
+    case 'singbox': {
+      const profileUrl = new URL(subUrl);
+      profileUrl.searchParams.set('format', 'singbox');
+      return `sing-box://import-remote-profile?url=${encodeURIComponent(profileUrl.href)}#VPN`;
+    }
     case 'shadowrocket':
       return `sub://${Buffer.from(subUrl, 'utf8').toString('base64')}`;
   }
@@ -293,6 +319,7 @@ interface Labels {
   pickPlatform: string;
   recommended: string;
   open: string;
+  installApp: string;
   download: string;
   scanAction: string;
   linkAction: string;
@@ -325,12 +352,13 @@ const L: Record<'ru' | 'en', Labels> = {
     pickPlatform: 'Pick your device, install an app below and tap “Open” — your subscription is added automatically. No app? Copy the link above and paste it into the app by hand.',
     recommended: 'recommended',
     open: 'Open',
+    installApp: 'Install',
     download: 'Config',
     scanAction: 'Scan QR',
     linkAction: 'Use link',
     noApps: 'No ready client for this protocol on this platform. Use another device.',
     scanTitle: 'Scan to add',
-    scanSubHint: 'Subscription: scan with Hiddify, v2rayNG, Streisand, etc.',
+    scanSubHint: 'Scan the subscription in OneXray or v2rayNG.',
     downloadTitle: 'Download config',
     downloadHint: 'Direct config files for apps that import from a file.',
     awgConf: 'AmneziaWG (.conf)',
@@ -360,12 +388,13 @@ const L: Record<'ru' | 'en', Labels> = {
     pickPlatform: 'Выберите устройство, установите приложение ниже и нажмите «Открыть» — подписка добавится сама. Нет приложения? Скопируйте ссылку выше и вставьте её в приложение вручную.',
     recommended: 'рекомендуем',
     open: 'Открыть',
+    installApp: 'Установить',
     download: 'Конфиг',
     scanAction: 'Скан QR',
     linkAction: 'По ссылке',
     noApps: 'Готового клиента под ваш протокол на этой платформе нет, используйте другое устройство.',
     scanTitle: 'Сканировать',
-    scanSubHint: 'Подписка: сканируйте в Hiddify, v2rayNG, Streisand и т.п.',
+    scanSubHint: 'Сканируйте подписку в OneXray или v2rayNG.',
     downloadTitle: 'Скачать конфиг',
     downloadHint: 'Готовые файлы конфигурации для приложений, импортирующих из файла.',
     awgConf: 'AmneziaWG (.conf)',
@@ -425,7 +454,11 @@ function renderApps(
       const rec = a.recommended
         ? `<span class="rec">${esc(t.recommended)}</span>`
         : '';
-      return `<div class="app"><span class="ava">${initial}</span><span class="aname">${esc(a.name)}${rec}</span>${action}</div>`;
+      const install = a.install?.[platform];
+      const installLink = install
+        ? `<a class="act" href="${esc(install)}" target="_blank" rel="noopener noreferrer">${esc(t.installApp)}</a>`
+        : '';
+      return `<div class="app"><span class="ava">${initial}</span><span class="aname">${esc(a.name)}${rec}</span><span class="app-actions">${installLink}${action}</span></div>`;
     })
     .join('');
 }
@@ -678,6 +711,7 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
   .aname{flex:1; min-width:0; font-size:14px; font-weight:500; display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
   .rec{font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.1em;
     color:var(--moss); border:1px solid rgba(167,216,185,.3); border-radius:5px; padding:2px 6px;}
+  .app-actions{display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px;}
   .act{flex:0 0 auto; text-decoration:none; cursor:pointer; font-size:13px; font-weight:500;
     border:1px solid var(--hair); color:var(--cyan); border-radius:8px; padding:7px 13px;
     transition:border-color .15s, background .15s;}
