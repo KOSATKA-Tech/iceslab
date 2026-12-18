@@ -5,6 +5,7 @@ import { getLogger } from '../../lib/logger.js';
 import {
   computeNodeStatsWrites,
   computeUserDeltas,
+  splitUserCounters,
   type StatsUserEntry,
 } from './stats.compute.js';
 
@@ -114,7 +115,9 @@ export async function pollNodeStats(): Promise<{ ok: number; failed: number }> {
         // rolled-back commit never drops bytes. Legacy agents (no `cumulative`
         // flag) already send deltas and skip this path.
         let snapshotUpserts: { userId: string; cumIn: bigint; cumOut: bigint }[] = [];
-        if (res.cumulative && userList.length > 0) {
+        const { cumulative, deltas } = splitUserCounters(userList, res.cumulative ?? false);
+        userList = deltas;
+        if (cumulative.length > 0) {
           const prevRows = await prisma.nodeUserTrafficSnapshot.findMany({
             where: { nodeId: node.id, userId: { in: userList.map((u) => u.userId) } },
             select: { userId: true, cumIn: true, cumOut: true },
@@ -122,8 +125,8 @@ export async function pollNodeStats(): Promise<{ ok: number; failed: number }> {
           const prev = new Map(
             prevRows.map((r) => [r.userId, { cumIn: r.cumIn, cumOut: r.cumOut }]),
           );
-          const d = computeUserDeltas(userList, prev);
-          userList = d.deltas;
+          const d = computeUserDeltas(cumulative, prev);
+          userList.push(...d.deltas);
           snapshotUpserts = d.snapshots;
         }
 

@@ -669,9 +669,10 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 			res := statResult{in: stats.TotalBytesIn, out: stats.TotalBytesOut, cumulative: stats.Cumulative}
 			for _, u := range stats.Users {
 				res.users = append(res.users, dto.UserStats{
-					UserID:   u.UserID,
-					BytesIn:  u.BytesIn,
-					BytesOut: u.BytesOut,
+					UserID:     u.UserID,
+					BytesIn:    u.BytesIn,
+					BytesOut:   u.BytesOut,
+					Cumulative: &res.cumulative,
 				})
 			}
 			results[i] = res

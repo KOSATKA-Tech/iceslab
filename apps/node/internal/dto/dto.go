@@ -133,9 +133,10 @@ type RemoveUserResponse struct {
 // ───── GET /stats ─────
 
 type UserStats struct {
-	UserID   string `json:"userId"`
-	BytesIn  int64  `json:"bytesIn"`
-	BytesOut int64  `json:"bytesOut"`
+	UserID     string `json:"userId"`
+	BytesIn    int64  `json:"bytesIn"`
+	BytesOut   int64  `json:"bytesOut"`
+	Cumulative *bool  `json:"cumulative,omitempty"`
 }
 
 type GetStatsResponse struct {

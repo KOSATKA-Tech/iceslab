@@ -171,9 +171,10 @@ func TestStatsAggregatesAcrossAdapters(t *testing.T) {
 	xry := &fakeAdapter{
 		name: "xray",
 		stats: &core.Stats{
-			Users:         []core.UserStats{{UserID: "b", BytesIn: 50, BytesOut: 75}},
+			Users:         []core.UserStats{{UserID: "a", BytesIn: 50, BytesOut: 75}},
 			TotalBytesIn:  50,
 			TotalBytesOut: 75,
+			Cumulative:    true,
 		},
 	}
 	srv := newServerWith(t, hys, xry)
@@ -191,6 +192,9 @@ func TestStatsAggregatesAcrossAdapters(t *testing.T) {
 	}
 	if len(resp.Users) != 2 {
 		t.Errorf("users: got %d want 2", len(resp.Users))
+	}
+	if !resp.Cumulative || len(resp.Users) != 2 || resp.Users[0].Cumulative == nil || *resp.Users[0].Cumulative || resp.Users[1].Cumulative == nil || !*resp.Users[1].Cumulative {
+		t.Fatalf("expected interval and cumulative rows for the same user: %+v", resp)
 	}
 	if resp.TotalBytesIn != 150 {
 		t.Errorf("totalIn: got %d want 150", resp.TotalBytesIn)

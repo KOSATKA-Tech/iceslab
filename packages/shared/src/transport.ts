@@ -370,6 +370,8 @@ export interface UserStats {
   userId: string;
   bytesIn: number;
   bytesOut: number;
+  /** Per-adapter counter mode. Older agents only set the response-level flag. */
+  cumulative?: boolean;
 }
 
 export interface GetStatsResponse {
