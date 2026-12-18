@@ -206,7 +206,7 @@ export function buildSingboxJson(
           : {}),
         tls: {
           enabled: true,
-          server_name: e.host,
+          server_name: e.sni ?? e.host,
           // ALPN h3 is mandatory for some sing-box / Hiddify iOS builds —
           // without it the QUIC stream multiplexer never opens proxy
           // streams even though the QUIC connection itself is fine.

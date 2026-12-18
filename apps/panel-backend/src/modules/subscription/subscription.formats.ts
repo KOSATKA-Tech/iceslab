@@ -106,6 +106,7 @@ interface SubscriptionEndpointBase {
 export interface HysteriaSubscriptionEndpoint extends SubscriptionEndpointBase {
   protocol: 'hysteria';
   password: string;
+  sni?: string;
   /** Salamander obfuscation password — present only when the inbound has
    *  `obfsPassword` set. Critical on RU/IR/CN ISPs that DPI-throttle bare QUIC. */
   obfsPassword?: string;

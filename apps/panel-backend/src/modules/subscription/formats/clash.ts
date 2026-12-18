@@ -200,6 +200,7 @@ export function buildClashYaml(
       const lines = [
         `  - name: ${yamlString(name)}`,
         `    type: hysteria2`,
+        ...(e.sni ? [`    sni: ${yamlString(e.sni)}`] : []),
         `    server: ${e.host}`,
         `    port: ${e.port}`,
         `    password: ${yamlString(e.password)}`,
