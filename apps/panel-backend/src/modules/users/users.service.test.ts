@@ -142,6 +142,17 @@ describe('resetUserTraffic', () => {
 });
 
 describe('createUser', () => {
+  it('gives new users a one-terabyte calendar-month allowance by default', async () => {
+    vi.mocked(repo.findActiveByUsername).mockResolvedValue(null);
+    vi.mocked(repo.create).mockResolvedValue(makeFakeUser());
+
+    await createUser({ username: 'testuser', groupIds: [], trafficLimitStrategy: 'no_reset' });
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ trafficLimitBytes: 1_000_000_000_000n, trafficLimitStrategy: 'month' }),
+    );
+  });
+
   it('imports a provided subscription token', async () => {
     vi.mocked(repo.findActiveByUsername).mockResolvedValue(null);
     vi.mocked(repo.findBySubscriptionToken).mockResolvedValue(null);

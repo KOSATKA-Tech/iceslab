@@ -39,8 +39,8 @@ describe('POST /api/users', () => {
     const body = JSON.parse(res.body);
     expect(body.username).toBe('alice');
     expect(body.status).toBe('active');
-    expect(body.trafficLimitStrategy).toBe('no_reset');
-    expect(body.trafficLimitBytes).toBeNull();
+    expect(body.trafficLimitStrategy).toBe('month');
+    expect(body.trafficLimitBytes).toBe(1_000_000_000_000);
     expect(body.expireAt).toBeNull();
 
     // Public DTO must not leak protocol secrets
