@@ -82,6 +82,8 @@ export interface AmneziawgClientConfigOpts {
    * matches AmneziaVPN-app default.
    */
   persistentKeepalive?: number;
+  /** Tunnel MTU; 1280 leaves headroom for AWG 3.x padding/trailers. */
+  mtu?: number;
 }
 
 export function buildAmneziawgClientConfig(opts: AmneziawgClientConfigOpts): string {
@@ -91,6 +93,7 @@ export function buildAmneziawgClientConfig(opts: AmneziawgClientConfigOpts): str
   lines.push('[Interface]');
   lines.push(`PrivateKey = ${opts.privateKey}`);
   lines.push(`Address = ${opts.allowedIp}`);
+  lines.push(`MTU = ${opts.mtu ?? 1280}`);
   if (opts.dns?.length) {
     lines.push(`DNS = ${opts.dns.join(', ')}`);
   }

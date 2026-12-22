@@ -42,6 +42,8 @@ export function buildWgQuickConf(
   return buildAmneziawgClientConfig({
     privateKey: awg.privateKey,
     allowedIp: awg.allowedIp,
+    dns: ['1.1.1.1', '8.8.8.8'],
+    mtu: 1280,
     serverPublicKey: awg.serverPublicKey,
     host: awg.host,
     port: awg.port,
