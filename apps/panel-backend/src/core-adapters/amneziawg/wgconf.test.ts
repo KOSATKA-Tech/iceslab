@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildAmneziawgClientConfig, type AmneziawgClientConfigOpts } from './wgconf.js';
+import { buildAmneziawgClientConfig, buildAmneziawgLink, type AmneziawgClientConfigOpts } from './wgconf.js';
 
 const baseOpts: AmneziawgClientConfigOpts = {
   privateKey: 'cliPriv64',
@@ -81,5 +81,46 @@ describe('buildAmneziawgClientConfig', () => {
   it('produces output that ends with a newline (wg-quick is picky)', () => {
     const out = buildAmneziawgClientConfig(baseOpts);
     expect(out.endsWith('\n')).toBe(true);
+  });
+});
+
+describe('AmneziaWG 3.1 client config', () => {
+  const opts: AmneziawgClientConfigOpts = {
+    privateKey: 'cHJpdmF0ZS1rZXktMzItYnl0ZXMtZm9yLXRlc3RzIQ==',
+    allowedIp: '10.66.66.2/32',
+    serverPublicKey: 'c2VydmVyLXB1YmxpYy1rZXktMzItYnl0ZXMtZm9yIQ==',
+    host: 'awg-de.kosatka.tech',
+    port: 443,
+    jc: 4, jmin: 64, jmax: 128,
+    s1: 12, s2: 24, s3: 36, s4: 48,
+    h1: 1, h2: 2, h3: 3, h4: 4,
+    i1: '<b 0x0100000011223344><r 16><t>',
+    headerProtectionKey: 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=',
+    contentPaddingAddition: '0-128',
+    rekeyAfterTime: '100-130', rekeyTimeout: '3-7',
+    rejectAfterTime: '150-200', keepaliveTimeout: '8-12',
+    maxHandshakeAttempts: '5-10', randomTrailers: true, disableCookies: true,
+  };
+  it('emits Header Protection, padding, timings, trailers and cookies', () => {
+    const out = buildAmneziawgClientConfig(opts);
+    expect(out).toContain('HeaderProtectionKey = AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=');
+    expect(out).toContain('ContentPaddingAddition = 0-128');
+    expect(out).toContain('RekeyAfterTime = 100-130');
+    expect(out).toContain('RekeyTimeout = 3-7');
+    expect(out).toContain('RejectAfterTime = 150-200');
+    expect(out).toContain('KeepaliveTimeout = 8-12');
+    expect(out).toContain('MaxHandshakeAttempts = 5-10');
+    expect(out).toContain('RandomTrailers = on');
+    expect(out).toContain('DisableCookies = on');
+    expect(out).toContain('I1 = <b 0x0100000011223344><r 16><t>');
+  });
+  it('emits documented amneziawg:// base64url line with server name', () => {
+    const uri = buildAmneziawgLink(opts, 'AWG 3.1 · DE');
+    expect(uri.startsWith('amneziawg://')).toBe(true);
+    const [body, name] = uri.slice('amneziawg://'.length).split('#');
+    expect(name).toBe(encodeURIComponent('AWG 3.1 · DE'));
+    const conf = Buffer.from(body!, 'base64url').toString('utf8');
+    expect(conf).toContain('HeaderProtectionKey = ');
+    expect(conf).toContain('[Peer]');
   });
 });

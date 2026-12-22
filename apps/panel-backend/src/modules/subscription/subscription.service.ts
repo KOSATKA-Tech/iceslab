@@ -13,6 +13,7 @@ import { allocatePeer } from '../amneziawg/amneziawg.service.js';
 import { getHiddenCascadeNodeIds, getBalancerEntryLabels } from '../cascades/cascade.service.js';
 import { getCachedBindings, bindingsCacheKey } from './subscription.bindings-cache.js';
 import { buildNaiveUri } from '../../core-adapters/naive/index.js';
+import { buildAmneziawgLink } from '../../core-adapters/amneziawg/index.js';
 import { deriveTuicPassword, deriveAnytlsPassword, deriveShadowtlsPassword, deriveSsPassword } from '../../lib/credentials.js';
 import {
   buildAnytlsUri,
@@ -117,18 +118,26 @@ interface AmneziawgObfuscation {
   s2: number;
   s3: number;
   s4: number;
-  h1: number;
-  h2: number;
-  h3: number;
-  h4: number;
-  /** I1-I5: v2.0 mimicry signature packets (hex). Optional — Zod
-   *  defaults to empty string when absent, so existing profiles
-   *  saved before the v2.0 alignment still parse cleanly. */
+  h1: number | string;
+  h2: number | string;
+  h3: number | string;
+  h4: number | string;
+  /** I1-I5: v2.0 hex or v3.1 CPS mimicry signatures. */
   i1?: string;
   i2?: string;
   i3?: string;
   i4?: string;
   i5?: string;
+  /** AmneziaWG 3.0/3.1 optional fields. */
+  headerProtectionKey?: string;
+  contentPaddingAddition?: string;
+  rekeyAfterTime?: string;
+  rekeyTimeout?: string;
+  rejectAfterTime?: string;
+  keepaliveTimeout?: string;
+  maxHandshakeAttempts?: string;
+  randomTrailers?: boolean;
+  disableCookies?: boolean;
 }
 
 interface AmneziawgInboundConfig {
@@ -263,28 +272,18 @@ export async function generateSubscription(
     bindings.push(...kept);
   }
 
-  // Balancer-cascade entries are relabelled to their cascade's own name (below)
-  // and moved to the front so the "Optimal" auto node leads the subscription.
+  // Auto leads, direct Russian exits come last, and the original order is
+  // preserved within each group. Legacy KOSATKA nodes lack region metadata.
   const balancerEntries = await getBalancerEntryLabels();
-  if (balancerEntries.size > 0 && bindings.length > 1) {
-    const head = bindings.filter((b) => balancerEntries.has(b.node.id));
-    const tail = bindings.filter((b) => !balancerEntries.has(b.node.id));
-    bindings.length = 0;
-    bindings.push(...head, ...tail);
-  }
-
-  // Pin the RU-allowlist (bs-cdn / whitelist) binding directly after the Auto
-  // head so the whitelist entry is always the 2nd option in the subscription.
-  {
-    const headCount = bindings.filter((b) => balancerEntries.has(b.node.id)).length;
-    const wlIdx = bindings.findIndex(
-      (b) => (b as { profile?: { name?: string } }).profile?.name === 'bs-cdn',
-    );
-    if (wlIdx > headCount) {
-      const [wl] = bindings.splice(wlIdx, 1);
-      bindings.splice(headCount, 0, wl);
-    }
-  }
+  const subscriptionPriority = (binding: (typeof bindings)[number]): number => {
+    if (balancerEntries.has(binding.node.id)) return 0;
+    const host = hostFromAddress(binding.node.address);
+    const isRussianExit = binding.node.region?.code.toUpperCase() === 'RU' ||
+      host === 'exit5.kosatka.tech' || host === 'exit11.kosatka.tech';
+    if (isRussianExit) return 3;
+    return binding.profile.name === 'bs-cdn' ? 1 : 2;
+  };
+  bindings.sort((a, b) => subscriptionPriority(a) - subscriptionPriority(b));
 
   // Slice 28 — smart node selection. When the route passed topN+cfCountry,
   // we rank distinct nodes by region match + utilization, take the top-N,
@@ -344,11 +343,14 @@ export async function generateSubscription(
       const host = hostRow?.addressOverride ?? baseHost;
       const port = hostRow?.portOverride ?? basePort;
       const hostRemark = hostRow?.remark ?? '';
+      const displayNodeName = ib.protocol === 'xray' && cfgMerged.network === 'xhttp'
+        ? b.node.name.replace(/-XHTTP$/i, '')
+        : b.node.name;
       const nodeName =
         balancerEntries.get(b.node.id) ??
         (hostRemark && hostRemark !== 'Default'
-          ? `${b.node.name} · ${hostRemark}`
-          : b.node.name);
+          ? `${displayNodeName} · ${hostRemark}`
+          : displayNodeName);
       const hostOverrides = hostRow ?? null;
 
     // Slice 30 — common per-host metadata threaded onto each endpoint so
@@ -386,6 +388,7 @@ export async function generateSubscription(
         port,
         ...hostMeta,
         password: user.hysteriaPassword,
+        sni: hostOverrides?.sniOverride ?? undefined,
         obfsPassword: hyCfg?.obfsPassword,
         upMbps: hyCfg?.brutalUpMbps,
         downMbps: hyCfg?.brutalDownMbps,
@@ -396,6 +399,7 @@ export async function generateSubscription(
           host,
           port,
           name: nodeName,
+          sni: hostOverrides?.sniOverride ?? undefined,
           obfsPassword: hyCfg?.obfsPassword,
           upMbps: hyCfg?.brutalUpMbps,
           downMbps: hyCfg?.brutalDownMbps,
@@ -534,12 +538,7 @@ export async function generateSubscription(
       // Slice 27 — peer is keyed on profileId (one allocation per logical
       // AmneziaWG profile, shared across all nodes the profile is bound to).
       const peer = await allocatePeer(ib.profileId, user.id, cfg.subnet);
-      endpoints.push({
-        protocol: 'amneziawg',
-        nodeName,
-        host,
-        port,
-        ...hostMeta,
+      const awgOpts = {
         privateKey: user.amneziawgPrivateKey,
         allowedIp: `${peer.ip}/32`,
         serverPublicKey: cfg.serverPublicKey,
@@ -559,8 +558,27 @@ export async function generateSubscription(
         i3: cfg.obfuscation.i3 ?? '',
         i4: cfg.obfuscation.i4 ?? '',
         i5: cfg.obfuscation.i5 ?? '',
-        // No standardised URI format for AmneziaWG; clients fetch ?format=wgconf.
-        uri: '',
+        headerProtectionKey: cfg.obfuscation.headerProtectionKey,
+        contentPaddingAddition: cfg.obfuscation.contentPaddingAddition,
+        rekeyAfterTime: cfg.obfuscation.rekeyAfterTime,
+        rekeyTimeout: cfg.obfuscation.rekeyTimeout,
+        rejectAfterTime: cfg.obfuscation.rejectAfterTime,
+        keepaliveTimeout: cfg.obfuscation.keepaliveTimeout,
+        maxHandshakeAttempts: cfg.obfuscation.maxHandshakeAttempts,
+        randomTrailers: cfg.obfuscation.randomTrailers,
+        disableCookies: cfg.obfuscation.disableCookies,
+      };
+      endpoints.push({
+        protocol: 'amneziawg',
+        nodeName,
+        host,
+        port,
+        ...hostMeta,
+        ...awgOpts,
+        // Documented INCY format: amneziawg://<base64url-conf>#Name.
+        // The plain-list route emits it only to compatible clients; wgconf /
+        // amneziavpn formats remain available separately for any authorized user.
+        uri: buildAmneziawgLink({ ...awgOpts, host, port }, nodeName),
       });
     } else if (ib.protocol === 'mtproto') {
       // Slice 41 — Telegram MTProto via 9seconds/mtg. Architectural note:

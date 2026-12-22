@@ -164,54 +164,60 @@ export const XrayConfigSchema = z.object({
   subprotocol: z.enum(['vless', 'trojan', 'vmess']).default('vless'),
 });
 
-// Bounds and defaults match upstream amnezia-vpn AmneziaWG v2.0 spec
-// (docs.amnezia.org/documentation/amnezia-wg). Old TSPU presets from
-// v1.5 era (Jmin=40, S1=72) are out of v2.0's accepted ranges and
-// caused silent handshake failures with the current DKMS module
-// (1.0.20251009 — already v2.0-capable). Caught live cycle #6
-// 2026-05-13 after reading upstream docs.
-//   - Jc: junk-packet count before handshake init     (0..10)
-//   - Jmin/Jmax: junk-packet size range               (64..1024)
-//   - S1/S2/S3: init/response/cookie padding bytes    (0..64)
-//   - S4: data packet padding bytes                    (0..32)
-//   - H1-H4: dynamic header bytes replacing WG type marker 1..4
-//   - I1-I5: optional "mimicry" signature packets sent ahead of
-//     handshake to disguise the flow as QUIC/DNS/etc. Hex strings;
-//     empty disables the I-channel for that slot.
+// AmneziaWG 3.1 schema. Backwards compatible with v2.0 fields; adds Header
+// Protection, content padding, random trailers, cookie suppression and timing
+// ranges. H1-H4 accept a uint32 or an upstream range "a-b" and must not overlap.
+const AwgHeaderValue = z.union([
+  z.number().int().min(1).max(4294967295),
+  z.string().regex(/^[1-9]\d{0,9}(?:-[1-9]\d{0,9})?$/),
+]);
+const AwgU16Range = z
+  .string()
+  .regex(/^(?:\d{1,5}(?:-\d{1,5})?)?$/)
+  .default('');
+function rangeOf(v: number | string): [number, number] | null {
+  const s = String(v);
+  const m = /^(\d+)(?:-(\d+))?$/.exec(s);
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = m[2] === undefined ? a : Number(m[2]);
+  return a >= 1 && a <= b && b <= 4294967295 ? [a, b] : null;
+}
+function validU16Range(s: string): boolean {
+  if (!s) return true;
+  return rangeOf(s) !== null && rangeOf(s)![1] <= 65535;
+}
 const ObfuscationSchema = z.object({
   jc: z.number().int().min(0).max(10).default(4),
   jmin: z.number().int().min(64).max(1024).default(64),
   jmax: z.number().int().min(64).max(1024).default(128),
   s1: z.number().int().min(0).max(64).default(32),
   s2: z.number().int().min(0).max(64).default(56),
-  // S3/S4 are AmneziaWG 2.0 (`amnezia-awg2`) magic-header sizes. On the v1
-  // wire our nodes (amneziawg-go / the kernel module) actually speak, a
-  // NON-ZERO S3/S4 makes the client and the v1 app disagree on the handshake
-  // framing and the tunnel never comes up (the AmneziaVPN/AmneziaWG apps show
-  // an instant connect→disconnect). Default them to 0 for v1; a real 2.0
-  // deployment sets them explicitly. Verified against a working amnezia-awg
-  // reference config which omits S3/S4 entirely.
   s3: z.number().int().min(0).max(64).default(0),
   s4: z.number().int().min(0).max(32).default(0),
-  // H1-H4 replace the WG message-type marker; the node's config.go validate()
-  // requires each > 4, pairwise distinct, and fitting a uint32. They must be
-  // LARGE, well-spread uint32 values (like the AmneziaVPN app generates), not
-  // small round numbers — small H (e.g. 100/200/300/400) round-trips oddly
-  // through the awg tooling and the apps refuse the handshake. These are
-  // functional defaults; ideally the panel randomizes them per profile at
-  // creation (see generate-keypair) so servers don't share a fingerprint.
-  h1: z.number().int().min(5).max(4294967295).default(1216467453),
-  h2: z.number().int().min(5).max(4294967295).default(3497194271),
-  h3: z.number().int().min(5).max(4294967295).default(708109927),
-  h4: z.number().int().min(5).max(4294967295).default(2043430631),
-  // Hex-encoded mimicry packets — optional, v2.0 feature. When empty,
-  // the kernel module skips that slot. Each up to 256 hex chars
-  // (128 bytes) per upstream guidance.
-  i1: z.string().regex(/^[0-9a-fA-F]*$/).max(256).default(''),
-  i2: z.string().regex(/^[0-9a-fA-F]*$/).max(256).default(''),
-  i3: z.string().regex(/^[0-9a-fA-F]*$/).max(256).default(''),
-  i4: z.string().regex(/^[0-9a-fA-F]*$/).max(256).default(''),
-  i5: z.string().regex(/^[0-9a-fA-F]*$/).max(256).default(''),
+  h1: AwgHeaderValue.default(1216467453),
+  h2: AwgHeaderValue.default(3497194271),
+  h3: AwgHeaderValue.default(708109927),
+  h4: AwgHeaderValue.default(2043430631),
+  // I1-I5: hex in v2, CPS tag syntax in v3.1 (<b 0x..><r N><t>...).
+  i1: z.string().regex(/^[\x20-\x7E]{0,512}$/).default(''),
+  i2: z.string().regex(/^[\x20-\x7E]{0,512}$/).default(''),
+  i3: z.string().regex(/^[\x20-\x7E]{0,512}$/).default(''),
+  i4: z.string().regex(/^[\x20-\x7E]{0,512}$/).default(''),
+  i5: z.string().regex(/^[\x20-\x7E]{0,512}$/).default(''),
+  // ---- AmneziaWG 3.0/3.1 ----
+  headerProtectionKey: z
+    .string()
+    .regex(/^(?:[A-Za-z0-9+/]{43}=|[0-9a-fA-F]{64})?$/)
+    .default(''),
+  contentPaddingAddition: AwgU16Range,
+  rekeyAfterTime: AwgU16Range,
+  rekeyTimeout: AwgU16Range,
+  rejectAfterTime: AwgU16Range,
+  keepaliveTimeout: AwgU16Range,
+  maxHandshakeAttempts: AwgU16Range,
+  randomTrailers: z.boolean().default(false),
+  disableCookies: z.boolean().default(false),
 });
 
 export const AmneziawgConfigSchema = z
@@ -223,41 +229,34 @@ export const AmneziawgConfigSchema = z
     serverPublicKey: z.string().min(1).max(128),
     obfuscation: ObfuscationSchema,
   })
-  // Mirror the constraints the node's config.go validate() enforces at deploy
-  // time, so the operator gets a clear form error instead of a confusing
-  // "config push failed" after save. Refining this nested ZodObject is safe:
-  // the InboundConfigByProtocol discriminated union keys off the top-level
-  // `protocol` literal, not off this `config` member, so the refinement does
-  // not interfere with discrimination.
   .superRefine((cfg, ctx) => {
-    const { obfuscation } = cfg;
-    // H1-H4 must be pairwise distinct (a repeated header value collapses two
-    // packet types onto the same marker and breaks the obfuscation).
-    const headers: Array<['h1' | 'h2' | 'h3' | 'h4', number]> = [
-      ['h1', obfuscation.h1],
-      ['h2', obfuscation.h2],
-      ['h3', obfuscation.h3],
-      ['h4', obfuscation.h4],
+    const o = cfg.obfuscation;
+    const hs: Array<['h1' | 'h2' | 'h3' | 'h4', number | string]> = [
+      ['h1', o.h1], ['h2', o.h2], ['h3', o.h3], ['h4', o.h4],
     ];
-    for (let i = 0; i < headers.length; i++) {
-      for (let j = i + 1; j < headers.length; j++) {
-        if (headers[i][1] === headers[j][1]) {
-          ctx.addIssue({
-            code: 'custom',
-            message: `H1-H4 must be pairwise distinct (${headers[i][0]} equals ${headers[j][0]})`,
-            path: ['obfuscation', headers[j][0]],
-          });
-        }
+    const parsed: Array<[string, number, number]> = [];
+    for (const [key, val] of hs) {
+      const r = rangeOf(val);
+      if (!r) {
+        ctx.addIssue({ code: 'custom', message: `${key.toUpperCase()} must be uint32 or range a-b`, path: ['obfuscation', key] });
+        continue;
+      }
+      parsed.push([key, r[0], r[1]]);
+    }
+    for (let i = 0; i < parsed.length; i++) for (let j = i + 1; j < parsed.length; j++) {
+      const [ka, a0, a1] = parsed[i]!; const [kb, b0, b1] = parsed[j]!;
+      if (a0 <= b1 && b0 <= a1) {
+        ctx.addIssue({ code: 'custom', message: `H ranges must be distinct and non-overlapping (${ka} overlaps ${kb})`, path: ['obfuscation', kb] });
       }
     }
-    // s1 + 56 must NOT equal s2: that recreates the vanilla WireGuard handshake
-    // packet length and makes the flow DPI-detectable.
-    if (obfuscation.s1 + 56 === obfuscation.s2) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 's1 + 56 must not equal s2 (recreates the vanilla WireGuard handshake length, making the flow detectable)',
-        path: ['obfuscation', 's2'],
-      });
+    if (o.s1 + 56 === o.s2) {
+      ctx.addIssue({ code: 'custom', message: 's1 + 56 must not equal s2 (recreates the vanilla WireGuard handshake length)', path: ['obfuscation', 's2'] });
+    }
+    if (o.headerProtectionKey && (o.s1 < 12 || o.s2 < 12 || o.s3 < 12 || o.s4 < 12)) {
+      ctx.addIssue({ code: 'custom', message: 'HeaderProtectionKey requires S1-S4 >= 12', path: ['obfuscation', 'headerProtectionKey'] });
+    }
+    for (const key of ['contentPaddingAddition', 'rekeyAfterTime', 'rekeyTimeout', 'rejectAfterTime', 'keepaliveTimeout', 'maxHandshakeAttempts'] as const) {
+      if (!validU16Range(o[key])) ctx.addIssue({ code: 'custom', message: `${key} must be empty or uint16 range a-b`, path: ['obfuscation', key] });
     }
   });
 

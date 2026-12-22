@@ -93,6 +93,15 @@ export function buildAmneziaVpnLink(opts: AmneziaVpnLinkOpts): string {
     H3: String(opts.h3),
     H4: String(opts.h4),
   };
+  if (opts.headerProtectionKey) obf.HeaderProtectionKey = opts.headerProtectionKey;
+  if (opts.contentPaddingAddition) obf.ContentPaddingAddition = opts.contentPaddingAddition;
+  if (opts.rekeyAfterTime) obf.RekeyAfterTime = opts.rekeyAfterTime;
+  if (opts.rekeyTimeout) obf.RekeyTimeout = opts.rekeyTimeout;
+  if (opts.rejectAfterTime) obf.RejectAfterTime = opts.rejectAfterTime;
+  if (opts.keepaliveTimeout) obf.KeepaliveTimeout = opts.keepaliveTimeout;
+  if (opts.maxHandshakeAttempts) obf.MaxHandshakeAttempts = opts.maxHandshakeAttempts;
+  if (opts.randomTrailers) obf.RandomTrailers = 'on';
+  if (opts.disableCookies) obf.DisableCookies = 'on';
   [opts.i1, opts.i2, opts.i3, opts.i4, opts.i5].forEach((v, idx) => {
     if (v && v.length > 0) obf[`I${idx + 1}`] = v;
   });

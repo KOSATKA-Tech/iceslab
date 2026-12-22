@@ -106,6 +106,7 @@ interface SubscriptionEndpointBase {
 export interface HysteriaSubscriptionEndpoint extends SubscriptionEndpointBase {
   protocol: 'hysteria';
   password: string;
+  sni?: string;
   /** Salamander obfuscation password — present only when the inbound has
    *  `obfsPassword` set. Critical on RU/IR/CN ISPs that DPI-throttle bare QUIC. */
   obfsPassword?: string;
@@ -156,16 +157,26 @@ export interface AmneziawgSubscriptionEndpoint extends SubscriptionEndpointBase 
   s2: number;
   s3: number;
   s4: number;
-  h1: number;
-  h2: number;
-  h3: number;
-  h4: number;
-  /** I1-I5 mimicry packets (hex, v2.0). Empty = disabled for that slot. */
+  h1: number | string;
+  h2: number | string;
+  h3: number | string;
+  h4: number | string;
+  /** I1-I5 CPS mimicry packets (v2.0 hex or v3.1 CPS syntax). Empty = off. */
   i1: string;
   i2: string;
   i3: string;
   i4: string;
   i5: string;
+  /** AmneziaWG 3.0/3.1 optional tuning (undefined = engine default). */
+  headerProtectionKey?: string;
+  contentPaddingAddition?: string;
+  rekeyAfterTime?: string;
+  rekeyTimeout?: string;
+  rejectAfterTime?: string;
+  keepaliveTimeout?: string;
+  maxHandshakeAttempts?: string;
+  randomTrailers?: boolean;
+  disableCookies?: boolean;
 }
 
 export interface NaiveSubscriptionEndpoint extends SubscriptionEndpointBase {

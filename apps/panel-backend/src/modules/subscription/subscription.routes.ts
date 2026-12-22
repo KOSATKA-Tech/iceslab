@@ -71,7 +71,21 @@ const QuerySchema = z.object({
   // selector that links here; it wins over the panel default and the
   // Accept-Language guess. Only meaningful for the HTML page.
   lang: z.enum(['ru', 'en']).optional(),
+  // AmneziaWG 3.1 lines in the plain subscription list. Default: auto by
+  // User-Agent (INCY >= 2.4). ?awg=1/0 overrides for the owner's pilot and for
+  // clients without documented amneziawg:// support.
+  awg: z.enum(['0', '1']).optional(),
 });
+
+function supportsAwg31Plain(userAgent: string | null | undefined, flag: '0' | '1' | undefined): boolean {
+  if (flag === '1') return true;
+  if (flag === '0') return false;
+  const m = (userAgent ?? '').match(/(?:^|[^a-z])INCY\/(\d+)\.(\d+)/i);
+  if (!m) return false;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  return major > 2 || (major === 2 && minor >= 4);
+}
 
 const FORMAT_VALUES: ReadonlySet<Format> = new Set(FormatEnum.options);
 
@@ -443,8 +457,12 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       const filtered = result.endpoints.filter(
         (e) => !(e.disableForFormats ?? []).includes(format),
       );
+      const awgPlain = supportsAwg31Plain(userAgent, query.awg);
       const filteredPlain = result.endpoints
         .filter((e) => !(e.disableForFormats ?? []).includes('plain'))
+        // Clients without documented amneziawg:// support must receive the
+        // unchanged base64 list of their existing vless/hysteria profiles.
+        .filter((e) => e.protocol !== 'amneziawg' || awgPlain)
         .map((e) => e.uri);
 
       // Slice S1 — emit subscription-metadata HTTP headers every client

@@ -48,6 +48,15 @@ export function buildAwgVpnLink(
     i3: awg.i3,
     i4: awg.i4,
     i5: awg.i5,
+    headerProtectionKey: awg.headerProtectionKey,
+    contentPaddingAddition: awg.contentPaddingAddition,
+    rekeyAfterTime: awg.rekeyAfterTime,
+    rekeyTimeout: awg.rekeyTimeout,
+    rejectAfterTime: awg.rejectAfterTime,
+    keepaliveTimeout: awg.keepaliveTimeout,
+    maxHandshakeAttempts: awg.maxHandshakeAttempts,
+    randomTrailers: awg.randomTrailers,
+    disableCookies: awg.disableCookies,
     description: `AmneziaWG ${awg.nodeName}`,
   });
 }

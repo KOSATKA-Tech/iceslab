@@ -1,8 +1,11 @@
 package amneziawg
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
+	"strconv"
+	"strings"
 )
 
 // inboundCfgWire mirrors AmneziawgConfigSchema in
@@ -28,17 +31,17 @@ type inboundCfgWire struct {
 }
 
 type obfuscationCfg struct {
-	Jc   int    `json:"jc"`
-	Jmin int    `json:"jmin"`
-	Jmax int    `json:"jmax"`
-	S1   int    `json:"s1"`
-	S2   int    `json:"s2"`
-	S3   int    `json:"s3"`
-	S4   int    `json:"s4"`
-	H1   uint32 `json:"h1"`
-	H2   uint32 `json:"h2"`
-	H3   uint32 `json:"h3"`
-	H4   uint32 `json:"h4"`
+	Jc   int             `json:"jc"`
+	Jmin int             `json:"jmin"`
+	Jmax int             `json:"jmax"`
+	S1   int             `json:"s1"`
+	S2   int             `json:"s2"`
+	S3   int             `json:"s3"`
+	S4   int             `json:"s4"`
+	H1   json.RawMessage `json:"h1"`
+	H2   json.RawMessage `json:"h2"`
+	H3   json.RawMessage `json:"h3"`
+	H4   json.RawMessage `json:"h4"`
 	// I1-I5: optional v2.0 mimicry signature packets (hex string).
 	// Empty disables that slot. Pass through to awg-quick which writes
 	// them into the [Interface] block as `I1 = <hex>` etc.
@@ -47,6 +50,39 @@ type obfuscationCfg struct {
 	I3 string `json:"i3,omitempty"`
 	I4 string `json:"i4,omitempty"`
 	I5 string `json:"i5,omitempty"`
+	// AmneziaWG 3.1
+	HeaderProtectionKey    string `json:"headerProtectionKey,omitempty"`
+	ContentPaddingAddition string `json:"contentPaddingAddition,omitempty"`
+	RekeyAfterTime         string `json:"rekeyAfterTime,omitempty"`
+	RekeyTimeout           string `json:"rekeyTimeout,omitempty"`
+	RejectAfterTime        string `json:"rejectAfterTime,omitempty"`
+	KeepaliveTimeout       string `json:"keepaliveTimeout,omitempty"`
+	MaxHandshakeAttempts   string `json:"maxHandshakeAttempts,omitempty"`
+	RandomTrailers         bool   `json:"randomTrailers,omitempty"`
+	DisableCookies         bool   `json:"disableCookies,omitempty"`
+}
+
+func parseHeaderWire(raw json.RawMessage) (uint32, string, error) {
+	if len(raw) == 0 {
+		return 0, "", nil
+	}
+	var n uint32
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n, "", nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return 0, "", err
+	}
+	s = strings.TrimSpace(s)
+	if strings.Contains(s, "-") {
+		return 0, s, nil
+	}
+	v, err := strconv.ParseUint(s, 10, 32)
+	if err != nil {
+		return 0, "", err
+	}
+	return uint32(v), "", nil
 }
 
 // toInboundConfig maps wire onto the existing config.go InboundConfig.
@@ -63,6 +99,22 @@ func (w inboundCfgWire) toInboundConfig(iface string, listenPort int) (InboundCo
 	if w.ListenPort > 0 {
 		port = w.ListenPort
 	}
+	h1, h1r, err := parseHeaderWire(w.Obfuscation.H1)
+	if err != nil {
+		return InboundConfig{}, fmt.Errorf("h1: %w", err)
+	}
+	h2, h2r, err := parseHeaderWire(w.Obfuscation.H2)
+	if err != nil {
+		return InboundConfig{}, fmt.Errorf("h2: %w", err)
+	}
+	h3, h3r, err := parseHeaderWire(w.Obfuscation.H3)
+	if err != nil {
+		return InboundConfig{}, fmt.Errorf("h3: %w", err)
+	}
+	h4, h4r, err := parseHeaderWire(w.Obfuscation.H4)
+	if err != nil {
+		return InboundConfig{}, fmt.Errorf("h4: %w", err)
+	}
 	return InboundConfig{
 		Interface:  iface,
 		ListenPort: port,
@@ -75,15 +127,18 @@ func (w inboundCfgWire) toInboundConfig(iface string, listenPort int) (InboundCo
 		S2:         w.Obfuscation.S2,
 		S3:         w.Obfuscation.S3,
 		S4:         w.Obfuscation.S4,
-		H1:         w.Obfuscation.H1,
-		H2:         w.Obfuscation.H2,
-		H3:         w.Obfuscation.H3,
-		H4:         w.Obfuscation.H4,
-		I1:         w.Obfuscation.I1,
-		I2:         w.Obfuscation.I2,
-		I3:         w.Obfuscation.I3,
-		I4:         w.Obfuscation.I4,
-		I5:         w.Obfuscation.I5,
+		H1:         h1, H2: h2, H3: h3, H4: h4,
+		H1Range: h1r, H2Range: h2r, H3Range: h3r, H4Range: h4r,
+		I1: w.Obfuscation.I1, I2: w.Obfuscation.I2, I3: w.Obfuscation.I3, I4: w.Obfuscation.I4, I5: w.Obfuscation.I5,
+		HeaderProtectionKey:    w.Obfuscation.HeaderProtectionKey,
+		ContentPaddingAddition: w.Obfuscation.ContentPaddingAddition,
+		RekeyAfterTime:         w.Obfuscation.RekeyAfterTime,
+		RekeyTimeout:           w.Obfuscation.RekeyTimeout,
+		RejectAfterTime:        w.Obfuscation.RejectAfterTime,
+		KeepaliveTimeout:       w.Obfuscation.KeepaliveTimeout,
+		MaxHandshakeAttempts:   w.Obfuscation.MaxHandshakeAttempts,
+		RandomTrailers:         w.Obfuscation.RandomTrailers,
+		DisableCookies:         w.Obfuscation.DisableCookies,
 	}, nil
 }
 
@@ -143,6 +198,11 @@ func classifyDiff(old, new InboundConfig) diffKind {
 		old.H1 != new.H1 || old.H2 != new.H2 || old.H3 != new.H3 || old.H4 != new.H4 ||
 		old.S1 != new.S1 || old.S2 != new.S2 || old.S3 != new.S3 || old.S4 != new.S4 ||
 		old.Jc != new.Jc || old.Jmin != new.Jmin || old.Jmax != new.Jmax ||
+		old.H1Range != new.H1Range || old.H2Range != new.H2Range || old.H3Range != new.H3Range || old.H4Range != new.H4Range ||
+		old.HeaderProtectionKey != new.HeaderProtectionKey || old.ContentPaddingAddition != new.ContentPaddingAddition ||
+		old.RekeyAfterTime != new.RekeyAfterTime || old.RekeyTimeout != new.RekeyTimeout || old.RejectAfterTime != new.RejectAfterTime ||
+		old.KeepaliveTimeout != new.KeepaliveTimeout || old.MaxHandshakeAttempts != new.MaxHandshakeAttempts ||
+		old.RandomTrailers != new.RandomTrailers || old.DisableCookies != new.DisableCookies ||
 		old.I1 != new.I1 || old.I2 != new.I2 || old.I3 != new.I3 || old.I4 != new.I4 || old.I5 != new.I5 {
 		return diffRestart
 	}

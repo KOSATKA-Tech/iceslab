@@ -41,11 +41,11 @@ export interface AmneziawgClientConfigOpts {
   s2: number;
   s3: number;
   s4: number;
-  /** Magic header values — must match the inbound. */
-  h1: number;
-  h2: number;
-  h3: number;
-  h4: number;
+  /** Magic header values or AWG 3.1 ranges — must match the inbound. */
+  h1: number | string;
+  h2: number | string;
+  h3: number | string;
+  h4: number | string;
   /**
    * I1-I5 — optional v2.0 mimicry packets (hex strings, empty = disabled).
    * MUST match the server inbound's values verbatim; the AmneziaWG
@@ -56,6 +56,17 @@ export interface AmneziawgClientConfigOpts {
   i3?: string;
   i4?: string;
   i5?: string;
+
+  /** AmneziaWG 3.0/3.1 parameters. Empty/false = WireGuard-compatible default. */
+  headerProtectionKey?: string;
+  contentPaddingAddition?: string;
+  rekeyAfterTime?: string;
+  rekeyTimeout?: string;
+  rejectAfterTime?: string;
+  keepaliveTimeout?: string;
+  maxHandshakeAttempts?: string;
+  randomTrailers?: boolean;
+  disableCookies?: boolean;
 
   /**
    * Routes the client tunnels through the VPN. Default `0.0.0.0/0,::/0`
@@ -94,6 +105,15 @@ export function buildAmneziawgClientConfig(opts: AmneziawgClientConfigOpts): str
   lines.push(`H2 = ${opts.h2}`);
   lines.push(`H3 = ${opts.h3}`);
   lines.push(`H4 = ${opts.h4}`);
+  if (opts.headerProtectionKey) lines.push(`HeaderProtectionKey = ${opts.headerProtectionKey}`);
+  if (opts.contentPaddingAddition) lines.push(`ContentPaddingAddition = ${opts.contentPaddingAddition}`);
+  if (opts.rekeyAfterTime) lines.push(`RekeyAfterTime = ${opts.rekeyAfterTime}`);
+  if (opts.rekeyTimeout) lines.push(`RekeyTimeout = ${opts.rekeyTimeout}`);
+  if (opts.rejectAfterTime) lines.push(`RejectAfterTime = ${opts.rejectAfterTime}`);
+  if (opts.keepaliveTimeout) lines.push(`KeepaliveTimeout = ${opts.keepaliveTimeout}`);
+  if (opts.maxHandshakeAttempts) lines.push(`MaxHandshakeAttempts = ${opts.maxHandshakeAttempts}`);
+  if (opts.randomTrailers) lines.push('RandomTrailers = on');
+  if (opts.disableCookies) lines.push('DisableCookies = on');
   // Emit I1-I5 only when set — empty values mean "no mimicry packet
   // for that slot" and the awg client rejects empty hex.
   for (const [idx, val] of [opts.i1, opts.i2, opts.i3, opts.i4, opts.i5].entries()) {
@@ -109,4 +129,14 @@ export function buildAmneziawgClientConfig(opts: AmneziawgClientConfigOpts): str
   lines.push(`PersistentKeepalive = ${opts.persistentKeepalive ?? 25}`);
 
   return lines.join('\n') + '\n';
+}
+
+/**
+ * Documented INCY/AmneziaWG line format: amneziawg://<base64url(conf)>#Name.
+ * Base64url is unpadded per INCY docs; the name goes after the fragment.
+ */
+export function buildAmneziawgLink(opts: AmneziawgClientConfigOpts, name: string): string {
+  const conf = buildAmneziawgClientConfig(opts);
+  const encoded = Buffer.from(conf, 'utf8').toString('base64url');
+  return `amneziawg://${encoded}#${encodeURIComponent(name)}`;
 }

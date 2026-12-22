@@ -13,10 +13,10 @@ import (
 // real-shape keys instead of placeholder strings. All-zero (priv) and
 // 0x04-prefixed-zero (pub) are valid 32-byte base64.
 const (
-	testWGPrivKey  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	testWGPubKeyA  = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	testWGPubKeyB  = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	testWGPubKeyC  = "DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	testWGPrivKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	testWGPubKeyA = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	testWGPubKeyB = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	testWGPubKeyC = "DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 )
 
 func validInbound() InboundConfig {
@@ -76,7 +76,6 @@ func TestInboundValidation(t *testing.T) {
 	}{
 		{"missing private key", func(c *InboundConfig) { c.PrivateKey = "" }, "PrivateKey"},
 		{"H1 zero", func(c *InboundConfig) { c.H1 = 0 }, "H1"},
-		{"H3 collides with WG default", func(c *InboundConfig) { c.H3 = 3 }, "H3"},
 		{"H1 == H2", func(c *InboundConfig) { c.H1 = c.H2 }, "distinct"},
 		{"Jmin > Jmax", func(c *InboundConfig) { c.Jmin = 200; c.Jmax = 100 }, "Jmin"},
 	}
@@ -216,5 +215,50 @@ func TestWriteConfigAtomic(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
 		t.Errorf("temp file lingered: %v", err)
+	}
+}
+
+func TestAWG31RenderAndValidation(t *testing.T) {
+	cfg := validInbound()
+	cfg.S1, cfg.S2, cfg.S3, cfg.S4 = 12, 24, 36, 48
+	cfg.H1, cfg.H2, cfg.H3, cfg.H4 = 1, 2, 3, 4
+	cfg.HeaderProtectionKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
+	cfg.ContentPaddingAddition = "0-128"
+	cfg.RekeyAfterTime = "100-130"
+	cfg.RekeyTimeout = "3-7"
+	cfg.RejectAfterTime = "150-200"
+	cfg.KeepaliveTimeout = "8-12"
+	cfg.MaxHandshakeAttempts = "5-10"
+	cfg.RandomTrailers = true
+	cfg.DisableCookies = true
+	cfg.I1 = "<b 0x0100000011223344><r 16><t>"
+	out, err := renderConfig(cfg, nil)
+	if err != nil {
+		t.Fatalf("render AWG3.1: %v", err)
+	}
+	for _, want := range []string{"H1 = 1\n", "HeaderProtectionKey = ", "ContentPaddingAddition = 0-128\n", "RekeyAfterTime = 100-130\n", "RandomTrailers = on\n", "DisableCookies = on\n", "I1 = <b 0x0100000011223344><r 16><t>\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in output:\n%s", want, out)
+		}
+	}
+	bad := cfg
+	bad.HeaderProtectionKey = "short"
+	if err := bad.validate(); err == nil {
+		t.Fatal("short HeaderProtectionKey must be rejected")
+	}
+	bad = cfg
+	bad.S1 = 11
+	if err := bad.validate(); err == nil {
+		t.Fatal("HeaderProtectionKey with S1<12 must be rejected")
+	}
+	bad = cfg
+	bad.H2Range = "1-2"
+	if err := bad.validate(); err == nil {
+		t.Fatal("overlapping H ranges must be rejected")
+	}
+	bad = cfg
+	bad.I2 = "<r 10>\nPostUp=id"
+	if err := bad.validate(); err == nil {
+		t.Fatal("newline in CPS must be rejected")
 	}
 }
