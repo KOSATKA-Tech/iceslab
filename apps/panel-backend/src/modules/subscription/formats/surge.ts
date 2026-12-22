@@ -23,6 +23,7 @@ export function buildSurgeConf(endpoints: SubscriptionEndpoint[]): string {
       lines.push(`${name} = ss, ${e.host}, ${e.port}, encrypt-method=${e.method}, password=${e.password}, udp-relay=true`);
     } else if (e.protocol === 'hysteria') {
       const p = [`${name} = hysteria2, ${e.host}, ${e.port}, password=${e.password}`];
+      if (e.sni) p.push(`sni=${e.sni}`);
       if (e.downMbps) p.push(`download-bandwidth=${e.downMbps}`);
       if (e.obfsPassword) p.push(`salamander-password=${e.obfsPassword}`);
       if (e.portHoppingStart && e.portHoppingEnd) {

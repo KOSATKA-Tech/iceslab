@@ -60,6 +60,8 @@ function isUniqueViolation(err: unknown): boolean {
 
 // ───── Service methods ─────
 
+const DEFAULT_MONTHLY_TRAFFIC_BYTES = 1_000_000_000_000n;
+
 export async function createUser(input: CreateUserInput): Promise<PublicUserDto> {
   const existing = await repo.findActiveByUsername(input.username);
   if (existing) {
@@ -77,6 +79,7 @@ export async function createUser(input: CreateUserInput): Promise<PublicUserDto>
   }
 
   const creds = generateUserCredentials();
+  const customTrafficLimit = gbToBytes(input.trafficLimitGb);
 
   let user;
   try {
@@ -91,8 +94,8 @@ export async function createUser(input: CreateUserInput): Promise<PublicUserDto>
       amneziawgPrivateKey: creds.amneziawgPrivateKey,
       amneziawgPublicKey:  creds.amneziawgPublicKey,
 
-      trafficLimitBytes:    gbToBytes(input.trafficLimitGb),
-      trafficLimitStrategy: input.trafficLimitStrategy,
+      trafficLimitBytes:    customTrafficLimit ?? DEFAULT_MONTHLY_TRAFFIC_BYTES,
+      trafficLimitStrategy: customTrafficLimit === null ? 'month' : input.trafficLimitStrategy,
       expireAt:             daysFromNow(input.expireDays),
 
       hwidDeviceLimit: input.hwidDeviceLimit ?? null,

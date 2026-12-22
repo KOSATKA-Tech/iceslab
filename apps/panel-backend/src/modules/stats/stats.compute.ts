@@ -16,6 +16,7 @@ export interface StatsUserEntry {
   userId: string;
   bytesIn?: number;
   bytesOut?: number;
+  cumulative?: boolean;
 }
 
 export interface NodeStatsInput {
@@ -150,6 +151,16 @@ export function computeUserDeltas(
     snapshots.push({ userId, cumIn, cumOut });
   }
   return { deltas, snapshots };
+}
+
+export function splitUserCounters(users: StatsUserEntry[], legacyCumulative: boolean) {
+  const cumulative: StatsUserEntry[] = [];
+  const deltas: StatsUserEntry[] = [];
+  for (const user of users) {
+    const target = (user.cumulative ?? legacyCumulative) ? cumulative : deltas;
+    target.push(user);
+  }
+  return { cumulative, deltas };
 }
 
 export function computeNodeStatsWrites(input: NodeStatsInput): NodeStatsWrites {

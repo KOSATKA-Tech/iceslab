@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   computeNodeStatsWrites,
   computeUserDeltas,
+  splitUserCounters,
   type UserSnapshot,
 } from './stats.compute.js';
 
@@ -319,4 +320,25 @@ describe('computeUserDeltas (#5 - non-destructive cumulative)', () => {
     const nextTick = computeUserDeltas([{ userId: 'u1', bytesIn: 400, bytesOut: 0 }], baseline);
     expect(nextTick.deltas[0]!.bytesIn).toBe(300); // 150 (lost tick) + 150 (this tick), nothing dropped
   });
+});
+
+it('keeps interval counters out of cumulative snapshots when Xray misses a poll', () => {
+  const hy2 = { userId: 'same-user', bytesIn: 100, cumulative: false };
+  const xray = { userId: 'same-user', bytesIn: 8_100, cumulative: true };
+  const snapshot = new Map([['same-user', { cumIn: 8_000n, cumOut: 0n }]]);
+
+  const missed = splitUserCounters([hy2], true);
+  expect(missed.deltas).toEqual([hy2]);
+  expect(computeUserDeltas(missed.cumulative, snapshot).snapshots).toEqual([]);
+
+  const recovered = splitUserCounters([hy2, xray], true);
+  const xrayDelta = computeUserDeltas(recovered.cumulative, snapshot);
+  expect(xrayDelta.deltas).toEqual([{ userId: 'same-user', bytesIn: 100, bytesOut: 0 }]);
+  expect(recovered.deltas).toEqual([hy2]);
+});
+
+it('preserves the response-level mode for nodes without per-user tags', () => {
+  const row = { userId: 'legacy', bytesIn: 10 };
+  expect(splitUserCounters([row], true).cumulative).toEqual([row]);
+  expect(splitUserCounters([row], false).deltas).toEqual([row]);
 });

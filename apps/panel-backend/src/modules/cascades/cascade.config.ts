@@ -296,8 +296,14 @@ export function buildBalancerCascadeConfigs(
       // is silently ignored and the probe falls back to xray's default target.
       probeURL: OBSERVATORY_PROBE_URL,
       probeInterval: OBSERVATORY_PROBE_INTERVAL,
+      enableConcurrency: true,
     },
-    balancers: [{ tag: BALANCER_TAG, selector: [LINK_OUT_TAG], strategy: { type: 'leastPing' } }],
+    balancers: [{
+      tag: BALANCER_TAG,
+      selector: [LINK_OUT_TAG],
+      strategy: { type: 'leastPing' },
+      fallbackTag: 'blocked',
+    }],
   });
 
   // Exits: each terminates its own link-in and egresses via freedom, firewalled
