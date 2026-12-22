@@ -541,6 +541,8 @@ export async function generateSubscription(
       const awgOpts = {
         privateKey: user.amneziawgPrivateKey,
         allowedIp: `${peer.ip}/32`,
+        dns: ['1.1.1.1', '8.8.8.8'],
+        mtu: 1280,
         serverPublicKey: cfg.serverPublicKey,
         jc: cfg.obfuscation.jc,
         jmin: cfg.obfuscation.jmin,
