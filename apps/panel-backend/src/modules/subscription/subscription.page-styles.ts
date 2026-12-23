@@ -32,7 +32,7 @@ export const PAGE_CSS = String.raw`
     --sans:'Space Grotesk','Inter',system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
   }
   *{box-sizing:border-box;}
-  html,body{margin:0; padding:0;}
+  html,body{margin:0; padding:0; max-width:100%; overflow-x:hidden;}
   body{
     background:var(--ground); color:var(--snow); font-family:var(--sans);
     font-size:14px; line-height:1.45; -webkit-font-smoothing:antialiased;
@@ -93,17 +93,18 @@ export const PAGE_CSS = String.raw`
     width:100%; max-width:var(--col); display:flex; gap:10px;
   }
   .hbtn{
-    flex:1 1 0; min-width:0; display:flex; align-items:center; justify-content:center; gap:8px;
+    flex:1 1 0; min-width:0; display:flex; align-items:center; justify-content:center; gap:8px; overflow:hidden;
     height:38px; border-radius:11px; background:var(--card2); border:1px solid var(--hair2);
     font-size:13px; font-weight:500; color:#C8D4E3; text-decoration:none;
   }
   .hbtn .ic{width:14px; height:14px;}
+  .hbtn > span{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
   .hbtn--qr{background:var(--cyan-bg); border-color:var(--edge-accent); color:var(--cyan);}
   .hbtn:hover{border-color:var(--edge-accent2);}
   .hbtn__short{display:none;}
 
   /* Cards */
-  .card{background:var(--card); border:1px solid var(--hair); border-radius:18px; padding:22px; position:relative;}
+  .card{background:var(--card); border:1px solid var(--hair); border-radius:18px; padding:22px; position:relative; min-width:0; max-width:100%;}
 
   /* Subscription card: who this is, then four facts as tiles. */
   .sub-card{display:flex; flex-direction:column; gap:20px;}
@@ -118,7 +119,7 @@ export const PAGE_CSS = String.raw`
   .sub-card__badge--bad{background:#2A1519; border-color:#5B2A31; color:var(--bad);}
   .sub-card__badge--mute{background:var(--mute-bg); border-color:var(--mute-edge); color:var(--mist);}
   .sub-card__who{flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;}
-  .sub-card__name{font-size:19px; font-weight:700; line-height:24px;}
+  .sub-card__name{font-size:19px; font-weight:700; line-height:24px; overflow-wrap:anywhere;}
   .sub-card__note{font-size:13px; line-height:17px; color:var(--mist);}
   .sub-card__note--warn{color:var(--warn-ink);}
   .sub-card__note--bad{color:var(--bad-ink);}
@@ -164,21 +165,24 @@ export const PAGE_CSS = String.raw`
      fit a scrolling row at this width, and a scrolling row nobody notices is
      the same as a hidden one. */
   .install{display:flex; flex-direction:column; gap:18px;}
-  .install__head{display:flex; align-items:center; gap:16px;}
-  .install__title{flex:1 1 0; min-width:0; margin:0; font-size:20px; font-weight:700; line-height:24px;}
-  .platform{position:relative; flex-shrink:0;}
+  .install__head{display:flex; align-items:center; gap:16px; min-width:0;}
+  .install__title{flex:1 1 0; min-width:0; margin:0; font-size:20px; font-weight:700; line-height:24px; overflow-wrap:anywhere;}
+  .platform{position:relative; flex-shrink:0; min-width:0; max-width:min(100%, 380px);}
+  .scan .platform{max-width:min(100%, 360px);}
   .platform__btn{display:flex; align-items:center; gap:10px; height:36px; padding:0 14px;
-    border-radius:11px; background:var(--card2); border:1px solid var(--edge-accent);
-    font-size:13px; font-weight:500; color:var(--snow);}
+    max-width:100%; min-width:0; border-radius:11px; background:var(--card2); border:1px solid var(--edge-accent);
+    font-size:13px; font-weight:500; color:var(--snow); text-align:left;}
+  .platform__btn > span:not([data-platform-icon]){flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
   .platform__btn .ic{width:15px; height:15px;}
   .platform__btn .ic--sel{width:11px; height:11px;}
   .platform__menu{position:absolute; right:0; top:calc(100% + 6px); z-index:40; min-width:200px;
-    display:none; flex-direction:column; padding:6px; gap:2px;
+    max-width:min(440px, calc(100vw - 32px)); display:none; flex-direction:column; padding:6px; gap:2px;
     border-radius:12px; background:var(--card2); border:1px solid var(--hair2);
     box-shadow:0 18px 40px rgba(4,8,13,.55);}
   .platform.is-open .platform__menu{display:flex;}
-  .platform__item{display:flex; align-items:center; gap:10px; height:34px; padding:0 10px;
-    border-radius:8px; font-size:13px; color:#C8D4E3; text-align:left;}
+  .platform__item{display:flex; align-items:center; gap:10px; min-height:34px; padding:7px 10px;
+    border-radius:8px; font-size:13px; color:#C8D4E3; text-align:left; max-width:100%;}
+  .platform__item > span{min-width:0; overflow-wrap:anywhere;}
   .platform__item .ic{width:15px; height:15px;}
   .platform__item:hover{background:var(--sunk);}
   .platform__item.is-on{color:var(--cyan); background:var(--cyan-bg);}
@@ -186,7 +190,7 @@ export const PAGE_CSS = String.raw`
      still be able to reach every platform. The menu opens in place and every
      panel is shown, one after another, rather than one panel and no way to
      the others. */
-  .nojs .platform__menu{display:flex; position:static; margin-top:6px;}
+  .nojs .platform__menu{display:flex; position:static; margin-top:6px; width:100%; max-width:100%; min-width:0;}
   .nojs .panel{display:flex;}
 
   .panel{display:none; flex-direction:column; gap:18px;}
@@ -288,13 +292,14 @@ export const PAGE_CSS = String.raw`
   .step__field-value{font-family:var(--mono); font-size:17px; line-height:24px; color:#C8D4E3;
     word-break:break-all; user-select:all;}
   .conf-list{display:flex; flex-direction:column; gap:8px; padding-top:4px;}
-  .conf-row{display:flex; align-items:center; gap:12px; min-height:40px; padding:8px 14px;
+  .conf-row{display:flex; align-items:center; gap:12px; flex-wrap:wrap; min-height:40px; padding:8px 14px;
     border-radius:11px; background:var(--card2); border:1px solid var(--hair2);
-    text-align:left; width:100%; text-decoration:none;}
+    text-align:left; width:100%; max-width:100%; text-decoration:none;}
   .conf-row:hover{border-color:var(--edge-accent2);}
   .conf-row__name{flex:1 1 0; min-width:0; font-size:13px; font-weight:500; line-height:16px;
     color:var(--snow); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
-  .conf-row__file{font-family:var(--mono); font-size:12px; line-height:16px; color:var(--mist);}
+  .conf-row__file{font-family:var(--mono); font-size:12px; line-height:16px; color:var(--mist);
+    min-width:0; max-width:100%; overflow-wrap:anywhere;}
 
   .empty{color:var(--mist); font-size:13px; padding:6px 2px;}
 
@@ -348,10 +353,11 @@ export const PAGE_CSS = String.raw`
     word-break:break-all; white-space:pre-wrap; max-height:200px; overflow:auto;}
   .qbx__note{display:block; margin-top:8px; font-size:11px; line-height:15px; color:#5A6672;}
   .qr-plate .qbx[data-qr-pending] .qbx__fallback{width:300px;}
-  .qrf figcaption{color:var(--mist); font-size:11px; margin-top:10px; font-family:var(--mono);}
-  .copyk{display:inline-block; margin-top:10px; cursor:pointer; font-size:12px; font-weight:500; text-decoration:none;
+  .qrf{min-width:0; max-width:100%;}
+  .qrf figcaption{color:var(--mist); font-size:11px; margin-top:10px; font-family:var(--mono); max-width:100%; overflow-wrap:anywhere;}
+  .copyk{display:inline-block; margin-top:10px; max-width:100%; cursor:pointer; font-size:12px; font-weight:500; text-decoration:none;
     border:1px solid var(--hair); background:var(--ground2); color:var(--cyan);
-    border-radius:8px; padding:7px 14px;}
+    border-radius:8px; padding:7px 14px; white-space:normal; overflow-wrap:anywhere;}
   .copyk:hover{border-color:var(--cyan2);}
   /* Downloads. The card reuses the "all apps" expander, so it carries no
      machinery of its own; --flat drops the inner plate, which would otherwise
@@ -366,9 +372,9 @@ export const PAGE_CSS = String.raw`
   /* Кнопки шага. Без них ссылка рисовалась подчёркнутым текстом браузера и
      читалась как сноска, а не как то, что надо нажать. */
   .step__buttons{display:flex; flex-wrap:wrap; gap:10px; padding-top:4px;}
-  .step-btn{display:inline-flex; align-items:center; gap:9px; height:36px; padding:0 14px;
+  .step-btn{display:inline-flex; align-items:center; gap:9px; min-height:36px; max-width:100%; padding:8px 14px;
     border-radius:11px; background:var(--cyan-bg); border:1px solid var(--edge-accent2);
-    font-size:13px; font-weight:500; color:var(--cyan); text-decoration:none; white-space:nowrap;}
+    font-size:13px; font-weight:500; line-height:17px; color:var(--cyan); text-decoration:none; white-space:normal; overflow-wrap:anywhere;}
   .step-btn:hover{border-color:var(--edge-accent);}
   .step-btn .ic{width:13px; height:13px;}
   .step-btn b{font-weight:700;}
@@ -396,8 +402,8 @@ export const PAGE_CSS = String.raw`
     border-radius:12px; background:var(--card2); border:1px solid var(--hair2);}
   .dl-row__col{flex:1 1 220px; min-width:0; display:flex; flex-direction:column; gap:3px;}
   .dl-row__actions{display:flex; gap:8px; flex-shrink:0;}
-  .dl-row__name{display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600;
-    line-height:18px; color:var(--snow);}
+  .dl-row__name{display:flex; align-items:center; gap:8px; min-width:0; font-size:14px; font-weight:600;
+    line-height:18px; color:var(--snow); overflow-wrap:anywhere;}
   .dl-row__note{font-size:12px; line-height:16px; color:var(--mist);}
   .dl-row__note--warn{color:var(--warn);}
   /* The four HTTP-proxy fields Telegram Desktop asks for, selectable. */
@@ -413,9 +419,9 @@ export const PAGE_CSS = String.raw`
      точкой: акцент на КАЖДОЙ строке перестаёт быть акцентом, а отмечена та,
      что подходит выбранной платформе. Приглушённая кнопка остаётся рабочей,
      это не «выключено». */
-  .dl-btn{display:inline-flex; align-items:center; gap:8px; height:34px; padding:0 13px;
+  .dl-btn{display:inline-flex; align-items:center; justify-content:center; gap:8px; height:34px; max-width:100%; padding:0 13px;
     border-radius:10px; background:var(--tile); border:1px solid var(--hair2);
-    font-size:13px; font-weight:500; color:#C8D4E3; text-decoration:none; white-space:nowrap;}
+    font-size:13px; font-weight:500; color:#C8D4E3; text-decoration:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
   .dl-btn .ic{width:13px; height:13px;}
   .dl-btn--ghost{background:var(--card2); border-color:var(--hair2); color:var(--mist);}
   .dl-row.is-fit .dl-btn:not(.dl-btn--ghost){background:var(--cyan-bg);
@@ -440,6 +446,7 @@ export const PAGE_CSS = String.raw`
   .modal{width:100%; max-width:460px; max-height:calc(100vh - 48px); overflow:auto;
     display:flex; flex-direction:column; gap:18px; padding:26px;
     border-radius:20px; background:var(--card); border:1px solid var(--hair2);}
+  .modal > *{flex-shrink:0;}
   .modal__handle{display:none;}
   .modal__head{display:flex; align-items:flex-start; gap:12px;}
   .modal__col{flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:7px;}
@@ -509,8 +516,11 @@ export const PAGE_CSS = String.raw`
     .sub-card__row{flex-direction:column;}
     .tile{height:auto; min-height:66px; padding:11px 13px; gap:5px; border-radius:12px;}
     .tile__value{font-size:14px; line-height:18px;}
-    .install__head{flex-wrap:wrap; gap:10px;}
-    .install__title{font-size:18px;}
+    .install__head{flex-direction:column; align-items:stretch; flex-wrap:nowrap; gap:10px;}
+    .install__title{flex:0 0 auto; width:100%; font-size:18px;}
+    .install__head .platform{width:100%; max-width:100%; flex-shrink:1; align-self:stretch;}
+    .install__head .platform__btn{width:100%; max-width:100%; justify-content:flex-start;}
+    .install__head .platform__menu{left:0; right:0; width:100%; min-width:0; max-width:none;}
     .apps__row,.all-apps__row{grid-template-columns:minmax(0, 1fr);}
     .app-card{height:50px;}
     .spacer{display:none;}
@@ -525,6 +535,8 @@ export const PAGE_CSS = String.raw`
     .linkrow{flex-direction:column; align-items:stretch; gap:8px;}
     .linkrow .copy{width:100%;}
     .dl-card{padding:14px;}
+    .qrview{min-height:0;}
+    .qrf{width:100%;}
     .dl-row{align-items:stretch; flex-direction:column; gap:10px; padding:11px 12px;}
     .dl-row__col{flex:0 0 auto;}
     .dl-btn{flex:1 1 0; min-width:0; justify-content:center; height:34px; padding:0 10px;}
