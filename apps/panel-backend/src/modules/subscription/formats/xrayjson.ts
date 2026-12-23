@@ -138,11 +138,10 @@ const TLS_FRAGMENT_SETTINGS: Record<string, string> = {
 /**
  * Split DNS (R2). RU domains resolve via Yandex DNS (77.88.8.8) so RU CDNs
  * return geo-correct answers; `skipFallback` keeps those queries off the
- * general resolver. Everything else asks 8.8.8.8. Xray's built-in DNS obeys
- * the routing table above, so the 77.88.8.8 query itself rides direct
- * (matches geoip:ru) while 8.8.8.8 rides the tunnel - no plaintext foreign
- * DNS on the RU wire. Plain-IP servers dodge the DoH bootstrap problem
- * (resolving the resolver's own hostname).
+ * general resolver. Everything else asks Cloudflare DoH at 1.1.1.1. Plain
+ * UDP to 8.8.8.8 times out on Russian ISPs and in INCY (its core resolves
+ * before routing), while DoH over 443 works there without a hostname lookup;
+ * INCY's own working provider config uses the same `https://1.1.1.1/dns-query`.
  */
 const RU_SPLIT_DNS: Record<string, unknown> = {
   servers: [
@@ -151,7 +150,7 @@ const RU_SPLIT_DNS: Record<string, unknown> = {
       domains: ['geosite:category-ru', 'geosite:category-gov-ru'],
       skipFallback: true,
     },
-    '8.8.8.8',
+    'https://1.1.1.1/dns-query',
   ],
 };
 
@@ -429,13 +428,28 @@ export function buildXrayJson(
   // listing of an overlapping domain. The proxy bucket needs an actual proxy
   // outbound to target; with no xray endpoints it is dropped (no valid tag).
   const cdl = opts.customDomainLists;
+  const bucket = (list: readonly string[], target: Record<string, unknown>) => {
+    // `customDomainLists` stores what the operator typed; a `geoip:` (or bare
+    // IP/CIDR) item is an IP condition, not a domain. Xray ANDs fields of one
+    // rule, so mixing both into one `domain` array either leaves the IP entry
+    // dead (literal hostname) or, once moved next to domains, turns the rule
+    // into domain AND ip. Emit one rule per matcher kind with the same target.
+    const domains: string[] = [];
+    const ips: string[] = [];
+    for (const item of list) {
+      if (item.startsWith('geoip:')) ips.push(item);
+      else domains.push(item);
+    }
+    return [
+      ...(domains.length ? [{ type: 'field', domain: domains, ...target }] : []),
+      ...(ips.length ? [{ type: 'field', ip: ips, ...target }] : []),
+    ];
+  };
   const customDomainRules: Record<string, unknown>[] = cdl
     ? [
-        ...(cdl.block.length ? [{ type: 'field', domain: cdl.block, outboundTag: 'block' }] : []),
-        ...(cdl.direct.length ? [{ type: 'field', domain: cdl.direct, outboundTag: 'direct' }] : []),
-        ...(cdl.proxy.length && proxyTags.length > 0
-          ? [{ type: 'field', domain: cdl.proxy, outboundTag: proxyTags[0] }]
-          : []),
+        ...bucket(cdl.block, { outboundTag: 'block' }),
+        ...bucket(cdl.direct, { outboundTag: 'direct' }),
+        ...(proxyTags.length > 0 ? bucket(cdl.proxy, { outboundTag: proxyTags[0] }) : []),
       ]
     : [];
 
@@ -722,42 +736,6 @@ function cleanGeoInValue(value: unknown): unknown {
 
 const MATCHER_KEYS = ['domain', 'ip', 'port', 'source', 'user', 'protocol', 'network', 'attrs', 'inboundTag'] as const;
 
-/**
- * INCY/Ferrum's router feeds every entry of a rule's `domain` array to the
- * geosite loader. A `geoip:*` token there makes it parse geoip.dat as a
- * geosite list and fail with an "invalid geodata protobuf" startup error.
- * Xray Go treats it as a literal domain, which never matches anything useful,
- * so split the matchers into the right arrays without changing policy.
- */
-function moveMisplacedGeoMatchers(rule: Record<string, unknown>): void {
-  if (Array.isArray(rule.domain)) {
-    const domains: unknown[] = [];
-    const misplaced: string[] = [];
-    for (const item of rule.domain) {
-      if (typeof item === 'string' && /^geoip:/i.test(item)) misplaced.push(item);
-      else domains.push(item);
-    }
-    if (misplaced.length > 0) {
-      rule.domain = domains;
-      const ips = Array.isArray(rule.ip) ? rule.ip : [];
-      rule.ip = [...new Set([...ips, ...misplaced])];
-    }
-  }
-  if (Array.isArray(rule.ip)) {
-    const ips: unknown[] = [];
-    const misplaced: string[] = [];
-    for (const item of rule.ip) {
-      if (typeof item === 'string' && /^geosite:/i.test(item)) misplaced.push(item);
-      else ips.push(item);
-    }
-    if (misplaced.length > 0) {
-      rule.ip = ips;
-      const domains = Array.isArray(rule.domain) ? rule.domain : [];
-      rule.domain = [...new Set([...domains, ...misplaced])];
-    }
-  }
-}
-
 export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): void {
   cleanGeoInValue(config);
   const routing = config.routing;
@@ -767,7 +745,6 @@ export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): voi
       routingObj.rules = routingObj.rules.filter((raw) => {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return true;
         const rule = raw as Record<string, unknown>;
-        moveMisplacedGeoMatchers(rule);
         let emptied = false;
         for (const key of MATCHER_KEYS) {
           if (Array.isArray(rule[key]) && rule[key].length === 0) {

@@ -278,8 +278,9 @@ describe('buildXrayJson', () => {
         domains: ['geosite:category-ru', 'geosite:category-gov-ru'],
         skipFallback: true,
       });
-      // General resolver second: plain IP (no DoH bootstrap problem).
-      expect(cfg.dns.servers[1]).toBe('8.8.8.8');
+      // General resolver second: Cloudflare DoH by IP (no bootstrap lookup;
+      // plain UDP 8.8.8.8 is blocked on RU ISPs and timed out in INCY).
+      expect(cfg.dns.servers[1]).toBe('https://1.1.1.1/dns-query');
     });
 
     it('ru-split composes with bundle=balancer (preset rules first, balancer catch-all last)', () => {
@@ -521,7 +522,28 @@ describe('buildXrayJson', () => {
       expect(rules[rules.length - 1].network).toBe('tcp,udp');
     });
 
-    it('only emits buckets that have entries (proxy-only)', () => {
+    it('emits a separate ip rule for geoip items in customDomainLists buckets', () => {
+    const cfg = parse(
+      buildXrayJson([xrayEp], {
+        customDomainLists: {
+          block: ['geosite:category-ads', 'ads.example.com'],
+          direct: ['domain:ru', 'geoip:private', 'geoip:direct'],
+          proxy: ['geosite:youtube'],
+        },
+      }),
+    );
+    const rules = cfg.routing.rules;
+    expect(rules[0]).toEqual({
+      type: 'field',
+      domain: ['geosite:category-ads', 'ads.example.com'],
+      outboundTag: 'block',
+    });
+    expect(rules[1]).toEqual({ type: 'field', domain: ['domain:ru'], outboundTag: 'direct' });
+    expect(rules[2]).toEqual({ type: 'field', ip: ['geoip:private', 'geoip:direct'], outboundTag: 'direct' });
+    expect(rules[3]).toEqual({ type: 'field', domain: ['geosite:youtube'], outboundTag: endpointTag(xrayEp) });
+  });
+
+  it('only emits buckets that have entries (proxy-only)', () => {
       const cfg = parse(
         buildXrayJson([xrayEp], {
           customDomainLists: { direct: [], proxy: ['youtube.com'], block: [] },
@@ -957,41 +979,6 @@ describe('INCY geosite compatibility', () => {
     makeXrayJsonIncyCompatible(cfg);
     const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
     expect(rules).toEqual([{ type: 'field', ip: ['1.2.3.4/32'], outboundTag: 'block' }]);
-  });
-
-  it('moves geoip tokens out of domain rules and geosite tokens out of ip rules', () => {
-    const cfg: Record<string, unknown> = {
-      routing: {
-        rules: [
-          {
-            type: 'field',
-            domain: ['domain:ru', 'geoip:private', 'geoip:direct'],
-            ip: ['geoip:whitelist'],
-            outboundTag: 'direct',
-          },
-          {
-            type: 'field',
-            domain: ['geosite:category-ads', 'geosite:category-ads-all', 'geosite:torrent'],
-            ip: ['geosite:category-ru', 'geoip:ru', '1.2.3.4/32'],
-            outboundTag: 'block',
-          },
-        ],
-      },
-    };
-    makeXrayJsonIncyCompatible(cfg);
-    const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
-    expect(rules[0]).toEqual({
-      type: 'field',
-      domain: ['domain:ru'],
-      ip: ['geoip:whitelist', 'geoip:private', 'geoip:direct'],
-      outboundTag: 'direct',
-    });
-    expect(rules[1]).toEqual({
-      type: 'field',
-      domain: ['geosite:category-ads', 'geosite:torrent', 'geosite:category-ru'],
-      ip: ['1.2.3.4/32'],
-      outboundTag: 'block',
-    });
   });
 });
 
