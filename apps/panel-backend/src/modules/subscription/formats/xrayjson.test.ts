@@ -834,6 +834,7 @@ describe('buildXrayJsonArray routing (T2)', () => {
     );
     expect(v.streamSettings.network).toBe('xhttp');
     expect(v.streamSettings.xhttpSettings.path).toBe('/dl');
-    expect(v.streamSettings.xhttpSettings.mode).toBe('auto');
+    expect(v.streamSettings.xhttpSettings.mode).toBe('packet-up');
+    expect(v.streamSettings.xhttpSettings.extra).toEqual({ path: '/dl', uplinkHTTPMethod: 'GET' });
   });
 });

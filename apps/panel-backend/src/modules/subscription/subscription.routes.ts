@@ -49,6 +49,16 @@ const TokenParamSchema = z.object({
   token: z.string().min(8).max(128),
 });
 
+/** KOSATKA: endpoints that make up the client-side Auto · Optimal config. */
+function isAutoOptimalEndpoint(e: SubscriptionEndpoint): boolean {
+  return (
+    e.protocol === 'xray' &&
+    !isPlainXray(e) &&
+    e.autoOptimal === true &&
+    (e.subprotocol ?? 'vless') === 'vless'
+  );
+}
+
 // From the shared list, not a copy of it. The copy in hosts.schemas.ts drifted
 // by two names in one direction and one in the other, and the visible symptom
 // was a 400 on saving a host with a format this route serves happily.
@@ -100,6 +110,11 @@ const QuerySchema = z.object({
   // contract nobody asked us to change. The download buttons on the human page
   // pass `&dl=1`; every existing address stays byte for byte what it was.
   dl: z.enum(['0', '1']).optional(),
+  // KOSATKA: on xrayjson / xrayjson-array, `auto=1` returns the client-side
+  // Auto · Optimal config built from the profiles marked `autoOptimal`
+  // (multiple independent VLESS outbounds + observatory + leastPing) instead
+  // of the full per-server list.
+  auto: z.enum(['0', '1']).optional(),
   // Only these protocols (subscription.protocols.ts), comma-separated. Read
   // and checked by parseProtocolsParam before this schema runs, so an unknown
   // name is answered by name; here it only has to be a string.
@@ -836,6 +851,13 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
                   result.endpoints.filter((e) => !formatDisabledForHost(e.disableForFormats, f)),
                 ).length > 0,
             ),
+            autoOptimal: result.endpoints.some(
+              (e) =>
+                e.autoOptimal === true &&
+                e.protocol === 'xray' &&
+                !isPlainXray(e) &&
+                (e.subprotocol ?? 'vless') === 'vless',
+            ),
             awgNodes,
             mtprotoNodes,
             telegramProxies,
@@ -1045,6 +1067,29 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             query.bundle === 'balancer' || query.bundle === 'flat'
               ? query.bundle
               : undefined;
+          if (query.auto === '1') {
+            // KOSATKA Auto · Optimal: one full Xray JSON config whose
+            // outbounds are the independent foreign VLESS members (profiles
+            // marked autoOptimal), balanced client-side by leastPing over an
+            // observatory, with the first verified member as fallback.
+            return reply
+              .type('application/json')
+              .send(
+                buildXrayJson(served.filter(isAutoOptimalEndpoint), {
+                  bundle: 'balancer',
+                  probeIntervalSec: 30,
+                  enableConcurrency: true,
+                  fallbackToFirst: true,
+                  remarks: '🌐 Auto · Optimal',
+                  routingPreset,
+                  ownPresetRules,
+                  customRules: customRoutingRules,
+                  customDomainLists,
+                  tlsFragment,
+                  frame,
+                }),
+              );
+          }
           return reply
             .type('application/json')
             .send(buildXrayJson(served, { bundle: xjBundle, routingPreset, ownPresetRules, customRules: customRoutingRules, customDomainLists, tlsFragment, frame }));
@@ -1054,6 +1099,29 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           // endpoint), the shape Happ / V2RayTun parse as N separate servers.
           // Carries the same routing surface as single-config xrayjson, minus
           // `bundle` (no balancer: the client picks a server, not an outbound).
+          if (query.auto === '1') {
+            // KOSATKA: INCY imports an Xray JSON array as one server per
+            // element; a single-element array carrying the client-side
+            // balancer config becomes the "🌐 Auto · Optimal" profile.
+            const autoCfg = JSON.parse(
+              buildXrayJson(served.filter(isAutoOptimalEndpoint), {
+                bundle: 'balancer',
+                probeIntervalSec: 30,
+                enableConcurrency: true,
+                fallbackToFirst: true,
+                remarks: '🌐 Auto · Optimal',
+                routingPreset,
+                ownPresetRules,
+                customRules: customRoutingRules,
+                customDomainLists,
+                tlsFragment,
+                frame,
+              }),
+            ) as unknown;
+            return reply
+              .type('application/json')
+              .send(JSON.stringify([autoCfg], null, 2) + '\n');
+          }
           return reply
             .type('application/json')
             .send(buildXrayJsonArray(served, { routingPreset, ownPresetRules, customRules: customRoutingRules, customDomainLists, tlsFragment, frame }));

@@ -44,7 +44,7 @@ func TestTheGeometryThePanelMintsIsOneTheAgentRenders(t *testing.T) {
 		if err != nil {
 			t.Fatalf("#%d render: %v", i, err)
 		}
-		for _, want := range []string{"MTU = 1376\n", "HeaderProtectionKey = " + w.HeaderProtectionKey + "\n", "RandomTrailers = on\n", "H1 = " + w.H1 + "\n"} {
+		for _, want := range []string{"MTU = 1280\n", "HeaderProtectionKey = " + w.HeaderProtectionKey + "\n", "RandomTrailers = on\n", "H1 = " + w.H1 + "\n"} {
 			if !strings.Contains(blob, want) {
 				t.Errorf("#%d: the 3.1 file lacks %q:\n%s", i, want, blob)
 			}

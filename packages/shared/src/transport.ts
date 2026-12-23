@@ -2079,6 +2079,12 @@ export interface HealthcheckResponse {
    * xray that has not rendered yet.
    */
   policy?: NodePolicyDrawn;
+  /**
+   * KOSATKA: whether the node can reach the public internet, probed by the
+   * agent on a ~25s cache. Omitted by older agents (unknown, never a failure);
+   * explicit false marks the node unreachable — a dead exit.
+   */
+  egressOk?: boolean;
 }
 
 /** A-232. Mirrors dto.PolicyDrawn. */

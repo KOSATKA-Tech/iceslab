@@ -29,6 +29,7 @@ export function buildLoonConf(endpoints: SubscriptionEndpoint[]): string {
       lines.push(`${name} = Shadowsocks,${e.host},${e.port},${e.method},"${e.password}",udp=true`);
     } else if (e.protocol === 'hysteria') {
       const p = [`${name} = Hysteria2,${e.host},${e.port},"${e.password}"`];
+      if (e.sni && e.sni !== e.host) p.push(`sni=${e.sni}`);
       if (e.obfsPassword) p.push(`salamander-password=${e.obfsPassword}`);
       if (typeof e.portHoppingStart === 'number' && typeof e.portHoppingEnd === 'number') {
         p.push(`server-ports="${e.portHoppingStart}:${e.portHoppingEnd}"`);

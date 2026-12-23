@@ -244,6 +244,7 @@ export function buildClashYaml(
         `    type: hysteria2`,
         `    server: ${e.host}`,
         `    port: ${e.port}`,
+        ...(e.sni && e.sni !== e.host ? [`    sni: ${yamlString(e.sni)}`] : []),
         // Stash spells the password `auth`.
         `    ${stash ? 'auth' : 'password'}: ${yamlString(e.password)}`,
       ];

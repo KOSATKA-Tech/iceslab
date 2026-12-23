@@ -857,6 +857,10 @@ type HealthcheckResponse struct {
 	// Mirrors HealthcheckResponse.policy. Absent from an agent older than the
 	// field, or one whose xray has not rendered yet: not "nothing left out".
 	Policy *PolicyDrawn `json:"policy,omitempty"`
+	// EgressOK (KOSATKA): whether the machine can reach the public internet,
+	// probed on a ~25s cache. Pointer so older agents omit it (unknown, never
+	// a failure).
+	EgressOK *bool `json:"egressOk,omitempty"`
 }
 
 // The cascade drawings of a node's xray, as the panel names them.

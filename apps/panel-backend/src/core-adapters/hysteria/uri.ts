@@ -16,6 +16,9 @@ export interface HysteriaUriOpts {
   port: number;
   /** URL fragment shown in clients (typically the node name). */
   name: string;
+  /** TLS server name when clients dial a relay/bridge instead of the exit
+   *  node itself. Falls back to `host`. */
+  sni?: string;
   /** Salamander obfuscation password. When set, emitted as `obfs=salamander`
    *  + `obfs-password=...` query params. Critical on RU/IR/CN ISPs where
    *  bare QUIC is throttled or dropped by DPI mid-session. */
@@ -98,7 +101,7 @@ export function buildHysteriaUri(opts: HysteriaUriOpts): string {
   // param fixes it, even when SNI matches host (which Hysteria infers
   // automatically), some clients want it spelled out.
   const params = new URLSearchParams();
-  params.set('sni', opts.host);
+  params.set('sni', opts.sni ?? opts.host);
   if (opts.obfsPassword) {
     params.set('obfs', 'salamander');
     params.set('obfs-password', opts.obfsPassword);

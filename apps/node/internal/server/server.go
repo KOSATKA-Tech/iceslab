@@ -122,6 +122,10 @@ type Config struct {
 	// ConnLog finds and clears the connection lines a previous agent left in
 	// the host's logs (A-265). Nil answers 404 on /connLog, as an older agent.
 	ConnLog *connlog.Checker
+	// EgressProbe (KOSATKA) asks whether this box can reach the public
+	// internet. Nil asks nothing (tests and builds without the probe): the
+	// healthcheck then omits egressOk instead of guessing.
+	EgressProbe func() bool
 }
 
 type Server struct {
@@ -165,6 +169,12 @@ type Server struct {
 	// the panel's inbound id. Nil until a push (or the restore) lands.
 	ownersMu sync.Mutex
 	owners   map[string]core.CoreAdapter
+
+	// KOSATKA: internet-egress probe result for /healthz, cached ~25s so the
+	// endpoint stays cheap under the panel's 30s poll. Guarded by egressMu.
+	egressMu sync.Mutex
+	egressOK bool
+	egressAt time.Time
 }
 
 // inboundsByAdapter groups the inbound ids an addUser names by the adapter
@@ -779,7 +789,60 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		CertNotAfter:    s.certNotAfter(),
 		AgentVersion:    s.cfg.AgentVersion,
 		Policy:          s.policyDrawn(),
+		EgressOK:        s.egressStatus(),
 	})
+}
+
+// egressStatus reports whether the box can reach the public internet, using a
+// ~25s cache so /healthz stays cheap under the panel's 30s poll. A dead exit
+// (agent + cores up, but no outbound connectivity) black-holes Auto and its
+// profile users while the panel still calls the node online. nil when no probe
+// is configured (older builds / unit tests): unknown, never a failure.
+func (s *Server) egressStatus() *bool {
+	if s.cfg.EgressProbe == nil {
+		return nil
+	}
+	s.egressMu.Lock()
+	if !s.egressAt.IsZero() && time.Since(s.egressAt) < 25*time.Second {
+		ok := s.egressOK
+		s.egressMu.Unlock()
+		return &ok
+	}
+	s.egressMu.Unlock()
+
+	ok := s.cfg.EgressProbe()
+
+	s.egressMu.Lock()
+	s.egressOK = ok
+	s.egressAt = time.Now()
+	s.egressMu.Unlock()
+	return &ok
+}
+
+// ProbeEgress does a short GET to two independent 204 endpoints and returns
+// true if either responds. A firewall/routing fault that kills real outbound
+// fails both.
+func ProbeEgress() bool {
+	targets := []string{
+		"https://www.gstatic.com/generate_204",
+		"http://cp.cloudflare.com/generate_204",
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	for _, u := range targets {
+		req, err := http.NewRequest(http.MethodGet, u, nil)
+		if err != nil {
+			continue
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusOK {
+			return true
+		}
+	}
+	return false
 }
 
 // policyDrawnReporter is the core that renders the node policy into its own

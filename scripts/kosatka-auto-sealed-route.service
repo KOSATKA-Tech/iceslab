@@ -1,0 +1,13 @@
+[Unit]
+Description=KOSATKA Auto protected route to Riga WireGuard exit sockets
+After=kosatka-auto-private-egress.service
+Wants=kosatka-auto-private-egress.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /usr/local/sbin/kosatka-auto-sealed-route.sh start
+ExecStart=/bin/sh /usr/local/sbin/kosatka-auto-protection.sh moscow start
+ExecStopPost=/bin/sh /usr/local/sbin/kosatka-auto-protection.sh moscow stop
+ExecStopPost=/bin/sh /usr/local/sbin/kosatka-auto-sealed-route.sh stop
+[Install]
+WantedBy=multi-user.target

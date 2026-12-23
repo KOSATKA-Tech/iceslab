@@ -174,6 +174,10 @@ export const XrayConfigSchema = z.object({
   path: z.string().max(255).optional(),
   /** Host header override for `ws`/`xhttp`/`httpupgrade`. Empty → use connect host. */
   host: z.string().max(255).optional(),
+  /** KOSATKA: include this VLESS endpoint as a member of the client-side
+   *  "Auto · Optimal" config (multiple independent outbounds, observatory +
+   *  leastPing). Off for plain single-server profiles. */
+  autoOptimal: z.boolean().optional(),
   /** gRPC serviceName. Required when network=grpc. */
   serviceName: z.string().max(64).optional(),
   /** XHTTP packet mode. 'auto' (default) lets xray pick; 'packet-up' /
@@ -271,15 +275,17 @@ const ObfuscationSchema = z.object({
   jmax: z.number().int().min(64).max(1024).default(128),
   s1: z.number().int().min(0).max(64).default(32),
   s2: z.number().int().min(0).max(64).default(56),
-  s3: z.number().int().min(0).max(64).default(32),
-  s4: z.number().int().min(0).max(32).default(16),
+  // KOSATKA: on the v1 wire the node/apps speak, non-zero S3/S4 break the
+  // handshake framing; large, well-spread H values are what the apps accept.
+  s3: z.number().int().min(0).max(64).default(0),
+  s4: z.number().int().min(0).max(32).default(0),
   // H1-H4 replace the WG message-type marker; the node's config.go validate()
   // requires each > 4, pairwise distinct, and fitting a uint32. The cross-field
   // distinctness check lives in AmneziawgConfigSchema's superRefine below.
-  h1: z.number().int().min(5).max(4294967295).default(100),
-  h2: z.number().int().min(5).max(4294967295).default(200),
-  h3: z.number().int().min(5).max(4294967295).default(300),
-  h4: z.number().int().min(5).max(4294967295).default(400),
+  h1: z.number().int().min(5).max(4294967295).default(1216467453),
+  h2: z.number().int().min(5).max(4294967295).default(3497194271),
+  h3: z.number().int().min(5).max(4294967295).default(708109927),
+  h4: z.number().int().min(5).max(4294967295).default(2043430631),
   // Mimicry packets: optional, v2.0 feature. When empty the kernel module skips
   // that slot. A value is either plain hex, or a 2.0 CPS signature built from
   // the tags `<b 0xHEX>` / `<r N>` / `<t>` (e.g. `<b 0xc00000000108><r 64><t>`,

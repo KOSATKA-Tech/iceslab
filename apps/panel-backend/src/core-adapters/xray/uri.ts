@@ -106,12 +106,16 @@ export function buildVlessRealityUri(opts: VlessRealityUriOpts): string {
     if (opts.path) params.set('path', opts.path);
     if (opts.hostHeader) params.set('host', opts.hostHeader);
   }
-  // XHTTP's mode, the key the share-link standard names (Xray-core
-  // discussion #716, 4.3.18 "(XHTTP) mode", added 2024-11-11 with PR #3994),
-  // when it is not auto: a client on auto against a server in another mode
-  // does not connect (A-133).
-  if (network === 'xhttp' && opts.xhttpMode && opts.xhttpMode !== 'auto') {
-    params.set('mode', opts.xhttpMode);
+  // KOSATKA: XHTTP through a fronting CDN must use packet-up streaming with a
+  // GET uplink. A CDN buffers the default auto/POST uplink and the tunnel
+  // returns empty; packet-up + GET streams cleanly in Happ/INCY/Xray. An
+  // explicit non-auto mode from the profile still wins.
+  if (network === 'xhttp') {
+    const mode = opts.xhttpMode && opts.xhttpMode !== 'auto' ? opts.xhttpMode : 'packet-up';
+    params.set('mode', mode);
+    if (mode === 'packet-up') {
+      params.set('extra', JSON.stringify({ path: opts.path ?? '/', uplinkHTTPMethod: 'GET' }));
+    }
   }
   if (network === 'grpc' && opts.serviceName) {
     params.set('serviceName', opts.serviceName);

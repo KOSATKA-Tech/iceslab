@@ -325,6 +325,62 @@ const PROTOCOL_LABEL: Record<string, string> = {
 
 const PLAIN_LABEL: Record<'socks' | 'http', string> = { socks: 'SOCKS5', http: 'HTTP' };
 
+// KOSATKA subscription presentation. Profiles of one direction (Reality, TLS,
+// XHTTP, HY2, AWG) are grouped by country, with the foreign countries in the
+// operator's order and Russian exits at the very end.
+const KOSATKA_COUNTRY_RANK: Record<string, number> = {
+  DE: 1,
+  NL: 2,
+  TR: 3,
+  LV: 4,
+  CZ: 5,
+};
+
+function kosatkaEndpointDirectionRank(e: SubscriptionEndpoint): number {
+  if (e.protocol === 'xray') {
+    if (isPlainXray(e)) return 6;
+    const network = e.network ?? 'raw';
+    if (network === 'xhttp') return 3;
+    if (network === 'raw' && e.securityLayer === 'tls') return 2;
+    return 1; // REALITY / raw Vision and legacy transports
+  }
+  if (e.protocol === 'hysteria') return 4;
+  if (e.protocol === 'amneziawg') return 5;
+  return 7;
+}
+
+/**
+ * KOSATKA ordering: Auto Optimal leads; foreign sites follow grouped by
+ * direction (Reality, TLS, XHTTP, HY2, AWG), each direction ordered by the
+ * operator's country order (DE, NL, TR, LV, CZ, other foreign); Russian exits
+ * always come last. The sort is deterministic and stable so a subscription
+ * refresh never reshuffles rows in the client.
+ */
+export function sortKosatkaEndpoints(
+  endpoints: SubscriptionEndpoint[],
+  countryByNode: Map<string, string | null>,
+): void {
+  const meta = endpoints.map((e, i) => {
+    const code = (countryByNode.get(e.nodeId) ?? '').toUpperCase();
+    const isRu = code === 'RU';
+    const rank = kosatkaEndpointDirectionRank(e);
+    const countryRank = KOSATKA_COUNTRY_RANK[code] ?? 50;
+    const auto = e.nodeName.startsWith('🌐') || e.nodeName.startsWith('⚡');
+    return { e, i, auto, isRu, rank, countryRank, code };
+  });
+  meta.sort((a, b) => {
+    if (a.auto !== b.auto) return a.auto ? -1 : 1;
+    if (a.isRu !== b.isRu) return a.isRu ? 1 : -1;
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    if (!a.isRu && a.countryRank !== b.countryRank) return a.countryRank - b.countryRank;
+    // Same direction and country: keep the pre-sort (per-subscriber
+    // rendezvous) order, so siblings inside one country still spread and a
+    // refresh never reshuffles them.
+    return a.i - b.i;
+  });
+  endpoints.splice(0, endpoints.length, ...meta.map((m) => m.e));
+}
+
 /**
  * What can be said about an endpoint to tell it apart from a namesake, best
  * first. Only consulted when something actually collides, and only the entry
@@ -1025,6 +1081,7 @@ export async function generateSubscription(
       allowInsecure: hostOverrides?.allowInsecure ?? false,
       securityLayer,
       disableForFormats: hostOverrides?.disableForFormats ?? [],
+      ...((cfgMerged as { autoOptimal?: unknown }).autoOptimal === true ? { autoOptimal: true } : {}),
       // A-236 step 6. Spread only when set, so an endpoint of a host without
       // them is the object it always was (the golden files compare it).
       ...(hostOverrides?.serverDescription ? { serverDescription: hostOverrides.serverDescription } : {}),
@@ -1067,6 +1124,7 @@ export async function generateSubscription(
         port,
         ...hostMeta,
         password: user.hysteriaPassword,
+        ...(hostOverrides?.sniOverride ? { sni: hostOverrides.sniOverride } : {}),
         obfsPassword,
         ...claim,
         portHoppingStart: hyCfg?.portHoppingStart,
@@ -1077,6 +1135,7 @@ export async function generateSubscription(
           host,
           port,
           name: nodeName,
+          ...(hostOverrides?.sniOverride ? { sni: hostOverrides.sniOverride } : {}),
           obfsPassword,
           ...claim,
           portHoppingStart: hyCfg?.portHoppingStart,
@@ -1563,6 +1622,13 @@ export async function generateSubscription(
   // expanded is the list already narrowed (A-128, A-134). VLESS only, see
   // expandCascadeEntry.
   endpoints.splice(0, endpoints.length, ...endpoints.flatMap(expandCascadeEntry));
+
+  // KOSATKA: deterministic presentation order (Auto first, foreign grouped by
+  // direction then country, Russian exits last).
+  sortKosatkaEndpoints(
+    endpoints,
+    new Map(bindings.map((b) => [b.node.id, b.node.countryCode] as const)),
+  );
 
   // R3-a - resolve the per-squad routing override across the user's squads,
   // reusing the memberships already loaded above (no extra query).

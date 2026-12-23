@@ -150,6 +150,7 @@ func main() {
 		Chain:             chainMgr,
 		Geo:               geo.NewStore(geoDir),
 		ResolverProbe:     server.SystemResolverProbe,
+		EgressProbe:       server.ProbeEgress,
 		EnvFile:           getenv("ICESLAB_NODE_ENV", "/etc/iceslab-node/env"),
 		HopGuard:          hopguard.New(logger),
 		Certs:             certs,

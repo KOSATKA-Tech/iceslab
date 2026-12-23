@@ -1,6 +1,6 @@
 [
   {
-    "mtu": 1376,
+    "mtu": 1280,
     "jc": 3,
     "jmin": 65,
     "jmax": 146,
@@ -27,7 +27,7 @@
     "randomTrailers": true
   },
   {
-    "mtu": 1376,
+    "mtu": 1280,
     "jc": 8,
     "jmin": 99,
     "jmax": 231,
@@ -54,7 +54,7 @@
     "randomTrailers": true
   },
   {
-    "mtu": 1376,
+    "mtu": 1280,
     "jc": 6,
     "jmin": 76,
     "jmax": 165,
@@ -81,7 +81,7 @@
     "randomTrailers": true
   },
   {
-    "mtu": 1376,
+    "mtu": 1280,
     "jc": 7,
     "jmin": 92,
     "jmax": 194,
@@ -108,7 +108,7 @@
     "randomTrailers": true
   },
   {
-    "mtu": 1376,
+    "mtu": 1280,
     "jc": 7,
     "jmin": 40,
     "jmax": 165,
@@ -135,7 +135,7 @@
     "randomTrailers": true
   },
   {
-    "mtu": 1376,
+    "mtu": 1280,
     "jc": 8,
     "jmin": 60,
     "jmax": 132,
@@ -162,7 +162,7 @@
     "randomTrailers": true
   },
   {
-    "mtu": 1376,
+    "mtu": 1280,
     "jc": 10,
     "jmin": 98,
     "jmax": 161,
@@ -189,7 +189,7 @@
     "randomTrailers": true
   },
   {
-    "mtu": 1376,
+    "mtu": 1280,
     "jc": 4,
     "jmin": 42,
     "jmax": 76,

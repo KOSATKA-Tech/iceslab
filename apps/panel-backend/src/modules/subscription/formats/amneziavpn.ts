@@ -49,6 +49,7 @@ export function buildAwgVpnLink(
     i4: awg.i4,
     i5: awg.i5,
     ...(awg.geometry3 ? { geometry3: awg.geometry3 } : {}),
+    dns: ['1.1.1.1', '8.8.8.8'],
     description: `AmneziaWG ${awg.nodeName}`,
   });
 }

@@ -71,6 +71,9 @@ export interface SubscriptionPageData {
    * counts as carried when any of its doors is.
    */
   carriedFormats?: SubscriptionFormat[];
+  /** KOSATKA: the subscription carries client-side Auto · Optimal members, so
+   *  the page offers the Auto Xray JSON config (single config and INCY array). */
+  autoOptimal?: boolean;
   /**
    * Что оператор написал своими словами для состояний, в которых подключиться
    * нельзя. Пусто, пробелы или отсутствие ключа означают «оставить наш текст»,
@@ -667,20 +670,31 @@ function renderDownloads(
             (d) => FORMAT_DOORS[fmt][d].carried,
           ),
         );
-  const clients: Row[] = (
-    [
-      'clash',
-      'singbox',
-      'xrayjson',
-      'xrayjson-array',
-      'surge',
-      'quantumultx',
-      'loon',
-      'json',
-    ] as const
-  )
-    .filter(carries)
-    .map((fmt) => ({ fmt }));
+  const autoRows: Row[] = data.autoOptimal
+    ? [
+        // KOSATKA: INCY imports an Xray JSON array as one server; it carries
+        // the client-side leastPing balancer across the foreign VLESS exits.
+        { fmt: 'xrayjson-array', q: '&amp;auto=1', label: '🌐 Auto · Optimal' },
+        { fmt: 'xrayjson', q: '&amp;auto=1&amp;bundle=balancer', label: '🌐 Auto · Optimal' },
+      ]
+    : [];
+  const clients: Row[] = [
+    ...autoRows,
+    ...(
+      [
+        'clash',
+        'singbox',
+        'xrayjson',
+        'xrayjson-array',
+        'surge',
+        'quantumultx',
+        'loon',
+        'json',
+      ] as const
+    )
+      .filter(carries)
+      .map((fmt) => ({ fmt })),
+  ];
   // One tunnel per server, and that shape must survive: a person with three
   // AmneziaWG nodes who is handed one file walks away thinking they took
   // everything.

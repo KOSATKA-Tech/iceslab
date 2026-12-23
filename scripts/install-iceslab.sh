@@ -12,7 +12,7 @@
 # Idempotent, safe to rerun. Won't overwrite an existing .env.production.
 #
 # Usage (as root):
-#   bash <(curl -fsSL https://raw.githubusercontent.com/icecompany-tech/iceslab/main/scripts/install-iceslab.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/KOSATKA-Tech/iceslab/main/scripts/install-iceslab.sh)
 #
 # Or with a specific tag/branch:
 #   ICESLAB_REF=v0.3.1 bash <(curl ...)

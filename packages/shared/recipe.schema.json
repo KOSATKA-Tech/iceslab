@@ -197,7 +197,7 @@
     "speed",
     "apply"
   ],
-  "$id": "https://raw.githubusercontent.com/icecompany-tech/iceslab/main/packages/shared/recipe.schema.json",
+  "$id": "https://raw.githubusercontent.com/KOSATKA-Tech/iceslab/main/packages/shared/recipe.schema.json",
   "title": "Iceslab recipe",
   "if": {
     "properties": {

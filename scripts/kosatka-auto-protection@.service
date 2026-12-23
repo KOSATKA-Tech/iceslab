@@ -1,0 +1,13 @@
+[Unit]
+Description=KOSATKA Auto encrypted route guard (%i)
+After=network-online.target wg-quick@kosatka-edge.service kosatka-auto-private-egress.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /usr/local/sbin/kosatka-auto-protection.sh %i start
+ExecStopPost=/bin/sh /usr/local/sbin/kosatka-auto-protection.sh %i stop
+
+[Install]
+WantedBy=multi-user.target

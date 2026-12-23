@@ -342,6 +342,11 @@ func renderConfig(adapterCfg Config, inbound InboundConfig, handoff *ChainHandof
 		b.WriteString("\nignoreClientBandwidth: true\n")
 	}
 
+	// KOSATKA: keep an idle QUIC session alive far longer than hysteria2's 30s
+	// default so a phone that backgrounds/sleeps for a couple of minutes
+	// resumes on the SAME session instead of dropping. 120s is 4x the default.
+	b.WriteString("\nquic:\n  maxIdleTimeout: 120s\n")
+
 	// Cycle #6 reality-check 2026-05-12: Hysteria 2's per-user uplink/downlink
 	// counters are exposed via a separate HTTP API (`trafficStats:` block).
 	// Without this, our adapter's GetStats only returned a userId list with

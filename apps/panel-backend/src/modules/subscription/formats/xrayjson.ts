@@ -104,6 +104,14 @@ export interface XrayJsonBuildOpts {
    * Empty/undefined = none = byte-identical output.
    */
   customDomainLists?: { direct: string[]; proxy: string[]; block: string[] };
+  /** KOSATKA Auto · Optimal: use the first proxy outbound as the balancer's
+   *  fallback when the observatory marks every member not alive, and probe
+   *  members concurrently. */
+  fallbackToFirst?: boolean;
+  enableConcurrency?: boolean;
+  /** Optional top-level `remarks` (Xray JSON clients show it as the config
+   *  name; INCY stores it). */
+  remarks?: string;
   /**
    * TLS-fragment - when true, append a `freedom` outbound carrying a `fragment`
    * object and set `sockopt.dialerProxy` on every proxy outbound so the
@@ -264,12 +272,19 @@ function buildProxyOutbound(
       ...(e.hostHeader ? { host: e.hostHeader } : {}),
     };
   } else if (network === 'xhttp') {
+    // KOSATKA: packet-up + GET uplink so a fronting CDN streams the tunnel
+    // instead of buffering the auto/POST uplink to empty. An explicit mode from
+    // the profile wins; `auto` is promoted to packet-up.
+    const mode = e.xhttpMode && e.xhttpMode !== 'auto' ? e.xhttpMode : 'packet-up';
     streamSettings.xhttpSettings = {
       ...(e.path ? { path: e.path } : {}),
       ...(e.hostHeader ? { host: e.hostHeader } : {}),
-      // The node's mode (A-133): it was 'auto' whatever the profile said, and
-      // a client on auto against a server in another mode does not connect.
-      mode: e.xhttpMode ?? 'auto',
+      mode,
+      // GET uplink is what keeps a CDN from buffering packet-up streams; a
+      // profile explicitly running another mode keeps its byte-identical shape.
+      ...(mode === 'packet-up'
+        ? { extra: { path: e.path ?? '/', uplinkHTTPMethod: 'GET' } }
+        : {}),
     };
   } else if (network === 'grpc') {
     streamSettings.grpcSettings = { serviceName: e.serviceName ?? '' };
@@ -388,10 +403,19 @@ export function buildXrayJson(
         subjectSelector: proxyTags,
         probeURL: opts.probeUrl ?? 'https://www.gstatic.com/generate_204',
         probeInterval: `${opts.probeIntervalSec ?? 300}s`,
+        ...(opts.enableConcurrency ? { enableConcurrency: true } : {}),
       }
     : undefined;
   const balancers = balancerActive
-    ? [{ tag: 'balancer-auto', selector: proxyTags, strategy: { type: 'leastPing' } }]
+    ? [{
+        tag: 'balancer-auto',
+        selector: proxyTags,
+        strategy: { type: 'leastPing' },
+        // Requirement (Auto · Optimal): if every member is dead, keep the
+        // operator-verified first outbound as the fallback instead of leaving
+        // the balancer with no target.
+        ...(opts.fallbackToFirst && proxyTags[0] ? { fallbackTag: proxyTags[0] } : {}),
+      }]
     : undefined;
 
   // R3 - operator custom domain lists -> one field rule per non-empty bucket.
@@ -450,6 +474,7 @@ export function buildXrayJson(
         : { type: 'field', network: 'tcp,udp', outboundTag: 'direct' },
   });
   if (observatory) config.observatory = observatory;
+  if (opts.remarks) (config as Record<string, unknown>).remarks = opts.remarks;
   return JSON.stringify(config, null, 2) + '\n';
 }
 

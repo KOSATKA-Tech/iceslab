@@ -25,6 +25,9 @@ bandwidth:
   up: 100 mbps
   down: 200 mbps
 
+quic:
+  maxIdleTimeout: 120s
+
 trafficStats:
   listen: 127.0.0.1:9999
   secret: fixture-stats-secret-not-a-secret

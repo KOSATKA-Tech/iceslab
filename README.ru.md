@@ -56,7 +56,7 @@ Ubuntu 22.04+ или Debian 12+, root, идемпотентно.
 ```bash
 sudo -i
 PANEL_DOMAIN=panel.example.com \
-  bash <(curl -fsSL https://raw.githubusercontent.com/icecompany-tech/iceslab/main/scripts/install-iceslab.sh)
+  bash <(curl -fsSL https://raw.githubusercontent.com/KOSATKA-Tech/iceslab/main/scripts/install-iceslab.sh)
 ```
 
 Ставит Docker, билдит образы, поднимает Postgres + Redis + backend + frontend, ставит Caddy с auto-TLS, лочит ufw на 22/80/443. Первый запуск 5-10 минут.
@@ -65,7 +65,7 @@ PANEL_DOMAIN=panel.example.com \
 
 ```bash
 sudo -i
-bash <(curl -fsSL https://raw.githubusercontent.com/icecompany-tech/iceslab/main/scripts/install-iceslab.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/KOSATKA-Tech/iceslab/main/scripts/install-iceslab.sh)
 ```
 
 SPA на `http://<vps-ip>:8080`. JWT летят открытым текстом, в продакшен так не выпускать.

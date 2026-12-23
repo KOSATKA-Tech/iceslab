@@ -90,6 +90,10 @@ export class UserUniqueConflictError extends Error {
 // ───── Helpers ─────
 
 const BYTES_PER_GB = 1_073_741_824n;
+// KOSATKA: a new user gets a one-terabyte calendar-month allowance unless the
+// operator names an explicit limit. Mirrors the production customisation so a
+// user created from the panel is not unbounded by accident.
+const DEFAULT_MONTHLY_TRAFFIC_BYTES = 1_000_000_000_000n;
 
 function gbToBytes(gb: number | null | undefined): bigint | null {
   return gb != null ? BigInt(gb) * BYTES_PER_GB : null;
@@ -163,6 +167,7 @@ export async function createUser(input: CreateUserInput): Promise<PublicUserDto>
   await assertCustomPresetExists(input.customRoutingPresetId);
 
   const creds = generateUserCredentials();
+  const customTrafficLimit = gbToBytes(input.trafficLimitGb);
 
   let user;
   try {
@@ -184,8 +189,8 @@ export async function createUser(input: CreateUserInput): Promise<PublicUserDto>
       amneziawgPrivateKey: creds.amneziawgPrivateKey,
       amneziawgPublicKey:  creds.amneziawgPublicKey,
 
-      trafficLimitBytes:    gbToBytes(input.trafficLimitGb),
-      trafficLimitStrategy: input.trafficLimitStrategy,
+      trafficLimitBytes:    customTrafficLimit ?? DEFAULT_MONTHLY_TRAFFIC_BYTES,
+      trafficLimitStrategy: customTrafficLimit === null ? 'month' : input.trafficLimitStrategy,
       // An absolute instant wins over a relative span: expireAt is a fact being
       // transferred from another panel, expireDays is a convenience for humans
       // creating a user by hand.

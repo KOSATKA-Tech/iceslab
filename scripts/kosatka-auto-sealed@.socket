@@ -1,0 +1,11 @@
+[Unit]
+Description=KOSATKA encrypted Auto exit listener (%i)
+After=network-online.target wg-quick@mgmt.service
+Wants=network-online.target
+
+[Socket]
+ListenStream=10.77.0.13:246%i
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target

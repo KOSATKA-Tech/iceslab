@@ -334,7 +334,7 @@ export function buildInstallCommand(input: InstallCommandInput): string {
   flags.push(...hardeningFlags(input.hardening));
 
   const ref = installRefOf(input.panelVersion);
-  const installer = `https://raw.githubusercontent.com/icecompany-tech/iceslab/${ref ?? 'main'}/scripts/install-iceslab-node.sh`;
+  const installer = `https://raw.githubusercontent.com/KOSATKA-Tech/iceslab/${ref ?? 'main'}/scripts/install-iceslab-node.sh`;
   return [
     ...notes,
     `${ref ? `ICESLAB_NODE_REF=${ref} ` : ''}bash <(curl -fsSL ${installer}) \\`,

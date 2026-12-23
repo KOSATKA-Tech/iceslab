@@ -528,6 +528,15 @@ async function checkOne(node: {
   try {
     const transport = new NodeTransport(node);
     const res = await transport.healthcheck();
+    // KOSATKA: a node whose agent + cores are up but that cannot reach the
+    // public internet is a dead exit. Only an explicit false counts; an older
+    // agent omits the field and is never penalised.
+    if (res.egressOk === false) {
+      return {
+        status: 'unreachable',
+        message: 'no internet egress (node cannot reach the internet)',
+      };
+    }
     // T7: capture the xray core version if the agent reported one (pre-T7
     // agents and non-xray nodes omit it, leaving coreVersion undefined).
     const xrayCore = res.cores.find((c) => c.name === 'xray');

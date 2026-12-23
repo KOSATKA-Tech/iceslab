@@ -162,6 +162,11 @@ interface SubscriptionEndpointBase {
   host: string;
   /** Public port the client connects to. */
   port: number;
+  /** KOSATKA: this endpoint belongs to the client-side Auto · Optimal set
+   *  (profiles whose config sets `autoOptimal: true`). The auto delivery
+   *  formats collect only these endpoints into one observatory+leastPing
+   *  config. */
+  autoOptimal?: boolean;
   /** Pre-built URI for plain-list/JSON formats. Format-specific builders
    *  (Clash, Sing-box, ...) consume the structured fields below instead. */
   uri: string;
@@ -217,6 +222,9 @@ interface SubscriptionEndpointBase {
 export interface HysteriaSubscriptionEndpoint extends SubscriptionEndpointBase {
   protocol: 'hysteria';
   password: string;
+  /** TLS server name when the public host is a relay and the certificate
+   *  belongs to the exit node's own domain. Absent = same as `host`. */
+  sni?: string;
   /** Salamander obfuscation password: present only when the inbound has
    *  `obfsPassword` set. Critical on RU/IR/CN ISPs that DPI-throttle bare QUIC. */
   obfsPassword?: string;

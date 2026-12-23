@@ -19,10 +19,10 @@ import { bustBindingsCache } from '../subscription/subscription.bindings-cache.j
  * and read by the agent's test, so the two tables cannot drift apart unseen.
  */
 
-/** The tunnel MTU every geometry is minted for: AmneziaVPN's desktop default
- *  (the app overwrites a key's mtu with 1376 on desktop, 1280 on mobile), so
- *  the S4 budget holds for both. */
-export const AWG3_MTU = 1376;
+/** The tunnel MTU every geometry is minted for. KOSATKA uses 1280 on both
+ *  server and client: the mobilenet-safe floor, and the value that worked in
+ *  the live INCY/AmneziaWG pilot. */
+export const AWG3_MTU = 1280;
 
 export interface GeometryRandom {
   /** Uniform integer in [lo, hi]. */

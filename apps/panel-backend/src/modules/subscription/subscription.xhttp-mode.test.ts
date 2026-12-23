@@ -87,9 +87,10 @@ describe('the XHTTP mode', () => {
     expect(e.uri).toContain('mode=stream-one');
   });
 
-  it('auto puts no mode in the link', async () => {
+  it('auto promotes to packet-up with a GET uplink for CDN-fronted xhttp', async () => {
     const e = await xrayEndpoint({ ...REALITY, subprotocol: 'vless', network: 'xhttp', path: '/xh', xhttpMode: 'auto' });
-    expect(e.uri).not.toContain('mode=');
+    expect(e.uri).toContain('mode=packet-up');
+    expect(decodeURIComponent(e.uri)).toContain('"uplinkHTTPMethod":"GET"');
   });
 
   it('a trojan link carries it under the same key', async () => {
@@ -128,12 +129,13 @@ describe('xray-json and sing-box', () => {
     uri: '',
   };
 
-  it('xray-json writes the mode, auto when the profile says auto or nothing', () => {
+  it('xray-json promotes auto/unset to packet-up with a GET uplink, explicit mode wins', () => {
     const json = (mode?: 'stream-one' | 'auto') =>
       buildXrayJson([{ ...base, network: 'xhttp', path: '/xh', ...(mode ? { xhttpMode: mode } : {}) }] as never).replace(/\s+/g, '');
     expect(json('stream-one')).toContain('"mode":"stream-one"');
-    expect(json('auto')).toContain('"mode":"auto"');
-    expect(json()).toContain('"mode":"auto"');
+    expect(json('auto')).toContain('"mode":"packet-up"');
+    expect(json('auto')).toContain('"uplinkHTTPMethod":"GET"');
+    expect(json()).toContain('"mode":"packet-up"');
   });
 
   it('sing-box leaves out xhttp and kcp, which it has no transport for, instead of dialing bare TCP', () => {
