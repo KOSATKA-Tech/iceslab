@@ -1,0 +1,964 @@
+{
+  "uid": "kosatka-servers",
+  "title": "02. KOSATKA — Серверы",
+  "tags": [
+    "kosatka",
+    "servers"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "host",
+        "label": "Сервер",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(up{job=\"node\"}, host)",
+          "refId": "host"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "country",
+        "label": "Страна",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(node_uname_info{job=\"node\"}, country)",
+          "refId": "country"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "protocol",
+        "label": "Протокол",
+        "type": "custom",
+        "query": "xray,hysteria,amneziawg,all",
+        "options": [
+          {
+            "text": "xray",
+            "value": "xray",
+            "selected": false
+          },
+          {
+            "text": "hysteria",
+            "value": "hysteria",
+            "selected": false
+          },
+          {
+            "text": "amneziawg",
+            "value": "amneziawg",
+            "selected": false
+          },
+          {
+            "text": "all",
+            "value": "all",
+            "selected": true
+          }
+        ],
+        "current": {
+          "selected": true,
+          "text": "all",
+          "value": "all"
+        }
+      },
+      {
+        "name": "interval",
+        "label": "Интервал",
+        "type": "custom",
+        "query": "1m,5m,15m,1h",
+        "options": [
+          {
+            "text": "1m",
+            "value": "1m",
+            "selected": false
+          },
+          {
+            "text": "5m",
+            "value": "5m",
+            "selected": true
+          },
+          {
+            "text": "15m",
+            "value": "15m",
+            "selected": false
+          },
+          {
+            "text": "1h",
+            "value": "1h",
+            "selected": false
+          }
+        ],
+        "current": {
+          "selected": true,
+          "text": "5m",
+          "value": "5m"
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "01 Обзор",
+      "url": "/d/kosatka-overview",
+      "type": "link"
+    },
+    {
+      "title": "02 Серверы",
+      "url": "/d/kosatka-servers",
+      "type": "link"
+    },
+    {
+      "title": "03 Сеть и качество",
+      "url": "/d/kosatka-network",
+      "type": "link"
+    },
+    {
+      "title": "04 Пользователи и трафик",
+      "url": "/d/kosatka-users",
+      "type": "link"
+    }
+  ],
+  "description": "Подробная диагностика физических серверов: CPU usage и steal, load average, RAM/swap, диск/inode, дисковые операции, ошибки, сеть, VPN-демоны и node-agent.",
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "CPU usage и CPU steal",
+      "description": "Использование CPU и доля steal отдельно.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "(1 - avg by(host) (rate(node_cpu_seconds_total{job=\"node\",host=~\"$host\",country=~\"$country\",mode=\"idle\"}[$interval]))) * 100",
+          "legendFormat": "{{host}} usage, %",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "avg by(host) (rate(node_cpu_seconds_total{job=\"node\",host=~\"$host\",country=~\"$country\",mode=\"steal\"}[$interval])) * 100",
+          "legendFormat": "{{host}} steal, %",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Load average относительно числа vCPU",
+      "description": "Load average 1m и количество vCPU для нормировки.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "avg by(host) (node_load1{job=\"node\",host=~\"$host\",country=~\"$country\"})",
+          "legendFormat": "{{host}} load1",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "avg by(host) (count by(host,instance) (node_cpu_seconds_total{job=\"node\",host=~\"$host\",country=~\"$country\",mode=\"idle\"}))",
+          "legendFormat": "{{host}} vCPU",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "RAM и swap",
+      "description": "Использование RAM и swap.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "(1 - node_memory_MemAvailable_bytes{job=\"node\",host=~\"$host\",country=~\"$country\"} / node_memory_MemTotal_bytes{job=\"node\",host=~\"$host\",country=~\"$country\"}) * 100",
+          "legendFormat": "{{host}} RAM used, %",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "(1 - node_memory_SwapFree_bytes{job=\"node\",host=~\"$host\",country=~\"$country\"} / clamp_min(node_memory_SwapTotal_bytes{job=\"node\",host=~\"$host\",country=~\"$country\"},1)) * 100",
+          "legendFormat": "{{host}} swap used, %",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Диск и inode",
+      "description": "Заполнение корневого раздела и inode.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 8,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "(1 - node_filesystem_avail_bytes{job=\"node\",host=~\"$host\",country=~\"$country\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{job=\"node\",host=~\"$host\",country=~\"$country\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}) * 100",
+          "legendFormat": "{{host}} диск /, %",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "(1 - node_filesystem_files_free{job=\"node\",host=~\"$host\",country=~\"$country\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_files{job=\"node\",host=~\"$host\",country=~\"$country\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}) * 100",
+          "legendFormat": "{{host}} inode /, %",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Дисковые операции (IOPS)",
+      "description": "Дисковые операции чтения/записи.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 8,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "rate(node_disk_reads_completed_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"loop.*|ram.*\"}[$interval])",
+          "legendFormat": "{{host}} {{device}} read",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "rate(node_disk_writes_completed_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"loop.*|ram.*\"}[$interval])",
+          "legendFormat": "{{host}} {{device}} write",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "TCP retransmissions (сегментов/с)",
+      "description": "Повторные передачи TCP и общий исходящий поток сегментов.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "rate(node_netstat_Tcp_RetransSegs{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
+          "legendFormat": "{{host}} retrans",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "rate(node_netstat_Tcp_OutSegs{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
+          "legendFormat": "{{host}} out segs",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "UDP drops и ошибки",
+      "description": "Ошибки приёма UDP (включая переполнение буфера).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 16,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "rate(node_netstat_UdpInErrors{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
+          "legendFormat": "{{host}} UdpInErrors",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "rate(node_netstat_UdpRcvbufErrors{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
+          "legendFormat": "{{host}} UdpRcvbufErrors",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Активные TCP-соединения",
+      "description": "Количество установленных TCP-соединений.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 16,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "node_netstat_Tcp_CurrEstab{job=\"node\",host=~\"$host\",country=~\"$country\"}",
+          "legendFormat": "{{host}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Системные ошибки и давление",
+      "description": "OOM kills и активность swap; если метрика отсутствует, панель пустая (не выдуманные значения).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "rate(node_vmstat_oom_kill{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
+          "legendFormat": "{{host}} oom_kill",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "rate(node_vmstat_pswpin{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
+          "legendFormat": "{{host}} swap in",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "rate(node_vmstat_pswpout{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
+          "legendFormat": "{{host}} swap out",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "VPN-демоны и node-agent",
+      "description": "Состояние systemd-юнитов и процессов VPN-ядер (1 — работает, 0 — остановлен).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "kosatka_service_up{host=~\"$host\",country=~\"$country\"}",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "kosatka_process_up{host=~\"$host\",country=~\"$country\"}",
+          "refId": "B",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Сервис active"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "остановлен",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "работает",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Процесс active"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "остановлен",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "работает",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "host": "Сервер",
+              "service": "Сервис",
+              "process": "Процесс",
+              "Value #A": "Сервис active",
+              "Value #B": "Процесс active"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "Сводка по серверам (текущее состояние)",
+      "description": "Одна строка на физический сервер: доступность, CPU usage, steal, RAM, диск.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "expr": "up{job=\"node\",host=~\"$host\",country=~\"$country\"}",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "node_uname_info{job=\"node\",host=~\"$host\",country=~\"$country\"}",
+          "refId": "B",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "(1 - avg by(host) (rate(node_cpu_seconds_total{job=\"node\",host=~\"$host\",country=~\"$country\",mode=\"idle\"}[$interval]))) * 100",
+          "refId": "C",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "avg by(host) (rate(node_cpu_seconds_total{job=\"node\",host=~\"$host\",country=~\"$country\",mode=\"steal\"}[$interval])) * 100",
+          "refId": "D",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "(1 - node_memory_MemAvailable_bytes{job=\"node\",host=~\"$host\",country=~\"$country\"} / node_memory_MemTotal_bytes{job=\"node\",host=~\"$host\",country=~\"$country\"}) * 100",
+          "refId": "E",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "(1 - node_filesystem_avail_bytes{job=\"node\",host=~\"$host\",country=~\"$country\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{job=\"node\",host=~\"$host\",country=~\"$country\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}) * 100",
+          "refId": "F",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Страна"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "de": {
+                        "text": "🇩🇪 Германия"
+                      },
+                      "nl": {
+                        "text": "🇳🇱 Нидерланды"
+                      },
+                      "tr": {
+                        "text": "🇹🇷 Турция"
+                      },
+                      "lv": {
+                        "text": "🇱🇻 Латвия"
+                      },
+                      "cz": {
+                        "text": "🇨🇿 Чехия"
+                      },
+                      "ru": {
+                        "text": "🇷🇺 Россия"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "domainname": true,
+              "machine": true,
+              "nodename": true,
+              "release": true,
+              "sysname": true,
+              "version": true
+            },
+            "renameByName": {
+              "host": "Сервер",
+              "country": "Страна",
+              "city": "Город",
+              "role": "Роль",
+              "Value #A": "Доступность",
+              "Value #B": "CPU, %",
+              "Value #C": "CPU steal, %",
+              "Value #D": "RAM, %",
+              "Value #E": "Диск, %"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

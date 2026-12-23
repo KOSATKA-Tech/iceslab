@@ -56,6 +56,40 @@ IS_NODE=0
       echo "# TYPE kosatka_panel_nodes gauge"
       [ -n "$n" ] && echo "kosatka_panel_nodes{state=\"online\"} $n"
       [ -n "$nd" ] && echo "kosatka_panel_nodes{state=\"total\"} $nd"
+      subs=$(q "select count(*) from users where deleted_at is null and status='active' and expire_at > now()")
+      echo "# HELP kosatka_subscriptions_active Active users with unexpired subscription"
+      echo "# TYPE kosatka_subscriptions_active gauge"
+      echo "kosatka_subscriptions_active $subs"
+      echo "# HELP kosatka_users_online Users active in the time window"
+      echo "# TYPE kosatka_users_online gauge"
+      q "select 'now', count(distinct ut.user_id) from user_traffic ut join users u on u.id=ut.user_id where u.deleted_at is null and ut.online_at > now() - interval '5 minutes' union all select 'today', count(distinct ut.user_id) from user_traffic ut join users u on u.id=ut.user_id where u.deleted_at is null and ut.online_at > date_trunc('day', now() at time zone 'utc') union all select 'week', count(distinct ut.user_id) from user_traffic ut join users u on u.id=ut.user_id where u.deleted_at is null and ut.online_at > now() - interval '7 days' union all select 'month', count(distinct ut.user_id) from user_traffic ut join users u on u.id=ut.user_id where u.deleted_at is null and ut.online_at > now() - interval '30 days'" | while IFS='|' read -r w v; do [ -n "$w" ] && echo "kosatka_users_online{window=\"$w\"} $v"; done
+      echo "# HELP kosatka_traffic_bytes VPN traffic from node usage history"
+      echo "# TYPE kosatka_traffic_bytes gauge"
+      q "select 'today', coalesce(sum(download_bytes+upload_bytes),0) from node_usage_history where hour >= date_trunc('day', now() at time zone 'utc') union all select 'week', coalesce(sum(download_bytes+upload_bytes),0) from node_usage_history where hour >= now() - interval '7 days' union all select 'month', coalesce(sum(download_bytes+upload_bytes),0) from node_usage_history where hour >= now() - interval '30 days'" | while IFS='|' read -r w v; do [ -n "$w" ] && echo "kosatka_traffic_bytes{window=\"$w\"} $v"; done
+      echo "# HELP kosatka_top_user_bytes Top users by traffic today"
+      echo "# TYPE kosatka_top_user_bytes gauge"
+      q "select regexp_replace(u.username, '[^A-Za-z0-9_.@-]', '_', 'g'), sum(nu.bytes_in+nu.bytes_out) from node_user_usage_history nu join users u on u.id=nu.user_id where nu.date=(now() at time zone 'utc')::date group by u.username order by 2 desc limit 10" | while IFS='|' read -r name v; do [ -n "$name" ] && echo "kosatka_top_user_bytes{user=\"$name\"} $v"; done
+      echo "# HELP kosatka_node_traffic_bytes Traffic by node today"
+      echo "# TYPE kosatka_node_traffic_bytes gauge"
+      q "select regexp_replace(lower(n.name), '[^a-z0-9_-]', '_', 'g'), sum(nu.bytes_in+nu.bytes_out) from node_user_usage_history nu join nodes n on n.id=nu.node_id where nu.date=(now() at time zone 'utc')::date group by n.name order by 2 desc limit 25" | while IFS='|' read -r name v; do [ -n "$name" ] && echo "kosatka_node_traffic_bytes{node=\"$name\"} $v"; done
+      echo "# HELP kosatka_protocol_users Users granted profiles by protocol"
+      echo "# TYPE kosatka_protocol_users gauge"
+      q "SELECT p.protocol, COUNT(DISTINCT u.id) FROM users u INNER JOIN group_members gm ON gm.user_id=u.id INNER JOIN group_profiles gp ON gp.group_id=gm.group_id INNER JOIN profiles p ON p.id=gp.profile_id WHERE u.deleted_at IS NULL AND p.enabled=true GROUP BY p.protocol" | while IFS='|' read -r proto v; do [ -n "$proto" ] && echo "kosatka_protocol_users{protocol=\"$proto\"} $v"; done
+      echo "# HELP kosatka_protocol_profiles Enabled profiles by protocol"
+      echo "# TYPE kosatka_protocol_profiles gauge"
+      q "SELECT protocol, COUNT(*) FROM profiles WHERE enabled=true GROUP BY protocol" | while IFS='|' read -r proto v; do [ -n "$proto" ] && echo "kosatka_protocol_profiles{protocol=\"$proto\"} $v"; done
+      echo "# HELP kosatka_devices_total Registered HWID devices"
+      echo "# TYPE kosatka_devices_total gauge"
+      dev=$(q "select count(*) from hwid_user_devices")
+      echo "kosatka_devices_total $dev"
+      echo "# HELP kosatka_abuse_events Anti-abuse policy triggers"
+      echo "# TYPE kosatka_abuse_events gauge"
+      abuse=$(q "select count(*) from (select u.id from users u join hwid_user_devices d on d.user_id=u.id where u.deleted_at is null and u.hwid_device_limit is not null and u.hwid_device_limit > 0 group by u.id, u.hwid_device_limit having count(d.id) >= u.hwid_device_limit) x")
+      echo "kosatka_abuse_events{type=\"hwid_at_limit\"} ${abuse:-0}"
+      echo "# HELP kosatka_subscription_requests Subscription fetch requests in last 24h"
+      echo "# TYPE kosatka_subscription_requests gauge"
+      sreq=$(q "select count(*) from subscription_request_history where requested_at > now() - interval '24 hours'")
+      echo "kosatka_subscription_requests{window=\"24h\"} ${sreq:-0}"
     )
   fi
   # Bot host Docker application container state.
