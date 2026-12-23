@@ -253,6 +253,8 @@ model Node {
   cascadeTunnelsFrom CascadeTunnel[]       @relation("CascadeTunnelFrom")
   cascadeTunnelsTo   CascadeTunnel[]       @relation("CascadeTunnelTo")
   groupCascadeExits GroupCascadeExit[]
+  relayEntryRoutes  RelayRoute[]           @relation("RelayEntryRoutes")
+  relayTargetRoutes RelayRoute[]           @relation("RelayTargetRoutes")
   // Phase 9: which version of each geo set this node was given.
   geoPins           NodeGeoPin[]
   region            Region?                @relation(fields: [regionId], references: [id], onDelete: SetNull)

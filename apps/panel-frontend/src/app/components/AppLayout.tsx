@@ -815,6 +815,7 @@ function AppLayoutInner() {
                 icon={<NavHostsIcon />}
                 count={hostCount}
               />
+              <NavItem to="/relays" label={t('sidebar.relays')} icon={<NavEgressIcon />} />
 
               {/* Nodes opens instead of navigating: the inventory now has three
                   views under it, and the row that owns them shouldn't quietly

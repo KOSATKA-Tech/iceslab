@@ -373,13 +373,16 @@ function customDomainListRules(
   const bucket = (list: readonly string[], target: Record<string, unknown>) => {
     const domains: string[] = [];
     const ips: string[] = [];
+    const protocols: string[] = [];
     for (const item of list) {
-      if (item.startsWith('geoip:')) ips.push(item);
+      if (item === 'bittorrent') protocols.push('bittorrent');
+      else if (item.startsWith('geoip:')) ips.push(item);
       else domains.push(item);
     }
     return [
       ...(domains.length ? [{ type: 'field', domain: domains, ...target }] : []),
       ...(ips.length ? [{ type: 'field', ip: ips, ...target }] : []),
+      ...(protocols.length ? [{ type: 'field', protocol: protocols, ...target }] : []),
     ];
   };
   return [

@@ -2335,3 +2335,29 @@ export interface NodeErrorResponse {
   error: string;
   message: string;
 }
+
+// ───── POST /relays ─────
+//
+// Declarative L4 forwarding managed by the panel: an entry node listens on
+// `listenPort`/`protocol` and DNATs to a fixed target node's VPN port. No
+// arbitrary destinations and no payload inspection; the client's end-to-end
+// encryption to the target node is preserved.
+export interface RelayRouteSpec {
+  id: string;
+  name: string;
+  protocol: 'tcp' | 'udp';
+  listenPort: number;
+  /** Target node hostname or IPv4 address as stored on the node row. */
+  targetHost: string;
+  targetPort: number;
+}
+
+export interface ApplyRelaysRequest {
+  routes: RelayRouteSpec[];
+}
+
+export interface ApplyRelaysResponse {
+  ok: boolean;
+  applied: number;
+  skipped: number;
+}

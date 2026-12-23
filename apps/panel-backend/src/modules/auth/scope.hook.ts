@@ -68,6 +68,7 @@ export const SCOPEABLE_RESOURCES = [
   'geo-sets',
   'routing-presets',
   'subscription-templates',
+  'relays',
 ] as const;
 
 /** First segments a token can never reach, so no scope is offered for them. */

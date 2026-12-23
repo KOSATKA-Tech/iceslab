@@ -14,6 +14,8 @@ import type {
   NodeErrorResponse,
   ApplyInboundsRequest,
   ApplyInboundsResponse,
+  ApplyRelaysRequest,
+  ApplyRelaysResponse,
   UfwPortsResponse,
   GeoAssetsResponse,
   GeoFileDto,
@@ -372,6 +374,13 @@ export class NodeTransport {
       // reload, ufw per port) read as a failure, and the retries restarted the
       // cores again. The agent logs "applyInbounds done in N ms" per push.
       timeoutMs: 120_000,
+    });
+  }
+
+  /** Declarative relay topology for this entry node (POST /relays). */
+  async applyRelays(req: ApplyRelaysRequest): Promise<ApplyRelaysResponse> {
+    return this.request<ApplyRelaysResponse>('POST', '/relays', req, {
+      timeoutMs: 30_000,
     });
   }
 

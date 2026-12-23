@@ -25,6 +25,7 @@ import { nodePoliciesRoutes } from './modules/node-policies/node-policies.routes
 import { namedOutboundsRoutes } from './modules/named-outbounds/named-outbounds.routes.js';
 import { cascadeRoutes } from './modules/cascades/cascade.routes.js';
 import { routePolicyRoutes } from './modules/route-policies/route-policies.routes.js';
+import { relayRoutes } from './modules/relays/relays.routes.js';
 import { hwidRoutes } from './modules/hwid/hwid.routes.js';
 import { regionsRoutes } from './modules/regions/regions.routes.js';
 import { testConnectRoutes } from './modules/test-connect/test-connect.routes.js';
@@ -323,6 +324,7 @@ export async function buildApp(opts: { log?: { level: string; stream: { write(li
   await app.register(namedOutboundsRoutes);
   await app.register(cascadeRoutes);
   await app.register(routePolicyRoutes);
+  await app.register(relayRoutes);
   await app.register(hwidRoutes);
   await app.register(regionsRoutes);
   await app.register(testConnectRoutes);

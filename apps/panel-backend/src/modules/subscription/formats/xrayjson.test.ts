@@ -522,7 +522,18 @@ describe('buildXrayJson', () => {
       expect(rules[rules.length - 1].network).toBe('tcp,udp');
     });
 
-    it('emits a separate ip rule for geoip items in customDomainLists buckets', () => {
+    it('turns the bittorrent block token into an Xray protocol rule', () => {
+    const cfg = parse(
+      buildXrayJson([xrayEp], {
+        customDomainLists: { block: ['bittorrent', 'ads.example'], direct: [], proxy: [] },
+      }),
+    );
+    const rules = cfg.routing.rules;
+    expect(rules[0]).toEqual({ type: 'field', domain: ['ads.example'], outboundTag: 'block' });
+    expect(rules[1]).toEqual({ type: 'field', protocol: ['bittorrent'], outboundTag: 'block' });
+  });
+
+  it('emits a separate ip rule for geoip items in customDomainLists buckets', () => {
     const cfg = parse(
       buildXrayJson([xrayEp], {
         customDomainLists: {

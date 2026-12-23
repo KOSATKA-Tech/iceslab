@@ -26,6 +26,7 @@ import { buildSubscriptionPage } from './subscription.page.js';
 import { subscriptionUrl } from './subscription.link.js';
 import { linkWithDescription } from './subscription.description.js';
 import { endpointsForFormat, isPlainXray, withoutDescription, type SubscriptionEndpoint } from './subscription.formats.js';
+import { autoRelayCandidates } from './relay-candidates.js';
 import { endpointId, pickServer } from './endpoint-identity.js';
 import { matchRuleForUserAgent } from '../srr/srr.service.js';
 import type { ResolvedPreset } from '../routing-presets/routing-presets.resolve.js';
@@ -1125,7 +1126,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             // marked autoOptimal), balanced client-side by leastPing over an
             // observatory, with the first verified member as fallback.
             return sendXrayJson(
-              buildXrayJson(served.filter(isAutoOptimalEndpoint), {
+              buildXrayJson(autoRelayCandidates(served.filter(isAutoOptimalEndpoint)), {
                 bundle: 'balancer',
                 probeIntervalSec: 30,
                 enableConcurrency: true,
@@ -1165,7 +1166,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             // KOSATKA: one-element array carrying only the client-side
             // balancer config — the page's Auto download button.
             const autoCfg = JSON.parse(
-              buildXrayJson(served.filter(isAutoOptimalEndpoint), {
+              buildXrayJson(autoRelayCandidates(served.filter(isAutoOptimalEndpoint)), {
                 bundle: 'balancer',
                 probeIntervalSec: 30,
                 enableConcurrency: true,
@@ -1181,7 +1182,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             ) as unknown;
             return finishArray([autoCfg]);
           }
-          const hasAuto = served.filter(isAutoOptimalEndpoint).length >= 2;
+          const hasAuto = autoRelayCandidates(served.filter(isAutoOptimalEndpoint)).length >= 2;
           const manualConfigs = JSON.parse(
             buildXrayJsonArray(served, {
               routingPreset,
@@ -1198,7 +1199,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           // the plain manual array for debugging.
           if (hasAuto && query.auto !== '0') {
             const autoCfg = JSON.parse(
-              buildXrayJson(served.filter(isAutoOptimalEndpoint), {
+              buildXrayJson(autoRelayCandidates(served.filter(isAutoOptimalEndpoint)), {
                 bundle: 'balancer',
                 probeIntervalSec: 30,
                 enableConcurrency: true,

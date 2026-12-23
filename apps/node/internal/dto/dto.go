@@ -1032,3 +1032,28 @@ type ErrorResponse struct {
 	Error   string `json:"error"`
 	Message string `json:"message"`
 }
+
+// ───── POST /relays ─────
+//
+// Declarative L4 forwarding on an entry node: fixed destination only, no
+// proxy auth or payload handling; the foreign node's end-to-end encryption is
+// untouched. The panel sends the complete desired set for this entry node.
+
+type RelayRouteSpec struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Protocol   string `json:"protocol"` // "tcp" | "udp"
+	ListenPort int    `json:"listenPort"`
+	TargetHost string `json:"targetHost"`
+	TargetPort int    `json:"targetPort"`
+}
+
+type ApplyRelaysRequest struct {
+	Routes []RelayRouteSpec `json:"routes"`
+}
+
+type ApplyRelaysResponse struct {
+	OK      bool `json:"ok"`
+	Applied int  `json:"applied"`
+	Skipped int  `json:"skipped"`
+}
