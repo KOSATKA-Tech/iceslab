@@ -66,7 +66,12 @@ export const PROFILE_CONFIG_KEYS: Record<ProtocolName, ProfileConfigKeys> = {
       'grpcMultiMode',
       'subprotocol',
     ],
-    keptByServer: [],
+    keptByServer: [
+      {
+        key: 'autoOptimal',
+        why: 'KOSATKA: marks this VLESS profile as a member of the client-side Auto · Optimal config; kept across form saves and set through the profile schema',
+      },
+    ],
     setByPush: [],
   },
   amneziawg: {
