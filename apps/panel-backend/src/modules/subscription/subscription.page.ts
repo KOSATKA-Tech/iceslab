@@ -674,8 +674,8 @@ function renderDownloads(
     ? [
         // KOSATKA: INCY imports an Xray JSON array as one server; it carries
         // the client-side leastPing balancer across the foreign VLESS exits.
-        { fmt: 'xrayjson-array', q: '&amp;auto=1', label: '🌐 Auto · Optimal' },
-        { fmt: 'xrayjson', q: '&amp;auto=1&amp;bundle=balancer', label: '🌐 Auto · Optimal' },
+        { fmt: 'xrayjson-array', q: '&amp;auto=1', label: '🌐 Auto · Optimal ⚡' },
+        { fmt: 'xrayjson', q: '&amp;auto=1&amp;bundle=balancer', label: '🌐 Auto · Optimal ⚡' },
       ]
     : [];
   const clients: Row[] = [

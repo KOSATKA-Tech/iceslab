@@ -90,6 +90,9 @@ function isAutoOptimalEndpoint(e: SubscriptionEndpoint): boolean {
   );
 }
 
+/** The profile name the client shows for the client-side Auto config. */
+const AUTO_OPTIMAL_REMARK = '🌐 Auto · Optimal ⚡';
+
 // From the shared list, not a copy of it. The copy in hosts.schemas.ts drifted
 // by two names in one direction and one in the other, and the visible symptom
 // was a 400 on saving a host with a format this route serves happily.
@@ -1123,7 +1126,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
                   probeIntervalSec: 30,
                   enableConcurrency: true,
                   fallbackToFirst: true,
-                  remarks: '🌐 Auto · Optimal',
+                  remarks: AUTO_OPTIMAL_REMARK,
                   routingPreset,
                   ownPresetRules,
                   customRules: customRoutingRules,
@@ -1143,16 +1146,15 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           // Carries the same routing surface as single-config xrayjson, minus
           // `bundle` (no balancer: the client picks a server, not an outbound).
           if (query.auto === '1') {
-            // KOSATKA: INCY imports an Xray JSON array as one server per
-            // element; a single-element array carrying the client-side
-            // balancer config becomes the "🌐 Auto · Optimal" profile.
+            // KOSATKA: one-element array carrying only the client-side
+            // balancer config — the page's Auto download button.
             const autoCfg = JSON.parse(
               buildXrayJson(served.filter(isAutoOptimalEndpoint), {
                 bundle: 'balancer',
                 probeIntervalSec: 30,
                 enableConcurrency: true,
                 fallbackToFirst: true,
-                remarks: '🌐 Auto · Optimal',
+                remarks: AUTO_OPTIMAL_REMARK,
                 routingPreset,
                 ownPresetRules,
                 customRules: customRoutingRules,
@@ -1165,9 +1167,42 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
               .type('application/json')
               .send(JSON.stringify([autoCfg], null, 2) + '\n');
           }
+          const autoEndpoints = served.filter(isAutoOptimalEndpoint);
+          const manualConfigs = JSON.parse(
+            buildXrayJsonArray(served, {
+              routingPreset,
+              ownPresetRules,
+              customRules: customRoutingRules,
+              customDomainLists,
+              tlsFragment,
+              frame,
+            }),
+          ) as unknown[];
+          // INCY and other full-config array clients import every element as
+          // its own profile. Put the client-side Auto · Optimal config FIRST
+          // when the subscription has at least two Auto members; ?auto=0 keeps
+          // the plain manual array for debugging.
+          if (autoEndpoints.length >= 2 && query.auto !== '0') {
+            const autoCfg = JSON.parse(
+              buildXrayJson(autoEndpoints, {
+                bundle: 'balancer',
+                probeIntervalSec: 30,
+                enableConcurrency: true,
+                fallbackToFirst: true,
+                remarks: AUTO_OPTIMAL_REMARK,
+                routingPreset,
+                ownPresetRules,
+                customRules: customRoutingRules,
+                customDomainLists,
+                tlsFragment,
+                frame,
+              }),
+            ) as unknown;
+            manualConfigs.unshift(autoCfg);
+          }
           return reply
             .type('application/json')
-            .send(buildXrayJsonArray(served, { routingPreset, ownPresetRules, customRules: customRoutingRules, customDomainLists, tlsFragment, frame }));
+            .send(JSON.stringify(manualConfigs, null, 2) + '\n');
         }
         case 'xkeen': {
           // XKeen (xray-core on Keenetic routers): outbounds + routing +

@@ -357,6 +357,48 @@ describe('GET /sub/:token - multi-format (slice 21)', () => {
     expect(v.streamSettings.network).toBe('raw');
   });
 
+  it('INCY default subscription is an array with Auto · Optimal ⚡ first', async () => {
+    const user = await createUser('alice', ['xray']);
+    const de = await createNode('eu-de', '10.0.0.1:8443');
+    const nl = await createNode('eu-nl', '10.0.0.2:8443');
+    for (const [nodeId, port] of [[de, 8443], [nl, 8444]] as const) {
+      const profileId = await createProfile(
+        'xray',
+        {
+          realityDest: 'www.cloudflare.com:443',
+          realityServerNames: ['www.cloudflare.com'],
+          realityShortIds: ['abc123'],
+          realityPrivateKey: 'test-pubkey-for-vitest',
+          realityPublicKey: 'test-pubkey-for-vitest',
+        },
+        `${nodeId.slice(0, 6)}-${port}`,
+      );
+      const bindingId = await createBinding(profileId, nodeId, port);
+      const upd = await app.inject({
+        method: 'PUT',
+        url: `/api/bindings/${bindingId}`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { overrides: { autoOptimal: true } },
+      });
+      expect(upd.statusCode, upd.body).toBe(200);
+    }
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/sub/${user.subscriptionToken}`,
+      headers: { 'user-agent': 'INCY/2.9.0/ios' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.headers['content-type']).toContain('application/json');
+    const arr = JSON.parse(res.body) as Array<Record<string, unknown>>;
+    expect(arr[0]!.remarks).toBe('🌐 Auto · Optimal ⚡');
+    expect((arr[0]!.routing as { balancers?: unknown[] }).balancers).toHaveLength(1);
+    expect(arr[0]!.observatory).toBeDefined();
+    // Every manual xray config follows the Auto config.
+    expect(arr).toHaveLength(3);
+    expect(arr.slice(1).every((c) => c.remarks !== '🌐 Auto · Optimal ⚡')).toBe(true);
+  });
+
   it('returns empty wgconf body when user has no AmneziaWG endpoint', async () => {
     const user = await createUser('alice');
     await createNode('eu-1', '10.0.0.1:8443');

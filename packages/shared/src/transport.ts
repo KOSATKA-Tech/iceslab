@@ -350,7 +350,15 @@ export const FORMAT_DOORS: Record<SubscriptionFormat, Record<Door, FormatDoor>> 
   // hysteria outbound the array uses. The old protocol table promised it for
   // all three.
   xrayjson: formatTable({ ...XRAY_DOORS, hysteria: NOT_YET, shadowsocks: NOT_YET }),
-  'xrayjson-array': formatTable({ ...XRAY_DOORS, hysteria: YES, shadowsocks: NOT_YET }),
+  // Full-config array: xray + hysteria entries, plus INCY's mixed JSON
+  // container carrying all AmneziaWG tunnels in one element. Without the AWG
+  // door, switching INCY to this format would drop every AmneziaWG profile.
+  'xrayjson-array': formatTable({
+    ...XRAY_DOORS,
+    hysteria: YES,
+    amneziawg: YES,
+    shadowsocks: NOT_YET,
+  }),
   xkeen: formatTable({ ...XRAY_DOORS, hysteria: NOT_YET, shadowsocks: NOT_YET }),
   // One Shadowsocks server as an Outline dynamic key, picked with `&node=`.
   // No 2022-blake3: the Outline SDK knows chacha20-ietf-poly1305 and

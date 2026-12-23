@@ -763,6 +763,49 @@ describe('buildXrayJsonArray hysteria (hy2)', () => {
   });
 });
 
+describe('buildXrayJsonArray AmneziaWG container', () => {
+  const awgEp: SubscriptionEndpoint = {
+    protocol: 'amneziawg',
+    nodeName: '🇩🇪 Frankfurt · AWG 3.1',
+    nodeId: 'awg-node',
+    host: 'exit7.kosatka.tech',
+    port: 51820,
+    privateKey: 'cliPriv64',
+    allowedIp: '10.66.66.42/32',
+    serverPublicKey: 'srvPub64',
+    jc: 4,
+    jmin: 40,
+    jmax: 70,
+    s1: 72,
+    s2: 56,
+    s3: 32,
+    s4: 16,
+    h1: 100,
+    h2: 200,
+    h3: 300,
+    h4: 400,
+    i1: '',
+    i2: '',
+    i3: '',
+    i4: '',
+    i5: '',
+    uri: '',
+  };
+
+  it('emits one amneziawg container with each server as a separate entry', () => {
+    const arr = JSON.parse(buildXrayJsonArray([xrayEp, awgEp])) as Record<string, unknown>[];
+    expect(arr).toHaveLength(2);
+    expect(arr[0].remarks).toBe('eu-1');
+    expect(arr[1]).toMatchObject({ type: 'amneziawg', version: 1 });
+    const servers = arr[1]!.servers as { name: string; config: string }[];
+    expect(servers).toHaveLength(1);
+    expect(servers[0]!.name).toBe('🇩🇪 Frankfurt · AWG 3.1');
+    const conf = Buffer.from(servers[0]!.config, 'base64url').toString('utf8');
+    expect(conf).toContain('[Interface]');
+    expect(conf).toContain('Endpoint = exit7.kosatka.tech:51820');
+  });
+});
+
 // T2 - the array carries the same routing surface as the single-config builder,
 // but every proxy target is THIS config's own proxy.
 describe('buildXrayJsonArray routing (T2)', () => {

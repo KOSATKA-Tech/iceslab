@@ -23,7 +23,11 @@ import { cleanDatabase } from '../../../tests/helpers/db.js';
  */
 
 const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), '../../../prisma/migrations');
-const SEEDS = ['20260505152655_add_subscription_response_rules', '20260617020000_seed_more_subscription_rules'];
+const SEEDS = [
+  '20260505152655_add_subscription_response_rules',
+  '20260617020000_seed_more_subscription_rules',
+  '20261223120000_srr_incy_array',
+];
 const CATALOG = '20260923131631_client_catalog_rules';
 
 /** The file's statements without its comment lines. */

@@ -312,8 +312,15 @@ export const CLIENTS = {
     name: 'INCY',
     site: 'https://incy.app',
     platforms: ['ios', 'macos', 'windows', 'linux', 'android', 'androidtv', 'appletv'],
-    uaSamples: [],
-    uaUnknown: 'not researched yet',
+    // Full Xray configs / JSON arrays: one element per server, so the first
+    // array element (Auto · Optimal) imports as its own profile.
+    format: 'xrayjson-array',
+    uaSamples: [
+      {
+        ua: 'INCY/2.9.0/ios',
+        source: 'docs.incy.cc subscription-format: User-Agent INCY/<version>/<platform>',
+      },
+    ],
   },
   amneziavpn: {
     name: 'AmneziaVPN',
@@ -397,5 +404,9 @@ export const CLIENT_RULES: ClientRule[] = [
   { name: 'Streisand', pattern: '(?i)streisand', format: 'plain', priority: 210, clients: ['streisand'] },
   { name: 'V2Box', pattern: '(?i)v2box', format: 'plain', priority: 220, clients: ['v2box'] },
   { name: 'Happ', pattern: '(?i)happ', format: 'plain', priority: 230, clients: ['happ'] },
+  // Full Xray JSON array: INCY imports each array element as one profile, so
+  // the Auto · Optimal full config leads the subscription and the manual
+  // profiles follow it.
+  { name: 'INCY', pattern: '(?i)^INCY/', format: 'xrayjson-array', priority: 235, clients: ['incy'] },
   { name: 'Default', pattern: '.*', format: 'plain', priority: 900, clients: [] },
 ];
