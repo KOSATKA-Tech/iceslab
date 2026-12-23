@@ -1,0 +1,956 @@
+{
+  "uid": "kosatka-network",
+  "title": "03. KOSATKA — Сеть и качество VPN",
+  "tags": [
+    "kosatka",
+    "network",
+    "quality"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "host",
+        "label": "Сервер",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(up{job=\"node\"}, host)",
+          "refId": "host"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "country",
+        "label": "Страна",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(node_uname_info{job=\"node\"}, country)",
+          "refId": "country"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "protocol",
+        "label": "Протокол",
+        "type": "custom",
+        "query": "xray,hysteria,amneziawg,all",
+        "options": [
+          {
+            "text": "xray",
+            "value": "xray",
+            "selected": false
+          },
+          {
+            "text": "hysteria",
+            "value": "hysteria",
+            "selected": false
+          },
+          {
+            "text": "amneziawg",
+            "value": "amneziawg",
+            "selected": false
+          },
+          {
+            "text": "all",
+            "value": "all",
+            "selected": true
+          }
+        ],
+        "current": {
+          "selected": true,
+          "text": "all",
+          "value": "all"
+        }
+      },
+      {
+        "name": "interval",
+        "label": "Интервал",
+        "type": "custom",
+        "query": "1m,5m,15m,1h",
+        "options": [
+          {
+            "text": "1m",
+            "value": "1m",
+            "selected": false
+          },
+          {
+            "text": "5m",
+            "value": "5m",
+            "selected": true
+          },
+          {
+            "text": "15m",
+            "value": "15m",
+            "selected": false
+          },
+          {
+            "text": "1h",
+            "value": "1h",
+            "selected": false
+          }
+        ],
+        "current": {
+          "selected": true,
+          "text": "5m",
+          "value": "5m"
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "01 Обзор",
+      "url": "/d/kosatka-overview",
+      "type": "link"
+    },
+    {
+      "title": "02 Серверы",
+      "url": "/d/kosatka-servers",
+      "type": "link"
+    },
+    {
+      "title": "03 Сеть и качество",
+      "url": "/d/kosatka-network",
+      "type": "link"
+    },
+    {
+      "title": "04 Пользователи и трафик",
+      "url": "/d/kosatka-users",
+      "type": "link"
+    }
+  ],
+  "description": "Сетевая нагрузка и качество VPN: RX/TX, пиковая и p95 нагрузка, трафик за сутки/месяц, задержка и доступность точек входа, скорость профилей, relay-маршруты. Потери и jitter отдельно не измеряются текущими пробами.",
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Текущая сетевая скорость RX/TX по серверам (Мбит/с)",
+      "description": "Текущая сетевая нагрузка по внешним интерфейсам; не является номинальной пропускной способностью VPS.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by(host) (rate(node_network_receive_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6",
+          "legendFormat": "{{host}} RX",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "sum by(host) (rate(node_network_transmit_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6",
+          "legendFormat": "{{host}} TX",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Mbps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Пиковая сетевая нагрузка за окно (Мбит/с)",
+      "description": "Максимальная измеренная сетевая нагрузка за последний час.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "max_over_time((sum by(host) (rate(node_network_receive_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6)[1h:1m])",
+          "legendFormat": "{{host}} RX peak",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "max_over_time((sum by(host) (rate(node_network_transmit_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6)[1h:1m])",
+          "legendFormat": "{{host}} TX peak",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Mbps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "p95 сетевой нагрузки за час (Мбит/с)",
+      "description": "95-й перцентиль сетевой нагрузки за час.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "quantile_over_time(0.95, (sum by(host) (rate(node_network_receive_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6)[1h:1m])",
+          "legendFormat": "{{host}} RX p95",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "quantile_over_time(0.95, (sum by(host) (rate(node_network_transmit_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6)[1h:1m])",
+          "legendFormat": "{{host}} TX p95",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Mbps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "Трафик RX+TX за сутки и месяц по серверам",
+      "description": "Суммарный трафик внешних интерфейсов за 24 часа и 30 дней.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by(host) (increase(node_network_receive_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[24h]) + increase(node_network_transmit_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[24h]))",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "sum by(host) (increase(node_network_receive_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[30d]) + increase(node_network_transmit_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[30d]))",
+          "refId": "B",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "За 24 часа"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "За 30 дней"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "host": "Сервер",
+              "Value #A": "За 24 часа",
+              "Value #B": "За 30 дней"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "Доступность точек входа и relay-маршрутов (TCP)",
+      "description": "Blackbox TCP-проверки с хоста мониторинга: 1 — доступно, 0 — нет; длительность в секундах.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "expr": "probe_success{job=\"blackbox_tcp\",probe=~\".*\"}",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "probe_duration_seconds{job=\"blackbox_tcp\",probe=~\".*\"}",
+          "refId": "B",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Доступность"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "недоступно",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "доступно",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Задержка, с"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Хост"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Открыть",
+                    "url": "/d/kosatka-servers?var-host=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "probe": "Маршрут",
+              "host": "Хост",
+              "country": "Страна",
+              "via": "Через",
+              "exit": "Выход",
+              "Value #A": "Доступность",
+              "Value #B": "Задержка, с"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Задержка TCP-проверок точек входа и relay (секунды)",
+      "description": "Время установления TCP-соединения. Для relay-маршрутов доступны отдельные серии relay-*.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "expr": "probe_duration_seconds{job=\"blackbox_tcp\",probe=~\".*\"}",
+          "legendFormat": "{{probe}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "Результат последнего сквозного VPN-теста по профилям",
+      "description": "Ограниченные периодические сквозные тесты через тестовую учётную запись. Скорость — измеренная, не номинальная; TTFB и статус — последний тест.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 11
+      },
+      "targets": [
+        {
+          "expr": "kosatka_vpn_probe_success",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "kosatka_vpn_probe_speed_mbps",
+          "refId": "B",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "kosatka_vpn_probe_ttfb_seconds",
+          "refId": "C",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "kosatka_vpn_probe_http_status",
+          "refId": "D",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Успех"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "ошибка",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "успешно",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Скорость, Мбит/с"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "Mbps"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TTFB, с"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "profile": "Профиль",
+              "label": "Метка",
+              "Value #A": "Успех",
+              "Value #B": "Скорость, Мбит/с",
+              "Value #C": "TTFB, с",
+              "Value #D": "HTTP"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Измеренная пропускная способность VPN-профилей (Мбит/с)",
+      "description": "Результат последнего теста каждого профиля. Не постоянный speedtest.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "kosatka_vpn_probe_speed_mbps",
+          "legendFormat": "{{label}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Mbps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Задержка (TTFB) VPN-профилей (мс)",
+      "description": "Время до первого байта при скачивании 512 КиБ через профиль.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 37,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "kosatka_vpn_probe_ttfb_seconds * 1000",
+          "legendFormat": "{{label}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Ошибки подключений профилей и доступность точек входа",
+      "description": "Количество профилей/маршрутов, где последняя проверка не прошла.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "count(kosatka_vpn_probe_success == 0) or vector(0)",
+          "legendFormat": "профилей с ошибкой",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "count(probe_success{job=\"blackbox_tcp\"} == 0) or vector(0)",
+          "legendFormat": "TCP-проверок с ошибкой",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Трафик по протоколам (оценка по профилям)",
+      "description": "Показатели VPN-проб в разрезе профилей (метка содержит страну и протокол).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 45,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "sum by(label) (kosatka_vpn_probe_speed_mbps)",
+          "legendFormat": "{{label}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Mbps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

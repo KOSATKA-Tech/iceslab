@@ -7,6 +7,8 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "Node exporter недоступен: {{ $labels.host }} ({{ $labels.instance }})"
+          problem: "недоступен node_exporter"
+          impact: "потерян сбор метрик сервера"
           description: "Prometheus не может опросить node_exporter на {{ $labels.host }} больше 1 минуты."
       - alert: VpnServiceDown
         expr: kosatka_service_up{host!="moscow"} == 0 and on(instance) up{job="node"} == 1
@@ -14,6 +16,8 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "VPN-сервис {{ $labels.service }} остановлен на {{ $labels.host }}"
+          problem: "остановлен VPN-сервис {{ $labels.service }}"
+          impact: "возможна недоступность части профилей"
           description: "Сервис {{ $labels.service }} не активен на {{ $labels.host }} больше 2 минут."
       - alert: VpnCoreProcessDown
         expr: kosatka_process_up{host!="moscow"} == 0 and on(instance) up{job="node"} == 1
@@ -21,6 +25,8 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Процесс ядра {{ $labels.process }} не работает на {{ $labels.host }}"
+          problem: "остановлен процесс VPN-ядра {{ $labels.process }}"
+          impact: "возможна недоступность профилей"
           description: "Ядро {{ $labels.process }} не запущено на {{ $labels.host }} больше 2 минут."
       - alert: VpnEndpointProbeFailed
         expr: probe_success{job=~"blackbox_.*"} == 0
@@ -28,6 +34,8 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "Точка входа {{ $labels.probe }} не проходит проверку"
+          problem: "не проходит проверка точки входа {{ $labels.probe }}"
+          impact: "клиенты не могут подключиться через этот маршрут"
           description: "Blackbox-проверка {{ $labels.probe }} ({{ $labels.instance }}) не проходит 3 минуты."
       - alert: PanelHealthDown
         expr: probe_success{job="blackbox_http", probe="panel-health"} == 0
@@ -35,6 +43,8 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "Панель KOSATKA недоступна"
+          problem: "недоступна панель управления"
+          impact: "администраторы не могут управлять подписками"
           description: "Проверка https://panel.kosatka.tech/health не проходит 2 минуты."
       - alert: BotContainerDown
         expr: kosatka_bot_container_up == 0
@@ -42,22 +52,43 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "Контейнер Telegram-бота остановлен"
+          problem: "остановлен контейнер Telegram-бота"
+          impact: "пользователи не получают ответы и подписки"
           description: "Контейнер бота не работает на хосте bot больше 2 минут."
+      - alert: RelayRouteHighLatency
+        expr: avg_over_time(probe_duration_seconds{job="blackbox_tcp",probe=~"relay-.*"}[5m]) > 1.5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Высокая задержка relay-маршрута {{ $labels.probe }}: {{ printf \"%.2f\" $value }} с"
+          problem: "высокая задержка relay-маршрута {{ $labels.probe }}"
+          current: "{{ printf \"%.2f\" $value }} с"
+          threshold: "1.5 с"
+          impact: "возможны задержки VPN через этот маршрут"
+          description: "Средняя задержка TCP-проверки {{ $labels.probe }} выше 1.5 с дольше 5 минут."
   - name: kosatka-host-resources
     rules:
       - alert: HighCpuSteal
-        expr: avg by(instance, host) (rate(node_cpu_seconds_total{mode="steal"}[5m])) * 100 > 25
-        for: 10m
+        expr: avg by(instance, host) (rate(node_cpu_seconds_total{mode="steal"}[5m])) * 100 > 15
+        for: 5m
         labels: {severity: warning}
         annotations:
           summary: "Высокий CPU steal на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
-          description: "Гипервизор забирает больше 25% CPU у {{ $labels.host }} дольше 10 минут."
+          problem: "высокий CPU steal"
+          current: "{{ printf \"%.1f\" $value }}%"
+          threshold: "15%"
+          impact: "возможные задержки VPN"
+          description: "Гипервизор забирает больше 15% CPU у {{ $labels.host }} дольше 5 минут."
       - alert: HighCpuUsage
         expr: (1 - avg by(instance, host) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 90
         for: 10m
         labels: {severity: warning}
         annotations:
           summary: "Высокая загрузка CPU на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          problem: "высокая загрузка CPU"
+          current: "{{ printf \"%.1f\" $value }}%"
+          threshold: "90%"
+          impact: "возможны задержки VPN"
           description: "CPU загружен больше 90% на {{ $labels.host }} дольше 10 минут."
       - alert: HighLoadAverage
         expr: node_load1 / on(instance) count by(instance) (node_cpu_seconds_total{mode="idle"}) > 2
@@ -65,13 +96,21 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Высокий load average на {{ $labels.host }}: {{ printf \"%.2f\" $value }}"
-          description: "Load average выше 2 на {{ $labels.host }} дольше 10 минут."
+          problem: "высокий load average"
+          current: "{{ printf \"%.2f\" $value }}"
+          threshold: "2.0 на vCPU"
+          impact: "возможна деградация VPN"
+          description: "Load average относительно числа vCPU выше 2 на {{ $labels.host }} дольше 10 минут."
       - alert: LowMemoryAvailable
         expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes * 100 < 10
         for: 10m
         labels: {severity: warning}
         annotations:
           summary: "Мало свободной RAM на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          problem: "мало свободной RAM"
+          current: "{{ printf \"%.1f\" $value }}%"
+          threshold: "10%"
+          impact: "возможны сбои сервисов VPN"
           description: "Доступно меньше 10% RAM на {{ $labels.host }} дольше 10 минут."
       - alert: DiskAlmostFull
         expr: (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) * 100 > 85
@@ -79,4 +118,8 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Диск почти заполнен на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          problem: "почти заполнен диск"
+          current: "{{ printf \"%.1f\" $value }}%"
+          threshold: "85%"
+          impact: "возможна остановка сервисов и логов"
           description: "Занято больше 85% корневого раздела на {{ $labels.host }} дольше 10 минут."

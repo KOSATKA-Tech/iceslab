@@ -34,25 +34,25 @@ HOST_LABELS = {
     "sub": "🌐 Subscription",
 }
 
-ALERT_ICONS = {
-    "NodeExporterDown": "📡",
-    "VpnServiceDown": "🛰️",
-    "VpnCoreProcessDown": "⚙️",
-    "VpnEndpointProbeFailed": "🧪",
-    "PanelHealthDown": "🖥️",
-    "BotContainerDown": "🤖",
-    "HighCpuSteal": "🔥",
-    "HighCpuUsage": "🔥",
-    "HighLoadAverage": "📈",
-    "LowMemoryAvailable": "🧠",
-    "DiskAlmostFull": "💾",
+ALERT_META = {
+    "NodeExporterDown": ("недоступен node_exporter", "потерян сбор метрик сервера", "1 минута"),
+    "VpnServiceDown": ("остановлен VPN-сервис", "возможна недоступность части профилей", "2 минуты"),
+    "VpnCoreProcessDown": ("остановлен процесс VPN-ядра", "возможна недоступность профилей", "2 минуты"),
+    "VpnEndpointProbeFailed": ("не проходит проверка точки входа", "клиенты не могут подключиться через этот маршрут", "3 минуты"),
+    "PanelHealthDown": ("недоступна панель управления", "администраторы не могут управлять подписками", "2 минуты"),
+    "BotContainerDown": ("остановлен контейнер Telegram-бота", "пользователи не получают ответы и подписки", "2 минуты"),
+    "HighCpuSteal": ("высокий CPU steal", "возможные задержки VPN", "10 минут"),
+    "HighCpuUsage": ("высокая загрузка CPU", "возможны задержки VPN", "10 минут"),
+    "HighLoadAverage": ("высокий load average", "возможна деградация VPN", "10 минут"),
+    "LowMemoryAvailable": ("мало свободной RAM", "возможны сбои сервисов VPN", "10 минут"),
+    "DiskAlmostFull": ("почти заполнен диск", "возможна остановка сервисов и логов", "10 минут"),
 }
-SEVERITY_STYLE = {
-    "critical": ("🔴", "CRITICAL"),
-    "warning": ("🟠", "WARNING"),
-    "info": ("🔵", "INFO"),
+SEVERITY_HEADER = {
+    "critical": ("🔴", "Критический инцидент"),
+    "warning": ("🟠", "Предупреждение"),
+    "info": ("🔵", "Информация"),
 }
-SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
+GRAFANA_URL = os.environ.get("GRAFANA_BASE_URL", "https://panel.kosatka.tech/api/monitoring/grafana").rstrip("/")
 
 _orig_getaddrinfo = socket.getaddrinfo
 
@@ -87,18 +87,27 @@ def fmt_time(dt: datetime | None) -> str:
     return dt.astimezone(TZ).strftime("%d.%m.%Y %H:%M:%S")
 
 
-def fmt_duration(seconds: float) -> str:
+def fmt_start(dt: datetime | None, now: datetime) -> str:
+    if not dt:
+        return "—"
+    local = dt.astimezone(TZ)
+    if local.date() == now.astimezone(TZ).date():
+        return local.strftime("%H:%M") + " НСК"
+    return local.strftime("%d.%m %H:%M") + " НСК"
+
+
+def fmt_duration_ru(seconds: float) -> str:
     seconds = max(0, int(round(seconds)))
     if seconds < 60:
-        return f"{seconds}с"
+        return f"{seconds} секунд"
     minutes, sec = divmod(seconds, 60)
     if minutes < 60:
-        return f"{minutes}м" if sec == 0 else f"{minutes}м {sec:02d}с"
+        return f"{minutes} минут" if sec == 0 else f"{minutes} мин {sec:02d} сек"
     hours, minutes = divmod(minutes, 60)
     if hours < 24:
-        return f"{hours}ч {minutes:02d}м"
+        return f"{hours} ч {minutes:02d} мин"
     days, hours = divmod(hours, 24)
-    return f"{days}д {hours:02d}ч"
+    return f"{days} д {hours:02d} ч"
 
 
 def host_display(labels: dict) -> tuple[str, str]:
@@ -113,34 +122,100 @@ def host_display(labels: dict) -> tuple[str, str]:
     return fallback, raw
 
 
-def render_alert(alert: dict, overall_status: str, now: datetime) -> str:
+def _human_problem(name: str, labels: dict, ann: dict) -> str:
+    if ann.get("problem"):
+        return str(ann["problem"])
+    meta = ALERT_META.get(name)
+    if meta:
+        return meta[0]
+    service = labels.get("service")
+    process = labels.get("process")
+    if name == "VpnServiceDown" and service:
+        return f"остановлен VPN-сервис {service}"
+    if name == "VpnCoreProcessDown" and process:
+        return f"остановлен процесс {process}"
+    if name == "VpnEndpointProbeFailed" and labels.get("probe"):
+        return f"не проходит проверка {labels['probe']}"
+    return str(ann.get("summary") or name)
+
+
+def _current_value(ann: dict) -> str | None:
+    for key in ("current", "value", "current_value"):
+        if ann.get(key):
+            return str(ann[key])
+    return None
+
+
+def _threshold(ann: dict, name: str) -> str:
+    if ann.get("threshold"):
+        return str(ann["threshold"])
+    meta = ALERT_META.get(name)
+    return meta[2] if meta else ""
+
+
+def _impact(ann: dict, name: str) -> str:
+    if ann.get("impact"):
+        return str(ann["impact"])
+    meta = ALERT_META.get(name)
+    return meta[1] if meta else "требуется проверка"
+
+
+def _pick_severity(alerts: list[dict]) -> str:
+    severity = "warning"
+    for a in alerts:
+        s = str((a.get("labels") or {}).get("severity") or "warning").lower()
+        if s == "critical":
+            return "critical"
+        if s == "info" and severity == "warning":
+            severity = "info"
+    return severity
+
+
+def render_firing_alert(alert: dict, now: datetime) -> str:
     labels = alert.get("labels") or {}
     ann = alert.get("annotations") or {}
     name = str(labels.get("alertname") or "KOSATKA alert")
-    icon = ALERT_ICONS.get(name, "⚠️")
-    title = ann.get("summary") or name
-    desc = ann.get("description") or ""
-    host_label, host_raw = host_display(labels)
+    host_label, _ = host_display(labels)
     starts = parse_ts(alert.get("startsAt"))
-    ends = parse_ts(alert.get("endsAt"))
-    resolved = overall_status == "resolved" or alert.get("status") == "resolved"
-
-    lines = [f"{icon} <b>{esc(title)}</b>"]
-    node_line = f"📍 Узел: <b>{esc(host_label)}</b>"
-    if host_raw and host_raw.lower() not in HOST_LABELS:
-        node_line += f" (<code>{esc(host_raw)}</code>)"
-    lines.append(node_line)
-    if desc:
-        lines.append(f"📝 {esc(desc)}")
+    problem = _human_problem(name, labels, ann)
+    current = _current_value(ann)
+    threshold = _threshold(ann, name)
+    impact = _impact(ann, name)
+    lines = [
+        f"{host_label.split(' ', 1)[0]} <b>Сервер:</b> {esc(host_label.split(' ', 1)[1] if ' ' in host_label else host_label)}",
+        f"<b>Проблема:</b> {esc(problem)}",
+    ]
+    if current:
+        lines.append(f"<b>Текущее значение:</b> {esc(current)}")
+    if threshold:
+        lines.append(f"<b>Порог:</b> {esc(threshold)}")
     if starts:
-        finish = ends if resolved and ends else now
-        if resolved and not ends:
-            finish = now
-        lines.append(f"⏱ Длительность: <b>{fmt_duration((finish - starts).total_seconds())}</b>")
-        lines.append(f"🕒 Начало: {fmt_time(starts)} ({TZ_NAME})")
-        if resolved and ends:
-            lines.append(f"🏁 Завершено: {fmt_time(ends)} ({TZ_NAME})")
-    lines.append(f"<code>{esc(name)}</code>")
+        lines.append(f"<b>Продолжительность:</b> {esc(fmt_duration_ru((now - starts).total_seconds()))}")
+    lines.append(f"<b>Влияние:</b> {esc(impact)}")
+    if starts:
+        lines.append("")
+        lines.append(f"<b>Начало:</b> {esc(fmt_start(starts, now))}")
+    return "\n".join(lines)
+
+
+def render_resolved_alert(alert: dict, now: datetime) -> str:
+    labels = alert.get("labels") or {}
+    ann = alert.get("annotations") or {}
+    name = str(labels.get("alertname") or "KOSATKA alert")
+    host_label, _ = host_display(labels)
+    starts = parse_ts(alert.get("startsAt"))
+    ends = parse_ts(alert.get("endsAt")) or now
+    problem = _human_problem(name, labels, ann)
+    duration = fmt_duration_ru((ends - starts).total_seconds()) if starts else "—"
+    parts = host_label.split(" ", 1)
+    flag = parts[0]
+    host_name = parts[1] if len(parts) > 1 else host_label
+    lines = [
+        f"{flag} <b>Сервер:</b> {esc(host_name)}",
+        f"<b>Инцидент:</b> {esc(problem)}",
+        f"<b>Продолжительность:</b> {esc(duration)}",
+        "<b>Текущее состояние:</b> норма",
+    ]
     return "\n".join(lines)
 
 
@@ -150,48 +225,29 @@ def build_messages(payload: dict) -> list[str]:
     if not alerts:
         return []
     now = datetime.now(timezone.utc)
-    resolved = status == "resolved"
-    if resolved:
-        header_icon, level = "✅", "RECOVERED"
-        title = "Инцидент закрыт"
+    if status == "resolved":
+        title = "🟢 <b>KOSATKA · Восстановлено</b>"
+        blocks = [render_resolved_alert(a, now) for a in alerts]
     else:
-        severity = "warning"
-        for a in alerts:
-            s = str((a.get("labels") or {}).get("severity") or "warning").lower()
-            if SEVERITY_RANK.get(s, 1) > SEVERITY_RANK.get(severity, 1):
-                severity = s
-        header_icon, level = SEVERITY_STYLE.get(severity, ("🟠", "WARNING"))
-        title = "Активный инцидент"
-
-    common = payload.get("commonLabels") or {}
-    group_host = common.get("host") or payload.get("groupLabels", {}).get("host")
-    group_line = ""
-    if group_host and len(alerts) > 1:
-        group_line = f"\n📍 Группа: <b>{esc(host_display({'host': group_host})[0])}</b>"
-
-    header = (
-        "🛡️ <b>KOSATKA VPN</b>\n"
-        f"{header_icon} <b>{level}</b> · {title}"
-        f"{group_line}\n"
-        f"🕒 {fmt_time(now)} ({TZ_NAME})"
-    )
-    blocks = [render_alert(a, status, now) for a in alerts]
-    footer = f"🧩 Алертов в уведомлении: {len(alerts)}"
+        severity = _pick_severity(alerts)
+        icon, header_text = SEVERITY_HEADER.get(severity, SEVERITY_HEADER["warning"])
+        title = f"{icon} <b>KOSATKA · {esc(header_text)}</b>"
+        blocks = [render_firing_alert(a, now) for a in alerts]
     messages: list[str] = []
-    current = header
+    current = title
     for block in blocks:
         candidate = current + "\n\n" + block
-        if len(candidate) > 3900 and current != header:
+        if len(candidate) > 3900 and current != title:
             messages.append(current)
-            current = header + "\n\n" + block
+            current = title + "\n\n" + block
         else:
             current = candidate
-    candidate = current + "\n\n" + footer
-    if len(candidate) <= 4096:
-        messages.append(candidate)
-    else:
-        messages.append(current[:3800] + "\n\n…")
+    messages.append(current[:4096])
     return messages
+
+
+def grafana_markup() -> dict:
+    return {"inline_keyboard": [[{"text": "📊 Открыть Grafana", "url": f"{GRAFANA_URL}/d/kosatka-overview"}] ]}
 
 
 def send(text: str) -> None:
@@ -201,12 +257,14 @@ def send(text: str) -> None:
         "text": text[:4096],
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
+        "reply_markup": grafana_markup(),
     }).encode()
     for attempt in range(4):
         try:
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=15) as resp:
-                resp.read()
+                raw = resp.read().decode("utf-8", "replace")
+                print("telegram send ok:", raw[:120], flush=True)
             return
         except Exception as e:
             print(f"telegram send attempt {attempt + 1} failed: {e}", flush=True)

@@ -1,0 +1,1000 @@
+{
+  "uid": "kosatka-overview",
+  "title": "01. KOSATKA — Обзор",
+  "tags": [
+    "kosatka",
+    "overview"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "host",
+        "label": "Сервер",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(up{job=\"node\"}, host)",
+          "refId": "host"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "country",
+        "label": "Страна",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(node_uname_info{job=\"node\"}, country)",
+          "refId": "country"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "protocol",
+        "label": "Протокол",
+        "type": "custom",
+        "query": "xray,hysteria,amneziawg,all",
+        "options": [
+          {
+            "text": "xray",
+            "value": "xray",
+            "selected": false
+          },
+          {
+            "text": "hysteria",
+            "value": "hysteria",
+            "selected": false
+          },
+          {
+            "text": "amneziawg",
+            "value": "amneziawg",
+            "selected": false
+          },
+          {
+            "text": "all",
+            "value": "all",
+            "selected": true
+          }
+        ],
+        "current": {
+          "selected": true,
+          "text": "all",
+          "value": "all"
+        }
+      },
+      {
+        "name": "interval",
+        "label": "Интервал",
+        "type": "custom",
+        "query": "1m,5m,15m,1h",
+        "options": [
+          {
+            "text": "1m",
+            "value": "1m",
+            "selected": false
+          },
+          {
+            "text": "5m",
+            "value": "5m",
+            "selected": true
+          },
+          {
+            "text": "15m",
+            "value": "15m",
+            "selected": false
+          },
+          {
+            "text": "1h",
+            "value": "1h",
+            "selected": false
+          }
+        ],
+        "current": {
+          "selected": true,
+          "text": "5m",
+          "value": "5m"
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "01 Обзор",
+      "url": "/d/kosatka-overview",
+      "type": "link"
+    },
+    {
+      "title": "02 Серверы",
+      "url": "/d/kosatka-servers",
+      "type": "link"
+    },
+    {
+      "title": "03 Сеть и качество",
+      "url": "/d/kosatka-network",
+      "type": "link"
+    },
+    {
+      "title": "04 Пользователи и трафик",
+      "url": "/d/kosatka-users",
+      "type": "link"
+    }
+  ],
+  "description": "Главный экран состояния инфраструктуры KOSATKA VPN: физические серверы, логические VPN-ноды, профили, подписки, активность, трафик и инциденты.",
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Физические серверы<br/>online / total",
+      "description": "Физические хосты, которые опрашивает Prometheus через node_exporter.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "count(up{job=\"node\"} == 1)",
+          "legendFormat": "online",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "expr": "count(up{job=\"node\"})",
+          "legendFormat": "total",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Логические VPN-ноды<br/>online / total",
+      "description": "Логические VPN-ноды из базы Iceslab (включая AWG-R и XHTTP-алиасы).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "kosatka_panel_nodes{state=\"online\"}",
+          "legendFormat": "online",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "expr": "kosatka_panel_nodes{state=\"total\"}",
+          "legendFormat": "total",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Работающие профили<br/>ok / всего",
+      "description": "Сквозные VPN-пробы через тестовую подписку: успешные / все проверенные профили.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "count(kosatka_vpn_probe_success == 1)",
+          "legendFormat": "ok",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "expr": "count(kosatka_vpn_probe_success)",
+          "legendFormat": "всего",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Активные подписки",
+      "description": "Пользователи Iceslab со статусом active и неистёкшим expire_at.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "kosatka_subscriptions_active",
+          "legendFormat": "подписки",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Активные пользователи<br/>сутки / сейчас",
+      "description": "DAU по online_at за текущие UTC-сутки / онлайн за последние 5 минут.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "kosatka_users_online{window=\"today\"}",
+          "legendFormat": "сутки",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "expr": "kosatka_users_online{window=\"now\"}",
+          "legendFormat": "сейчас",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Текущий трафик",
+      "description": "Суммарный текущий RX+TX по внешним интерфейсам всех опрашиваемых серверов (не максимальная скорость VPS).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(node_network_receive_bytes_total{job=\"node\",host=~\"$host\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval]) + rate(node_network_transmit_bytes_total{job=\"node\",host=~\"$host\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6",
+          "legendFormat": "Мбит/с",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Mbps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Активные инциденты",
+      "description": "Количество активных алертов Alertmanager в состоянии firing.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 21,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "sum(ALERTS{alertstate=\"firing\"}) or vector(0)",
+          "legendFormat": "firing",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Физические серверы KOSATKA",
+      "description": "Одна строка на физический сервер. Проблемные серверы сортируются первыми (по доступности и CPU steal). Источник: node_exporter + kosatka_* метрики.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 12
+      },
+      "targets": [
+        {
+          "expr": "up{job=\"node\",host=~\"$host\",country=~\"$country\"}",
+          "refId": "A",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "node_uname_info{job=\"node\",host=~\"$host\",country=~\"$country\"}",
+          "refId": "B",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "(1 - avg by(host) (rate(node_cpu_seconds_total{job=\"node\",host=~\"$host\",country=~\"$country\",mode=\"idle\"}[$interval]))) * 100",
+          "refId": "C",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "avg by(host) (rate(node_cpu_seconds_total{job=\"node\",host=~\"$host\",country=~\"$country\",mode=\"steal\"}[$interval])) * 100",
+          "refId": "D",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "(1 - node_memory_MemAvailable_bytes{job=\"node\",host=~\"$host\",country=~\"$country\"} / node_memory_MemTotal_bytes{job=\"node\",host=~\"$host\",country=~\"$country\"}) * 100",
+          "refId": "E",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "(1 - node_filesystem_avail_bytes{job=\"node\",host=~\"$host\",country=~\"$country\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{job=\"node\",host=~\"$host\",country=~\"$country\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}) * 100",
+          "refId": "F",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "sum by(host) (rate(node_network_receive_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6",
+          "refId": "G",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "sum by(host) (rate(node_network_transmit_bytes_total{job=\"node\",host=~\"$host\",country=~\"$country\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6",
+          "refId": "H",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "min by(host) (kosatka_service_up{host=~\"$host\",country=~\"$country\"})",
+          "refId": "I",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "sum by(host) (ALERTS{alertstate=\"firing\",host=~\"$host\",country=~\"$country\"}) or vector(0)",
+          "refId": "J",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Сервер"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Открыть",
+                    "url": "/d/kosatka-servers?var-host=${__value.raw}&var-country=${__data.fields[\"Страна\"]}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Страна"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "de": {
+                        "text": "🇩🇪 Германия"
+                      },
+                      "nl": {
+                        "text": "🇳🇱 Нидерланды"
+                      },
+                      "tr": {
+                        "text": "🇹🇷 Турция"
+                      },
+                      "lv": {
+                        "text": "🇱🇻 Латвия"
+                      },
+                      "cz": {
+                        "text": "🇨🇿 Чехия"
+                      },
+                      "ru": {
+                        "text": "🇷🇺 Россия"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Роль"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "panel": {
+                        "text": "панель"
+                      },
+                      "management": {
+                        "text": "управление"
+                      },
+                      "entry": {
+                        "text": "входной узел"
+                      },
+                      "exit": {
+                        "text": "выходной узел"
+                      },
+                      "transit": {
+                        "text": "транзит"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Доступность"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "нет данных",
+                        "color": "gray"
+                      },
+                      "1": {
+                        "text": "доступен",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "VPN-сервисы"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "есть остановленные",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "норма",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Инциденты"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "thresholds",
+                    "options": {
+                      "steps": [
+                        {
+                          "color": "green",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 1
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Доступность",
+                "desc": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "domainname": true,
+              "machine": true,
+              "nodename": true,
+              "release": true,
+              "sysname": true,
+              "version": true,
+              "hostname": true,
+              "node_id": true,
+              "provider": true,
+              "protocol": true
+            },
+            "renameByName": {
+              "host": "Сервер",
+              "country": "Страна",
+              "city": "Город",
+              "role": "Роль",
+              "Value #A": "Доступность",
+              "Value #B": "CPU, %",
+              "Value #C": "CPU steal, %",
+              "Value #D": "RAM, %",
+              "Value #E": "Диск, %",
+              "Value #F": "RX, Мбит/с",
+              "Value #G": "TX, Мбит/с",
+              "Value #H": "VPN-сервисы",
+              "Value #I": "Инциденты"
+            },
+            "indexByName": {
+              "Сервер": 0,
+              "Страна": 1,
+              "Город": 2,
+              "Роль": 3,
+              "Доступность": 4,
+              "VPN-сервисы": 5,
+              "Инциденты": 6,
+              "CPU, %": 7,
+              "CPU steal, %": 8,
+              "RAM, %": 9,
+              "Диск, %": 10,
+              "RX, Мбит/с": 11,
+              "TX, Мбит/с": 12
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Суммарный сетевой трафик RX/TX (Мбит/с)",
+      "description": "Текущая сетевая нагрузка по внешним интерфейсам (исключены loopback, docker, veth, bridge, wg, management и туннели).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(node_network_receive_bytes_total{job=\"node\",host=~\"$host\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6",
+          "legendFormat": "RX, Мбит/с",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "expr": "sum(rate(node_network_transmit_bytes_total{job=\"node\",host=~\"$host\",device!~\"lo|veth.*|docker.*|br-.*|wg.*|mgmt|kube.*|virbr.*|tun.*|tap.*\"}[$interval])) * 8 / 1e6",
+          "legendFormat": "TX, Мбит/с",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Mbps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Активные инциденты по хостам",
+      "description": "Активные алерты Prometheus в разрезе серверов.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by(host) (ALERTS{alertstate=\"firing\",host=~\"$host\"})",
+          "legendFormat": "{{host}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}
