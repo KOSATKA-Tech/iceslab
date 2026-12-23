@@ -11,6 +11,23 @@ import { buildSingboxJson } from './singbox.js';
 import { buildWgQuickConf } from './wgconf.js';
 import { buildAwgVpnLink } from './amneziavpn.js';
 import { buildXrayJson, buildXrayJsonArray } from './xrayjson.js';
+
+/**
+ * Decode the AmneziaWG container element(s) of an xray-json array into the
+ * raw .conf text, so the door table test can see the endpoint host inside the
+ * base64url payload the client receives.
+ */
+function decodeArrayAwg(out: string): string {
+  try {
+    const arr = JSON.parse(out) as Array<Record<string, unknown>>;
+    return arr
+      .filter((c) => c.type === 'amneziawg')
+      .flatMap((c) => (c.servers as { config: string }[]).map((s) => Buffer.from(s.config, 'base64url').toString('utf8')))
+      .join('\n');
+  } catch {
+    return out;
+  }
+}
 import { buildOutlineJson } from './outline.js';
 import { buildSurgeConf } from './surge.js';
 import { buildQuantumultXConf } from './quantumultx.js';
@@ -168,7 +185,10 @@ const BUILD: Record<SubscriptionFormat, (eps: SubscriptionEndpoint[]) => string>
     return key ? eps.map((e) => e.host).join(' ') : '';
   },
   xrayjson: (eps) => buildXrayJson(eps),
-  'xrayjson-array': (eps) => buildXrayJsonArray(eps),
+  'xrayjson-array': (eps) => {
+    const out = buildXrayJsonArray(eps);
+    return `${out}\n${decodeArrayAwg(out)}`;
+  },
   xkeen: (eps) => buildXrayJson(eps, { forRouter: true }),
   outline: (eps) => buildOutlineJson(eps),
   surge: (eps) => buildSurgeConf(eps),

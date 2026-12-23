@@ -1,5 +1,10 @@
 import { transportServed, type RoutingPresetId } from '@iceslab/shared';
-import { isPlainXray, type SubscriptionEndpoint } from '../subscription.formats.js';
+import { buildAmneziawgClientConfig } from '../../../core-adapters/amneziawg/index.js';
+import {
+  isPlainXray,
+  type AmneziawgSubscriptionEndpoint,
+  type SubscriptionEndpoint,
+} from '../subscription.formats.js';
 import { endpointTag, makeTagger } from '../endpoint-identity.js';
 import { BUILTIN_PRESET_RULES, type DeviceRouteRule } from '../../routing-presets/routing-presets.builtins.js';
 import { xrayDeviceRules } from '../subscription.device-rules.js';
@@ -633,6 +638,52 @@ export function buildXrayJsonArray(
   // (hy2, or an xray endpoint with no exits) stays a single config as before.
   // A-262: the routes of a cascade entry come in expanded, one endpoint each,
   // before any format (expandCascadeEntry in generateSubscription).
-  const configs = supported.map((e) => makeConfig(e, e.routeLabel ?? e.nodeName));
-  return JSON.stringify(configs, null, 2) + '\n';
+  const out: Record<string, unknown>[] = supported.map((e) =>
+    makeConfig(e, e.routeLabel ?? e.nodeName) as Record<string, unknown>,
+  );
+
+  // INCY's JSON array can also carry an AmneziaWG container element next to
+  // the Xray configs: each servers[] entry imports as its own AWG profile.
+  // Without this, switching INCY from plain to the array format would drop
+  // every AmneziaWG location. The .conf is base64url as the client docs say.
+  const awg = endpoints.filter(
+    (e): e is AmneziawgSubscriptionEndpoint => e.protocol === 'amneziawg',
+  );
+  if (awg.length > 0) {
+    out.push({
+      type: 'amneziawg',
+      version: 1,
+      servers: awg.map((e) => ({
+        name: e.nodeName,
+        config: Buffer.from(
+          buildAmneziawgClientConfig({
+            privateKey: e.privateKey,
+            allowedIp: e.allowedIp,
+            serverPublicKey: e.serverPublicKey,
+            host: e.host,
+            port: e.port,
+            jc: e.jc,
+            jmin: e.jmin,
+            jmax: e.jmax,
+            s1: e.s1,
+            s2: e.s2,
+            s3: e.s3,
+            s4: e.s4,
+            h1: e.h1,
+            h2: e.h2,
+            h3: e.h3,
+            h4: e.h4,
+            i1: e.i1,
+            i2: e.i2,
+            i3: e.i3,
+            i4: e.i4,
+            i5: e.i5,
+            ...(e.geometry3 ? { geometry3: e.geometry3 } : {}),
+            dns: ['1.1.1.1', '8.8.8.8'],
+          }),
+        ).toString('base64url'),
+      })),
+    });
+  }
+  return JSON.stringify(out, null, 2) + '\n';
 }
