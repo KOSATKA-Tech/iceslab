@@ -24,7 +24,7 @@ export function recipeJsonSchema(): Record<string, unknown> {
   } & Record<string, unknown>;
   return {
     ...generated,
-    $id: 'https://raw.githubusercontent.com/KOSATKA-Tech/iceslab/main/packages/shared/recipe.schema.json',
+    $id: 'https://raw.githubusercontent.com/icecompany-tech/iceslab/main/packages/shared/recipe.schema.json',
     title: 'Iceslab recipe',
     properties: { ...generated.properties, schemaVersion: { type: 'integer', const: RECIPE_SCHEMA_VERSION } },
     if: { properties: { protocol: { const: 'xray' } }, required: ['protocol'] },

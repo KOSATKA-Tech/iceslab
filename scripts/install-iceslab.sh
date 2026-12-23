@@ -19,7 +19,7 @@
 #
 # Customisation via env:
 #   ICESLAB_DIR        Install dir (default /opt/iceslab)
-#   ICESLAB_REPO       Git URL (default https://github.com/icecompany-tech/iceslab.git)
+#   ICESLAB_REPO       Git URL (default https://github.com/KOSATKA-Tech/iceslab.git)
 #   ICESLAB_REF        Branch/tag/sha (default v0.3.1, pinned for alpha)
 #   ICESLAB_REF_SHA    Optional commit SHA to verify after checkout. Defeats
 #                      upstream tag re-pointing. Recommended for prod.
@@ -126,13 +126,13 @@ banner() {
   printf ' |___\\___|___|___/|____/_/ \\_\\___/\033[0m\n'
   printf '\n'
   printf '  Self-hosted multi-core proxy panel\n'
-  printf '  v0.3.1  ·  github.com/icecompany-tech/iceslab\n'
+  printf '  v0.3.1  ·  github.com/KOSATKA-Tech/iceslab\n'
   printf '\n'
 }
 
 [[ $EUID -eq 0 ]] || fail "Must run as root (sudo bash $0)"
 
-ICESLAB_REPO=${ICESLAB_REPO:-https://github.com/icecompany-tech/iceslab.git}
+ICESLAB_REPO=${ICESLAB_REPO:-https://github.com/KOSATKA-Tech/iceslab.git}
 ICESLAB_REF=${ICESLAB_REF:-v0.3.1}
 # Exported, so the installer handed over to installs exactly the ref it was
 # fetched for, whatever its own default is.

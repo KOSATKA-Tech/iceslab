@@ -102,7 +102,7 @@ func TestTheInstallerHandsOverToTheRefItIsAskedFor(t *testing.T) {
 			if r.err != nil {
 				t.Fatalf("%s %s: %v\n%s", name, ref, r.err, r.out)
 			}
-			wantURL := "https://raw.githubusercontent.com/KOSATKA-Tech/iceslab/" + ref + "/scripts/" + name
+			wantURL := "https://raw.githubusercontent.com/icecompany-tech/iceslab/" + ref + "/scripts/" + name
 			if !strings.Contains(r.calls, wantURL) {
 				t.Errorf("%s %s: curl was asked for\n%s\nwant %s", name, ref, r.calls, wantURL)
 			}
@@ -146,7 +146,7 @@ func TestAnInstallerThatCannotBeFetchedStopsTheInstall(t *testing.T) {
 			body     string
 			says     string
 		}{
-			"curl fails":   {repo, 22, "", "could not be fetched from https://raw.githubusercontent.com/KOSATKA-Tech/iceslab/v0.2.1/scripts/" + name},
+			"curl fails":   {repo, 22, "", "could not be fetched from https://raw.githubusercontent.com/icecompany-tech/iceslab/v0.2.1/scripts/" + name},
 			"not a script": {repo, 0, "<!DOCTYPE html>404", "is not an installer script"},
 			"not GitHub":   {"https://git.example.net/me/iceslab.git", 0, otherInstaller, "not a GitHub repository"},
 		} {

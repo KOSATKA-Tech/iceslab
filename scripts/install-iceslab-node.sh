@@ -208,13 +208,13 @@ banner() {
   printf '  | | (__| _|\\__ \\| |__ / _ \\| _ \\\n'
   printf ' |___\\___|___|___/|____/_/ \\_\\___/\033[0m  node-agent\n'
   printf '\n'
-  printf '  v0.3.1  ·  github.com/icecompany-tech/iceslab\n'
+  printf '  v0.3.1  ·  github.com/KOSATKA-Tech/iceslab\n'
   printf '\n'
 }
 
 [[ $EUID -eq 0 ]] || fail "Must run as root (sudo bash $0)"
 
-ICESLAB_NODE_REPO=${ICESLAB_NODE_REPO:-https://github.com/icecompany-tech/iceslab.git}
+ICESLAB_NODE_REPO=${ICESLAB_NODE_REPO:-https://github.com/KOSATKA-Tech/iceslab.git}
 ICESLAB_NODE_REF=${ICESLAB_NODE_REF:-v0.3.1}
 # Exported, so the installer handed over to installs exactly the ref it was
 # fetched for, whatever its own default is.
