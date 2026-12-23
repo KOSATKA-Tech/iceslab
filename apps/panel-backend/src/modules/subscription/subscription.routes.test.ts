@@ -358,6 +358,12 @@ describe('GET /sub/:token - multi-format (slice 21)', () => {
   });
 
   it('INCY default subscription is an array with Auto · Optimal ⚡ first', async () => {
+    // cleanDatabase truncates the SRR table; the production seed migration adds
+    // this rule, so seed it here for the request to resolve as INCY.
+    await prisma.subscriptionResponseRule.create({
+      data: { name: 'INCY', uaPattern: '(?i)^INCY/', format: 'xrayjson-array', priority: 235 },
+    });
+    invalidateSrrCache();
     const user = await createUser('alice', ['xray']);
     const de = await createNode('eu-de', '10.0.0.1:8443');
     const nl = await createNode('eu-nl', '10.0.0.2:8443');

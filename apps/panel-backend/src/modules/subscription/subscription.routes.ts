@@ -1167,7 +1167,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
               .type('application/json')
               .send(JSON.stringify([autoCfg], null, 2) + '\n');
           }
-          const autoEndpoints = served.filter(isAutoOptimalEndpoint);
+          const hasAuto = served.filter(isAutoOptimalEndpoint).length >= 2;
           const manualConfigs = JSON.parse(
             buildXrayJsonArray(served, {
               routingPreset,
@@ -1182,9 +1182,9 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           // its own profile. Put the client-side Auto · Optimal config FIRST
           // when the subscription has at least two Auto members; ?auto=0 keeps
           // the plain manual array for debugging.
-          if (autoEndpoints.length >= 2 && query.auto !== '0') {
+          if (hasAuto && query.auto !== '0') {
             const autoCfg = JSON.parse(
-              buildXrayJson(autoEndpoints, {
+              buildXrayJson(served.filter(isAutoOptimalEndpoint), {
                 bundle: 'balancer',
                 probeIntervalSec: 30,
                 enableConcurrency: true,
