@@ -351,9 +351,9 @@ function kosatkaEndpointDirectionRank(e: SubscriptionEndpoint): number {
 
 /**
  * KOSATKA ordering: Auto Optimal leads; foreign sites follow grouped by
- * direction (Reality, TLS, XHTTP, HY2, AWG), each direction ordered by the
- * operator's country order (DE, NL, TR, LV, CZ, other foreign); Russian exits
- * always come last. The sort is deterministic and stable so a subscription
+ * country in the operator's order (DE, NL, TR, LV, CZ, other foreign), with
+ * directions (Reality, TLS, XHTTP, HY2, AWG) grouped inside each country;
+ * Russian exits always come last. The sort is deterministic and stable so a subscription
  * refresh never reshuffles rows in the client.
  */
 export function sortKosatkaEndpoints(
@@ -371,9 +371,11 @@ export function sortKosatkaEndpoints(
   meta.sort((a, b) => {
     if (a.auto !== b.auto) return a.auto ? -1 : 1;
     if (a.isRu !== b.isRu) return a.isRu ? 1 : -1;
-    if (a.rank !== b.rank) return a.rank - b.rank;
+    // Foreign sites are grouped by country first (DE, NL, TR, LV, CZ), then by
+    // direction inside each country. Russian exits always come last.
     if (!a.isRu && a.countryRank !== b.countryRank) return a.countryRank - b.countryRank;
-    // Same direction and country: keep the pre-sort (per-subscriber
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    // Same country and direction: keep the pre-sort (per-subscriber
     // rendezvous) order, so siblings inside one country still spread and a
     // refresh never reshuffles them.
     return a.i - b.i;
