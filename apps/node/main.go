@@ -311,9 +311,11 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 	awgQuickBinPath := getenv("AMNEZIAWG_QUICK_BIN", "/usr/bin/awg-quick")
 	if _, err := os.Stat(awgBinPath); err == nil {
 		awgCfg := amneziawg.Config{
-			AwgBin:       awgBinPath,
-			AwgQuickBin:  awgQuickBinPath,
-			SystemctlBin: getenv("SYSTEMCTL_BIN", "/usr/bin/systemctl"),
+			AwgBin:          awgBinPath,
+			AwgQuickBin:     awgQuickBinPath,
+			SystemctlBin:    getenv("SYSTEMCTL_BIN", "/usr/bin/systemctl"),
+			AwgGoBin:        getenv("AMNEZIAWG_GO_BIN", "/usr/bin/amneziawg-go"),
+			V3InterfaceName: getenv("AMNEZIAWG_V3_INTERFACE", "awg3"),
 			// Ф7.1: the module the bootstrap built, honoured only while it is
 			// the loaded one (amneziawg CoreVersion).
 			ModuleVersion:    os.Getenv("AMNEZIAWG_MODULE_VERSION"),

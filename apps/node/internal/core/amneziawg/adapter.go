@@ -39,6 +39,18 @@ type Config struct {
 	AwgQuickBin  string
 	SystemctlBin string
 
+	// AwgGoBin is the userspace amneziawg-go daemon. When the kernel module is
+	// not loaded, its presence makes Installed() true: a KOSATKA node running
+	// the 3.1 userspace daemon is a working AmneziaWG node, even though the
+	// kernel has no module.
+	AwgGoBin string
+
+	// V3InterfaceName is the interface the 3.1 generation runs on. Empty means
+	// the default "awg3". A second agent on the same host (a twin node with its
+	// own port and geometry) sets this to another name such as "awg3r", so the
+	// two 3.1 interfaces keep separate configs, state files and sockets.
+	V3InterfaceName string
+
 	// SyncTimeout caps how long `awg syncconf` may run before we bail out
 	// and trigger the systemctl-restart fallback. Default 10s.
 	//
@@ -135,14 +147,27 @@ func New(cfg Config, logger *slog.Logger) *Adapter {
 	if cfg.runCmd == nil {
 		cfg.runCmd = realRunCmd
 	}
+	v3Iface := cfg.V3InterfaceName
+	if v3Iface == "" {
+		v3Iface = V3Interface
+	}
 	a := newOne(cfg, logger)
-	if cfg.Inbound.Interface != V3Interface {
+	if cfg.Inbound.Interface != v3Iface {
 		v3 := cfg
-		v3.Inbound = InboundConfig{Interface: V3Interface}
-		v3.ConfigPath = filepath.Join(filepath.Dir(cfg.ConfigPath), V3Interface+".conf")
+		v3.V3InterfaceName = v3Iface
+		v3.Inbound = InboundConfig{Interface: v3Iface}
+		v3.ConfigPath = filepath.Join(filepath.Dir(cfg.ConfigPath), v3Iface+".conf")
 		a.v3 = newOne(v3, logger)
 	}
 	return a
+}
+
+// v3Interface is the interface name the 3.1 generation uses for this adapter.
+func (a *Adapter) v3Interface() string {
+	if a.cfg.V3InterfaceName != "" {
+		return a.cfg.V3InterfaceName
+	}
+	return V3Interface
 }
 
 func newOne(cfg Config, logger *slog.Logger) *Adapter {
@@ -427,7 +452,7 @@ func (a *Adapter) addPeer(user core.User) error {
 	a.peers[user.UserID] = desired
 	// A 3.1 interface whose inbound has not arrived (or failed) has no file to
 	// write the peer into; it is remembered, and the bring-up renders it.
-	if a.v3 == nil && a.cfg.Inbound.Interface == V3Interface && a.cfg.Inbound.PrivateKey == "" {
+	if a.v3 == nil && a.cfg.Inbound.Interface == a.v3Interface() && a.cfg.Inbound.PrivateKey == "" {
 		a.mu.Unlock()
 		return nil
 	}
@@ -486,7 +511,7 @@ func (a *Adapter) removeOne(userID string) error {
 		return nil
 	}
 	delete(a.peers, userID)
-	if a.v3 == nil && a.cfg.Inbound.Interface == V3Interface && a.cfg.Inbound.PrivateKey == "" {
+	if a.v3 == nil && a.cfg.Inbound.Interface == a.v3Interface() && a.cfg.Inbound.PrivateKey == "" {
 		a.mu.Unlock()
 		return nil
 	}
@@ -774,7 +799,7 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 	// t07-6: a 3.1 inbound is the 3.1 interface's, never this one's. The
 	// interface a generation lands on is fixed, so a 1.x config cannot end up
 	// on awg3 or a 3.1 one on awg0.
-	is3 := a.cfg.Inbound.Interface == V3Interface && a.v3 == nil
+	is3 := a.cfg.Inbound.Interface == a.v3Interface() && a.v3 == nil
 	switch {
 	case wire.AwgProtocol == 3 && a.v3 != nil:
 		return a.v3.ApplyInbound(port, rawCfg)
@@ -1404,14 +1429,16 @@ func (a *Adapter) Installed() bool {
 	// only for the file would report this node as running AmneziaWG.
 	genuine := present && a.toolsAreAmneziawg()
 	module := kernelModuleLoaded()
-	if genuine != module {
+	userspace := a.cfg.AwgGoBin != "" && core.BinaryPresent(a.cfg.AwgGoBin)
+	if genuine != (module || userspace) {
 		a.logger.Warn("amneziawg is half installed, reporting it as not installed",
 			"awgBinPresent", present,
 			"toolsAreAmneziawg", genuine,
 			"kernelModule", module,
+			"userspaceDaemon", userspace,
 			"awgBin", a.cfg.AwgBin)
 	}
-	return genuine && module
+	return genuine && (module || userspace)
 }
 
 // toolsAreAmneziawg asks the binary who it is.
