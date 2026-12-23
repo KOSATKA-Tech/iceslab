@@ -361,6 +361,38 @@ function buildHysteriaOutbound(e: SubscriptionEndpoint, tag: string): Record<str
   };
 }
 
+/**
+ * R3 custom domain lists -> Xray field rules. `customDomainLists` stores what
+ * the operator typed, and `geoip:` items there are IP conditions, not domain
+ * names. Xray ANDs fields of one rule, so mixing both into one `domain` array
+ * leaves the IP entry a dead literal (a hostname literally called
+ * "geoip:direct") and never applies the bypass. Emit one rule per matcher
+ * kind with the same target, keeping block -> direct -> proxy order.
+ */
+function customDomainListRules(
+  cdl: { direct: string[]; proxy: string[]; block: string[] } | undefined,
+  proxyTag: string | null,
+): Record<string, unknown>[] {
+  if (!cdl) return [];
+  const bucket = (list: readonly string[], target: Record<string, unknown>) => {
+    const domains: string[] = [];
+    const ips: string[] = [];
+    for (const item of list) {
+      if (item.startsWith('geoip:')) ips.push(item);
+      else domains.push(item);
+    }
+    return [
+      ...(domains.length ? [{ type: 'field', domain: domains, ...target }] : []),
+      ...(ips.length ? [{ type: 'field', ip: ips, ...target }] : []),
+    ];
+  };
+  return [
+    ...bucket(cdl.block, { outboundTag: 'block' }),
+    ...bucket(cdl.direct, { outboundTag: 'direct' }),
+    ...(proxyTag !== null ? bucket(cdl.proxy, { outboundTag: proxyTag }) : []),
+  ];
+}
+
 export function buildXrayJson(
   endpoints: SubscriptionEndpoint[],
   opts: XrayJsonBuildOpts = {},
@@ -427,31 +459,7 @@ export function buildXrayJson(
   // Order block -> direct -> proxy so a block listing wins over a direct/proxy
   // listing of an overlapping domain. The proxy bucket needs an actual proxy
   // outbound to target; with no xray endpoints it is dropped (no valid tag).
-  const cdl = opts.customDomainLists;
-  const bucket = (list: readonly string[], target: Record<string, unknown>) => {
-    // `customDomainLists` stores what the operator typed; a `geoip:` (or bare
-    // IP/CIDR) item is an IP condition, not a domain. Xray ANDs fields of one
-    // rule, so mixing both into one `domain` array either leaves the IP entry
-    // dead (literal hostname) or, once moved next to domains, turns the rule
-    // into domain AND ip. Emit one rule per matcher kind with the same target.
-    const domains: string[] = [];
-    const ips: string[] = [];
-    for (const item of list) {
-      if (item.startsWith('geoip:')) ips.push(item);
-      else domains.push(item);
-    }
-    return [
-      ...(domains.length ? [{ type: 'field', domain: domains, ...target }] : []),
-      ...(ips.length ? [{ type: 'field', ip: ips, ...target }] : []),
-    ];
-  };
-  const customDomainRules: Record<string, unknown>[] = cdl
-    ? [
-        ...bucket(cdl.block, { outboundTag: 'block' }),
-        ...bucket(cdl.direct, { outboundTag: 'direct' }),
-        ...(proxyTags.length > 0 ? bucket(cdl.proxy, { outboundTag: proxyTags[0] }) : []),
-      ]
-    : [];
+  const customDomainRules = customDomainListRules(opts.customDomainLists, proxyTags[0] ?? null);
 
   // A `proxy` rule goes where the catch-all goes: the balancer, else the first
   // proxy; with no proxy at all it is left out (the catch-all is direct).
@@ -605,13 +613,7 @@ export function buildXrayJsonArray(
       : [];
 
     // R3 custom domain lists, this config's own outbound is the only proxy target.
-    const customDomainRules: Record<string, unknown>[] = cdl
-      ? [
-          ...(cdl.block.length ? [{ type: 'field', domain: cdl.block, outboundTag: 'block' }] : []),
-          ...(cdl.direct.length ? [{ type: 'field', domain: cdl.direct, outboundTag: 'direct' }] : []),
-          ...(cdl.proxy.length ? [{ type: 'field', domain: cdl.proxy, outboundTag: tag }] : []),
-        ]
-      : [];
+    const customDomainRules = customDomainListRules(cdl, tag);
 
     // A `proxy` rule goes to this config's own proxy.
     const splitRules = xrayDeviceRules(deviceRules, { outboundTag: tag });
