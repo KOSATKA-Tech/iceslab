@@ -131,9 +131,12 @@ def probe_one(e, idx):
             return {'name': name, 'label': label, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0}
         time.sleep(0.5)
         proxy = f'socks5h://127.0.0.1:{port}'
-        r = subprocess.run(['curl', '-sS', '--max-time', '15', '-x', proxy, 'https://www.cloudflare.com/cdn-cgi/trace'],
+        # cp.cloudflare.com/generate_204 is a tiny, neutral captive-portal
+        # endpoint that answers on every PoP where speed.cloudflare.com does.
+        r = subprocess.run(['curl', '-sS', '--max-time', '15', '-x', proxy, '-o', '/dev/null',
+                            '-w', '%{http_code}', 'https://cp.cloudflare.com/generate_204'],
                            capture_output=True, text=True)
-        if r.returncode != 0 or 'loc=' not in r.stdout:
+        if r.returncode != 0 or not r.stdout.strip().isdigit() or not 200 <= int(r.stdout.strip()) < 400:
             return {'name': name, 'label': label, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0}
         r2 = subprocess.run(['curl', '-sS', '--max-time', '25', '-x', proxy, '-o', '/dev/null',
                              '-w', '%{http_code} %{speed_download} %{time_starttransfer}',
