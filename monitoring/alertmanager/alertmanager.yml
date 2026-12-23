@@ -2,18 +2,29 @@ global:
   resolve_timeout: 5m
 route:
   receiver: telegram
-  group_by: ['alertname', 'host', 'probe']
-  group_wait: 20s
+  # One incident card per host and severity: a node going down with several
+  # symptoms arrives as one compact message instead of a burst of lines.
+  group_by: ['host', 'severity']
+  group_wait: 30s
   group_interval: 5m
-  repeat_interval: 3h
+  repeat_interval: 4h
 receivers:
   - name: telegram
     webhook_configs:
       - url: http://127.0.0.1:9099/alert
         send_resolved: true
 inhibit_rules:
+  # A hard failure already announces the problem; lower-level symptoms on the
+  # same host wait until it clears.
   - source_matchers:
       - severity = "critical"
     target_matchers:
       - severity = "warning"
-    equal: ['host', 'instance']
+    equal: ['host']
+  # No node_exporter means every host metric is stale/sideways; only the
+  # exporter outage itself is actionable.
+  - source_matchers:
+      - alertname = "NodeExporterDown"
+    target_matchers:
+      - alertname =~ "VpnServiceDown|VpnCoreProcessDown|VpnEndpointProbeFailed|HighCpuSteal|HighCpuUsage|HighLoadAverage|LowMemoryAvailable|DiskAlmostFull"
+    equal: ['host']

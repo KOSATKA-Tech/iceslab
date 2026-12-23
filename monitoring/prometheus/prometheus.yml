@@ -77,9 +77,9 @@ scrape_configs:
       module: [http_2xx]
     static_configs:
       - targets: ['https://panel.kosatka.tech/health']
-        labels: {probe: panel-health}
+        labels: {probe: panel-health, host: panel}
       - targets: ['https://sub.kosatka.tech/']
-        labels: {probe: subscription-front}
+        labels: {probe: subscription-front, host: sub}
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

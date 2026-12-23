@@ -6,40 +6,43 @@ groups:
         for: 1m
         labels: {severity: critical}
         annotations:
-          summary: "Node exporter down: {{ $labels.host }} ({{ $labels.instance }})"
-          description: "Prometheus cannot scrape node_exporter on {{ $labels.host }} for more than 1 minute."
+          summary: "Node exporter недоступен: {{ $labels.host }} ({{ $labels.instance }})"
+          description: "Prometheus не может опросить node_exporter на {{ $labels.host }} больше 1 минуты."
       - alert: VpnServiceDown
         expr: kosatka_service_up{host!="moscow"} == 0 and on(instance) up{job="node"} == 1
         for: 2m
         labels: {severity: warning}
         annotations:
-          summary: "VPN service {{ $labels.service }} down on {{ $labels.host }}"
-          description: "Service {{ $labels.service }} has been inactive for 2 minutes on {{ $labels.host }}."
+          summary: "VPN-сервис {{ $labels.service }} остановлен на {{ $labels.host }}"
+          description: "Сервис {{ $labels.service }} не активен на {{ $labels.host }} больше 2 минут."
       - alert: VpnCoreProcessDown
         expr: kosatka_process_up{host!="moscow"} == 0 and on(instance) up{job="node"} == 1
         for: 2m
         labels: {severity: warning}
         annotations:
-          summary: "VPN core {{ $labels.process }} not running on {{ $labels.host }}"
+          summary: "Процесс ядра {{ $labels.process }} не работает на {{ $labels.host }}"
+          description: "Ядро {{ $labels.process }} не запущено на {{ $labels.host }} больше 2 минут."
       - alert: VpnEndpointProbeFailed
         expr: probe_success{job=~"blackbox_.*"} == 0
         for: 3m
         labels: {severity: critical}
         annotations:
-          summary: "VPN endpoint probe failed: {{ $labels.probe }}"
-          description: "Blackbox probe {{ $labels.probe }} ({{ $labels.instance }}) has failed for 3 minutes."
+          summary: "Точка входа {{ $labels.probe }} не проходит проверку"
+          description: "Blackbox-проверка {{ $labels.probe }} ({{ $labels.instance }}) не проходит 3 минуты."
       - alert: PanelHealthDown
         expr: probe_success{job="blackbox_http", probe="panel-health"} == 0
         for: 2m
         labels: {severity: critical}
         annotations:
-          summary: "KOSATKA panel is unreachable"
+          summary: "Панель KOSATKA недоступна"
+          description: "Проверка https://panel.kosatka.tech/health не проходит 2 минуты."
       - alert: BotContainerDown
         expr: kosatka_bot_container_up == 0
         for: 2m
         labels: {severity: critical}
         annotations:
-          summary: "KOSATKA Telegram bot container is down"
+          summary: "Контейнер Telegram-бота остановлен"
+          description: "Контейнер бота не работает на хосте bot больше 2 минут."
   - name: kosatka-host-resources
     rules:
       - alert: HighCpuSteal
@@ -47,29 +50,33 @@ groups:
         for: 10m
         labels: {severity: warning}
         annotations:
-          summary: "High CPU steal on {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
-          description: "Hypervisor CPU steal stayed above 25% for 10 minutes on {{ $labels.host }}."
+          summary: "Высокий CPU steal на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          description: "Гипервизор забирает больше 25% CPU у {{ $labels.host }} дольше 10 минут."
       - alert: HighCpuUsage
         expr: (1 - avg by(instance, host) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 90
         for: 10m
         labels: {severity: warning}
         annotations:
-          summary: "High CPU usage on {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          summary: "Высокая загрузка CPU на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          description: "CPU загружен больше 90% на {{ $labels.host }} дольше 10 минут."
       - alert: HighLoadAverage
         expr: node_load1 / on(instance) count by(instance) (node_cpu_seconds_total{mode="idle"}) > 2
         for: 10m
         labels: {severity: warning}
         annotations:
-          summary: "High load average on {{ $labels.host }}"
+          summary: "Высокий load average на {{ $labels.host }}: {{ printf \"%.2f\" $value }}"
+          description: "Load average выше 2 на {{ $labels.host }} дольше 10 минут."
       - alert: LowMemoryAvailable
         expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes * 100 < 10
-        for: 5m
+        for: 10m
         labels: {severity: warning}
         annotations:
-          summary: "Low available memory on {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          summary: "Мало свободной RAM на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          description: "Доступно меньше 10% RAM на {{ $labels.host }} дольше 10 минут."
       - alert: DiskAlmostFull
         expr: (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) * 100 > 85
-        for: 5m
+        for: 10m
         labels: {severity: warning}
         annotations:
-          summary: "Disk almost full on {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          summary: "Диск почти заполнен на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          description: "Занято больше 85% корневого раздела на {{ $labels.host }} дольше 10 минут."
