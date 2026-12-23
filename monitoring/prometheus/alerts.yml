@@ -9,14 +9,14 @@ groups:
           summary: "Node exporter down: {{ $labels.host }} ({{ $labels.instance }})"
           description: "Prometheus cannot scrape node_exporter on {{ $labels.host }} for more than 1 minute."
       - alert: VpnServiceDown
-        expr: kosatka_service_up == 0 and on(instance) up{job="node"} == 1
+        expr: kosatka_service_up{host!="moscow"} == 0 and on(instance) up{job="node"} == 1
         for: 2m
         labels: {severity: warning}
         annotations:
           summary: "VPN service {{ $labels.service }} down on {{ $labels.host }}"
           description: "Service {{ $labels.service }} has been inactive for 2 minutes on {{ $labels.host }}."
       - alert: VpnCoreProcessDown
-        expr: kosatka_process_up == 0 and on(instance) up{job="node"} == 1
+        expr: kosatka_process_up{host!="moscow"} == 0 and on(instance) up{job="node"} == 1
         for: 2m
         labels: {severity: warning}
         annotations:
