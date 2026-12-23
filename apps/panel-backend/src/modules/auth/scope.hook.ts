@@ -69,6 +69,7 @@ export const SCOPEABLE_RESOURCES = [
   'routing-presets',
   'subscription-templates',
   'relays',
+  'obfuscation-templates',
 ] as const;
 
 /** First segments a token can never reach, so no scope is offered for them. */

@@ -344,10 +344,25 @@ function buildHysteriaOutbound(e: SubscriptionEndpoint, tag: string): Record<str
     tlsSettings,
     hysteriaSettings,
   };
-  if (e.obfsPassword) {
-    streamSettings.finalmask = {
-      udp: [{ type: 'salamander', settings: { password: e.obfsPassword } }],
-    };
+  const layers: Record<string, unknown>[] = [];
+  const templateLayers = (e.obfuscation?.config as { xrayJson?: { layers?: unknown } } | undefined)?.xrayJson?.layers;
+  if (Array.isArray(templateLayers) && templateLayers.length > 0) {
+    for (const raw of templateLayers) {
+      if (!raw || typeof raw !== 'object') continue;
+      const layer = raw as { type?: unknown; settings?: unknown };
+      if (layer.type === 'salamander') {
+        if (e.obfsPassword) layers.push({ type: 'salamander', settings: { password: e.obfsPassword } });
+      } else if (layer.type === 'noise' && layer.settings && typeof layer.settings === 'object') {
+        // Client-only FinalMask noise; native Hysteria servers drop the
+        // pre-handshake packets and accept the following Salamander QUIC.
+        layers.push({ type: 'noise', settings: layer.settings });
+      }
+    }
+  } else if (e.obfsPassword) {
+    layers.push({ type: 'salamander', settings: { password: e.obfsPassword } });
+  }
+  if (layers.length > 0) {
+    streamSettings.finalmask = { udp: layers };
   }
   return {
     tag,

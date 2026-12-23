@@ -779,7 +779,10 @@ export async function generateSubscription(
                 // Which squads narrowed themselves to this specific host.
                 // Read here rather than as a second query so the whole ACL
                 // decision stays inside the cached binding set.
-                include: { groupHosts: { select: { groupId: true } } },
+                include: {
+                  groupHosts: { select: { groupId: true } },
+                  obfuscationTemplate: true,
+                },
               },
             },
             orderBy: [{ port: 'asc' }],
@@ -1118,6 +1121,17 @@ export async function generateSubscription(
       // A-236 step 6. Spread only when set, so an endpoint of a host without
       // them is the object it always was (the golden files compare it).
       ...(relayCandidates.length > 0 ? { relayCandidates } : {}),
+      ...(hostOverrides?.obfuscationTemplate?.enabled
+        ? {
+            obfuscation: {
+              name: hostOverrides.obfuscationTemplate.name,
+              method: hostOverrides.obfuscationTemplate.method,
+              transport: hostOverrides.obfuscationTemplate.transport,
+              config: hostOverrides.obfuscationTemplate.config,
+              clientMinVersion: hostOverrides.obfuscationTemplate.clientMinVersion,
+            },
+          }
+        : {}),
       ...(hostOverrides?.serverDescription ? { serverDescription: hostOverrides.serverDescription } : {}),
       ...(hostOverrides?.isHidden ? { hidden: true } : {}),
       // Carried on every endpoint, not just the ones that read it today: the

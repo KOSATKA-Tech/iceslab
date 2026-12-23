@@ -202,6 +202,16 @@ interface SubscriptionEndpointBase {
    *  client; the route hands it on (`describe`) only to the apps that show
    *  one, and the builders write it only then. */
   serverDescription?: string;
+  /** Obfuscation template attached to the originating host (optional). Only
+   *  formats that understand the template may emit it; native clients keep
+   *  their standard profile. */
+  obfuscation?: {
+    name: string;
+    method: string;
+    transport: string;
+    config: unknown;
+    clientMinVersion?: string | null;
+  };
   /** A-236 step 6: the operator kept this host out of every public output.
    *  The route drops it before any builder, unless the template asks for
    *  hidden hosts in its own format. */

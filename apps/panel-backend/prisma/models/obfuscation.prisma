@@ -1,0 +1,24 @@
+// Client-side / transport obfuscation templates.
+//
+// Templates are data, not code: a host row may reference one template, and
+// subscription formatters apply it only where the client format supports it.
+// `r-hy2-finalmask` reproduces the working AWG 3.1 R CPS I1-I2 packet pattern
+// through Xray FinalMask UDP Noise while the server stays on standard Hysteria2
+// Salamander. Server-side templates (Gecko etc.) would set serverSync=true and
+// be pushed by the node-agent; current templates are client-only.
+model ObfuscationTemplate {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name             String   @unique @db.VarChar(64)
+  description      String?  @db.VarChar(500)
+  transport        String   @db.VarChar(16)
+  method           String   @db.VarChar(64)
+  config           Json
+  clientMinVersion String?  @map("client_min_version") @db.VarChar(32)
+  serverSync       Boolean  @default(false) @map("server_sync")
+  enabled          Boolean  @default(true)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  hosts            Host[]
+
+  @@map("obfuscation_templates")
+}

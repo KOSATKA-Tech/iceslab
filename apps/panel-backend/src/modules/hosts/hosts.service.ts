@@ -275,6 +275,7 @@ export async function createHost(input: CreateHostInput): Promise<PublicHostDto>
   const listenPort = existingBinding ? (existingBinding.publicPort ?? existingBinding.port) : plan.port;
   const hostData = {
     remark: input.remark,
+    obfuscationTemplateId: input.obfuscationTemplateId ?? null,
     priority: input.priority,
     enabled: input.enabled,
     addressOverride: input.addressOverride ?? null,
@@ -468,6 +469,9 @@ export async function updateHost(
   if (input.remark !== undefined) data.remark = input.remark;
   if (input.priority !== undefined) data.priority = input.priority;
   if (input.enabled !== undefined) data.enabled = input.enabled;
+  if (input.obfuscationTemplateId !== undefined) {
+    data.obfuscationTemplate = input.obfuscationTemplateId ? { connect: { id: input.obfuscationTemplateId } } : { disconnect: true };
+  }
   if (input.addressOverride !== undefined) data.addressOverride = input.addressOverride;
   // An override equal to the listen port is no override: stored as null, so a
   // later move of the listen port is not shadowed by a stale copy of the old
