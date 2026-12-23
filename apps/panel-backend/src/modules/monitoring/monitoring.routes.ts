@@ -75,6 +75,11 @@ async function proxy(request: FastifyRequest, reply: FastifyReply): Promise<void
 }
 
 export async function monitoringRoutes(app: FastifyInstance): Promise<void> {
-  app.all(PREFIX, { onRequest: [requireAuth] }, proxy);
-  app.all(`${PREFIX}/*`, { onRequest: [requireAuth] }, proxy);
+  // `compress: false`: @fastify/compress 8.3.1 turns a proxied Buffer with
+  // Accept-Encoding: gzip into an empty body (`content-encoding: gzip`,
+  // content-length 0), which left the Grafana iframe blank. The frontend
+  // nginx still compresses these responses on the way to the browser.
+  const route = { onRequest: [requireAuth], config: { compress: false as const } };
+  app.all(PREFIX, route, proxy);
+  app.all(`${PREFIX}/*`, route, proxy);
 }
