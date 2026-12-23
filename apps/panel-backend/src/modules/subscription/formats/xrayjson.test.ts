@@ -1017,3 +1017,15 @@ describe('INCY geodata compatibility guard', () => {
     }
   });
 });
+
+describe('geo mirror and INCY manifest stay pinned together', () => {
+  it('mirror script pins the exact geodata hashes the INCY manifest declares', async () => {
+    const { readFileSync } = await import('node:fs');
+    const script = readFileSync(
+      new URL('../../../../../../scripts/kosatka-geo-mirror.sh', import.meta.url),
+      'utf8',
+    );
+    expect(script).toContain(`EXPECT_GEOIP="${INCY_GEODATA.files['geoip.dat'].sha256}"`);
+    expect(script).toContain(`EXPECT_GEOSITE="${INCY_GEODATA.files['geosite.dat'].sha256}"`);
+  });
+});
