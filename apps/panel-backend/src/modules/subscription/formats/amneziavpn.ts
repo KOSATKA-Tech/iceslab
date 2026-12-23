@@ -3,6 +3,7 @@ import type {
   SubscriptionEndpoint,
   AmneziawgSubscriptionEndpoint,
 } from '../subscription.formats.js';
+import { pickServer } from '../endpoint-identity.js';
 
 /**
  * AmneziaVPN-app "vpn://" connection key for an AmneziaWG endpoint.
@@ -10,20 +11,19 @@ import type {
  * Distinct from buildWgQuickConf (raw .conf, for the AmneziaWG app / wg-quick):
  * the flagship AmneziaVPN app only imports its own vpn:// keys, so this is what
  * its QR scanner and "paste key" accept. Single tunnel per key (like wgconf),
- * so `nodeName` selects which AmneziaWG node; absent = first.
+ * so `node` (id or label, pickServer) selects which AmneziaWG node; absent =
+ * first.
  *
  * Returns '' when no matching AmneziaWG endpoint exists.
  */
 export function buildAwgVpnLink(
   endpoints: SubscriptionEndpoint[],
-  nodeName?: string,
+  node?: string,
 ): string {
   const awgEndpoints = endpoints.filter(
     (e): e is AmneziawgSubscriptionEndpoint => e.protocol === 'amneziawg',
   );
-  const awg = nodeName
-    ? awgEndpoints.find((e) => e.nodeName === nodeName)
-    : awgEndpoints[0];
+  const awg = pickServer(awgEndpoints, node);
   if (!awg) return '';
 
   return buildAmneziaVpnLink({
@@ -48,6 +48,8 @@ export function buildAwgVpnLink(
     i3: awg.i3,
     i4: awg.i4,
     i5: awg.i5,
+    ...(awg.geometry3 ? { geometry3: awg.geometry3 } : {}),
+    dns: ['1.1.1.1', '8.8.8.8'],
     description: `AmneziaWG ${awg.nodeName}`,
   });
 }

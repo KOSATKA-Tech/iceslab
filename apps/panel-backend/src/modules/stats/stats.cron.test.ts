@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { GetStatsResponse } from '@iceslab/shared';
 import { buildApp } from '../../app.js';
 import { prisma } from '../../prisma.js';
-import { closeRedis } from '../../lib/redis.js';
+import { closeRedis } from '../../lib/infra/redis.js';
 import { cleanDatabase } from '../../../tests/helpers/db.js';
 import { registerAndLogin } from '../../../tests/helpers/auth.js';
 import { NodeTransport } from '../nodes/nodes.transport.js';
@@ -125,7 +125,7 @@ describe('pollNodeStats bulk upsert (B3, integration)', () => {
 
   it('scales per-user billing by the node multiplier; node usage stays raw', async () => {
     const nodeId = await createNode('eu-3', '10.0.0.3:8443');
-    await prisma.node.update({ where: { id: nodeId }, data: { consumptionMultiplier: 2 } });
+    await prisma.node.update({ where: { id: nodeId }, data: { consumptionMultiplierTenths: 20 } });
     const u1 = await createUser('dave');
 
     mockStats(stats([{ userId: u1, bytesIn: 100, bytesOut: 0 }]));
@@ -136,6 +136,27 @@ describe('pollNodeStats bulk upsert (B3, integration)', () => {
 
     const usage = await prisma.nodeUsageHistory.findMany({ where: { nodeId } });
     expect(usage[0]!.uploadBytes).toBe(100n); // raw, unscaled
+  });
+
+  // A-143: a fractional multiplier and a free node, through the poller.
+  it('bills 0.5 of 1001 bytes as 501 (half up) and a free node as 0, node usage raw', async () => {
+    const half = await createNode('eu-h', '10.0.0.31:8443');
+    await prisma.node.update({ where: { id: half }, data: { consumptionMultiplierTenths: 5 } });
+    const u1 = await createUser('half');
+    mockStats(stats([{ userId: u1, bytesIn: 1001, bytesOut: 0 }]));
+    await pollNodeStats();
+    expect((await prisma.userTraffic.findUnique({ where: { userId: u1 } }))?.usedTrafficBytes).toBe(501n);
+  });
+
+  it('a free node (0) bills nothing and still records its raw usage', async () => {
+    const free = await createNode('eu-f', '10.0.0.32:8443');
+    await prisma.node.update({ where: { id: free }, data: { consumptionMultiplierTenths: 0 } });
+    const u1 = await createUser('free');
+    mockStats(stats([{ userId: u1, bytesIn: 1000, bytesOut: 0 }]));
+    await pollNodeStats();
+    expect((await prisma.userTraffic.findUnique({ where: { userId: u1 } }))?.usedTrafficBytes).toBe(0n);
+    const usage = await prisma.nodeUsageHistory.findMany({ where: { nodeId: free } });
+    expect(usage[0]!.uploadBytes).toBe(1000n);
   });
 
   it('leaves a zero-delta user untouched (no billing, no online flip)', async () => {
@@ -180,5 +201,113 @@ describe('pollNodeStats bulk upsert (B3, integration)', () => {
     expect(hist[0]!.bytesIn).toBe(120n);
     expect(hist[0]!.bytesOut).toBe(55n);
     expect(hist[0]!.nodeId).toBe(nodeId);
+  });
+
+  // Regression for the mixed cumulative+delta node bug: a node running BOTH a
+  // cumulative core (xray, non-destructive read) and a delta core (shadowsocks,
+  // statsquery -reset) OR's the response-level `cumulative` flag to true. Before
+  // the per-user flag fix, the panel snapshot-deltaed EVERY user, so the delta
+  // core's users were double-deltaed to ~zero and their traffic went unbilled.
+  // The cumulative user must baseline on first sight; the delta user must bill
+  // its bytes on every poll.
+  it('bills delta-core and cumulative-core users correctly on a mixed node', async () => {
+    await createNode('eu-6', '10.0.0.6:8443');
+    const cumUser = await createUser('grace'); // xray-style cumulative counters
+    const deltaUser = await createUser('heidi'); // ss-style per-poll deltas
+
+    const mixed = (cumBytes: number, deltaBytes: number): GetStatsResponse => ({
+      users: [
+        { userId: cumUser, bytesIn: cumBytes, bytesOut: 0, cumulative: true },
+        { userId: deltaUser, bytesIn: deltaBytes, bytesOut: 0, cumulative: false },
+      ],
+      uptime: 1,
+      totalBytesIn: 0,
+      totalBytesOut: 0,
+      cumulative: true, // response-level OR across the two cores
+    });
+
+    // Poll 1: cumulative user baselines (delta 0); delta user bills its 100.
+    mockStats(mixed(1000, 100));
+    await pollNodeStats();
+    let cum = await prisma.userTraffic.findUnique({ where: { userId: cumUser } });
+    let del = await prisma.userTraffic.findUnique({ where: { userId: deltaUser } });
+    expect(cum?.usedTrafficBytes).toBe(0n); // first sight of a cumulative counter
+    expect(del?.usedTrafficBytes).toBe(100n); // delta billed immediately
+
+    // Poll 2: cumulative grows 1000 -> 1500 (delta 500); delta core reports
+    // another 100 for this poll -> billed additively, NOT re-baselined to zero.
+    vi.restoreAllMocks();
+    mockStats(mixed(1500, 100));
+    await pollNodeStats();
+    cum = await prisma.userTraffic.findUnique({ where: { userId: cumUser } });
+    del = await prisma.userTraffic.findUnique({ where: { userId: deltaUser } });
+    expect(cum?.usedTrafficBytes).toBe(500n); // 0 + 500
+    expect(del?.usedTrafficBytes).toBe(200n); // 100 + 100 (was 100 pre-fix: unbilled)
+  });
+
+  // A-121: an mtproto listing is not an online signal. mtg lists every user the
+  // panel sent it, connected or not, so taking the listing as "online" marked
+  // the whole roster online on every poll, moved everyone's last node and gave
+  // a first-connected date to people who never connected. Whatever the node's
+  // label, and whether or not the agent tags its entries.
+  describe('an mtproto listing, on a node with xray beside mtproto', () => {
+    async function mixedNode(label: string): Promise<string> {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/nodes',
+        headers: auth(),
+        payload: { name: `mix-${label}`, address: `mix-${label}.test:1337`, intendedEngines: ['xray', 'mtproto'] },
+      });
+      if (res.statusCode !== 201) throw new Error(res.body);
+      const id = JSON.parse(res.body).id as string;
+      // The stored label, whatever it is, must not decide anything for an
+      // agent that tags its entries: both are tried.
+      await prisma.node.update({ where: { id }, data: { protocol: label } });
+      return id;
+    }
+
+    it.each(['xray', 'mtproto'])('label %s: the listed mtproto user untouched, idle xray not, xray bytes billed', async (label) => {
+      await mixedNode(label);
+      const tg = await createUser(`tg-${label}`); // on mtproto: listed, no bytes
+      const idle = await createUser(`idle-${label}`); // on xray, moved nothing
+      const busy = await createUser(`busy-${label}`); // on xray, moved bytes
+
+      // First poll baselines the cumulative xray counters, the second bills.
+      for (const cum of [1000, 1300]) {
+        vi.restoreAllMocks();
+        mockStats({
+          users: [
+            { userId: tg, bytesIn: 0, bytesOut: 0, protocol: 'mtproto' },
+            { userId: idle, bytesIn: 50, bytesOut: 0, cumulative: true, protocol: 'xray' },
+            { userId: busy, bytesIn: cum, bytesOut: 0, cumulative: true, protocol: 'xray' },
+          ],
+          uptime: 1,
+          totalBytesIn: 0,
+          totalBytesOut: 0,
+          cumulative: true,
+        });
+        await pollNodeStats();
+      }
+
+      const [t, i, b] = await Promise.all(
+        [tg, idle, busy].map((userId) => prisma.userTraffic.findUnique({ where: { userId } })),
+      );
+      // No online time, no last node, no first-connected date.
+      expect(t?.onlineAt ?? null, 'the listed mtproto user is not online').toBeNull();
+      expect(t?.lastConnectedNodeId ?? null).toBeNull();
+      expect(t?.firstConnectedAt ?? null).toBeNull();
+      expect(t?.usedTrafficBytes ?? 0n).toBe(0n);
+      expect(i?.onlineAt, 'the idle xray user is not').toBeNull();
+      expect(b?.usedTrafficBytes).toBe(300n);
+      expect(b?.onlineAt).not.toBeNull();
+    });
+
+    it('an agent that does not tag its entries: a node labelled mtproto marks nobody online either', async () => {
+      await mixedNode('mtproto');
+      const tg = await createUser('tg-legacy');
+      mockStats(stats([{ userId: tg, bytesIn: 0, bytesOut: 0 }]));
+      await pollNodeStats();
+      expect((await prisma.userTraffic.findUnique({ where: { userId: tg } }))?.onlineAt ?? null).toBeNull();
+    });
   });
 });

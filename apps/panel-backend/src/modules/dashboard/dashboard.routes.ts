@@ -67,6 +67,7 @@ const overviewResponseSchema = {
       properties: {
         profileCount: { type: 'number' },
         squadCount: { type: 'number' },
+        hostCount: { type: 'number' },
       },
     },
     // host/metrics shapes live in @iceslab/shared and evolve independently,
@@ -142,7 +143,7 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  // K1-b/c Insights — on-demand (not polled). `days` selects the SRH window;
+  // K1-b/c Insights: on-demand (not polled). `days` selects the SRH window;
   // the HWID stats are point-in-time and ignore it.
   app.get<{ Querystring: { days?: string } }>(
     '/api/dashboard/insights',

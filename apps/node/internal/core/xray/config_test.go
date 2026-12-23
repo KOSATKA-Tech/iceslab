@@ -56,7 +56,7 @@ func TestInboundDefaults(t *testing.T) {
 	if d.ListenPort != 443 {
 		t.Errorf("ListenPort default: got %d", d.ListenPort)
 	}
-	// Flow is no longer defaulted — empty is the canonical "no Vision"
+	// Flow is no longer defaulted, empty is the canonical "no Vision"
 	// value for non-raw transports. Panel sets it explicitly when needed.
 	if d.Flow != "" {
 		t.Errorf("Flow default: got %q, want empty", d.Flow)
@@ -65,8 +65,8 @@ func TestInboundDefaults(t *testing.T) {
 
 func TestRenderConfigShape(t *testing.T) {
 	users := []xrayClient{
-		{ID: "uuid-1", Email: "user-a", Flow: "xtls-rprx-vision"},
-		{ID: "uuid-2", Email: "user-b", Flow: "xtls-rprx-vision"},
+		{ID: "uuid-1", Email: "user-a"},
+		{ID: "uuid-2", Email: "user-b"},
 	}
 	blob, err := renderConfig(validInbound(), users)
 	if err != nil {
@@ -79,7 +79,7 @@ func TestRenderConfigShape(t *testing.T) {
 	}
 
 	inbounds, ok := parsed["inbounds"].([]any)
-	// Slice 24c: render now emits two inbounds — the public VLESS one and a
+	// Slice 24c: render now emits two inbounds, the public VLESS one and a
 	// dedicated `api-in` (dokodemo-door on 127.0.0.1:8080) that exposes
 	// StatsService for `xray api statsquery`. Find the VLESS inbound by tag.
 	if !ok || len(inbounds) != 2 {
@@ -109,7 +109,7 @@ func TestRenderConfigShape(t *testing.T) {
 		t.Errorf("clients: got %d want 2", len(clients))
 	}
 
-	// Slice 24c — verify stats wiring is present
+	// Slice 24c, verify stats wiring is present
 	if _, ok := parsed["stats"]; !ok {
 		t.Errorf("stats block missing from rendered config")
 	}
@@ -122,6 +122,11 @@ func TestRenderConfigShape(t *testing.T) {
 	level0 := levels["0"].(map[string]any)
 	if level0["statsUserUplink"] != true || level0["statsUserDownlink"] != true {
 		t.Errorf("policy.levels.0 missing per-user stats flags: %v", level0)
+	}
+	// A-218: without it xray keeps no online map and a removed user's open
+	// connection is invisible.
+	if level0["statsUserOnline"] != true {
+		t.Errorf("policy.levels.0 missing statsUserOnline: %v", level0)
 	}
 }
 
@@ -140,6 +145,100 @@ func TestRenderConfigPropagatesValidationError(t *testing.T) {
 	bad.RealityPrivateKey = ""
 	if _, err := renderConfig(bad, nil); err == nil {
 		t.Errorf("expected validation error to propagate")
+	}
+}
+
+func TestRenderConfigWarpEgress(t *testing.T) {
+	cfg := validInbound()
+	cfg.Tag = "vless-in"
+	cfg.Warp = &WarpConfig{
+		SecretKey: "WARP-PRIV",
+		Address:   []string{"172.16.0.2/32", "2606:4700:110::/128"},
+		Reserved:  []int{240, 25, 146},
+	}
+	blob, err := renderConfig(cfg, []xrayClient{{ID: "u", Email: "u"}})
+	if err != nil {
+		t.Fatalf("renderConfig: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(blob, &parsed); err != nil {
+		t.Fatal(err)
+	}
+
+	// The WARP wireguard outbound must be present with defaults filled in.
+	var warp map[string]any
+	for _, raw := range parsed["outbounds"].([]any) {
+		m := raw.(map[string]any)
+		if m["tag"] == "warp" {
+			warp = m
+			break
+		}
+	}
+	if warp == nil {
+		t.Fatalf("warp outbound not found: %v", parsed["outbounds"])
+	}
+	if warp["protocol"] != "wireguard" {
+		t.Errorf("warp protocol = %v, want wireguard", warp["protocol"])
+	}
+	s := warp["settings"].(map[string]any)
+	if s["secretKey"] != "WARP-PRIV" {
+		t.Errorf("secretKey = %v", s["secretKey"])
+	}
+	if s["mtu"].(float64) != 1280 {
+		t.Errorf("mtu = %v, want 1280 (default)", s["mtu"])
+	}
+	reserved := s["reserved"].([]any)
+	if len(reserved) != 3 || reserved[0].(float64) != 240 {
+		t.Errorf("reserved = %v, want [240 25 146]", reserved)
+	}
+	peer := s["peers"].([]any)[0].(map[string]any)
+	if peer["publicKey"] != warpDefaultPublicKey {
+		t.Errorf("peer publicKey = %v, want default", peer["publicKey"])
+	}
+	if peer["endpoint"] != warpDefaultEndpoint {
+		t.Errorf("peer endpoint = %v, want default", peer["endpoint"])
+	}
+
+	// A routing rule must send the user inbound's traffic to the warp outbound.
+	rules := parsed["routing"].(map[string]any)["rules"].([]any)
+	found := false
+	for _, raw := range rules {
+		m := raw.(map[string]any)
+		if m["outboundTag"] == "warp" {
+			tags := m["inboundTag"].([]any)
+			if len(tags) == 1 && tags[0] == "vless-in" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no routing rule sending vless-in -> warp: %v", rules)
+	}
+
+	// Without Warp the config must not mention warp at all (byte-stable).
+	plain, _ := renderConfig(validInbound(), nil)
+	if strings.Contains(string(plain), `"warp"`) {
+		t.Error("non-warp config should not mention warp")
+	}
+}
+
+func TestWarpValidation(t *testing.T) {
+	ok := validInbound()
+	ok.Warp = &WarpConfig{SecretKey: "k", Address: []string{"172.16.0.2/32"}}
+	if err := ok.validate(); err != nil {
+		t.Fatalf("valid warp should pass: %v", err)
+	}
+
+	noKey := validInbound()
+	noKey.Warp = &WarpConfig{Address: []string{"172.16.0.2/32"}}
+	if err := noKey.validate(); err == nil || !strings.Contains(err.Error(), "SecretKey") {
+		t.Errorf("missing SecretKey: got %v", err)
+	}
+
+	badReserved := validInbound()
+	badReserved.Warp = &WarpConfig{SecretKey: "k", Address: []string{"172.16.0.2/32"}, Reserved: []int{1, 2}}
+	if err := badReserved.validate(); err == nil || !strings.Contains(err.Error(), "Reserved") {
+		t.Errorf("bad reserved length: got %v", err)
 	}
 }
 
@@ -215,7 +314,7 @@ func TestStealOthers_StillRejectsLoopbackDest(t *testing.T) {
 // nodes: passing a nil *CascadeFragments must produce exactly the same bytes as
 // the plain renderConfig path, so every existing node is unaffected.
 func TestRender_CascadeNil_ByteIdenticalToBase(t *testing.T) {
-	users := []xrayClient{{ID: "u1", Email: "u1", Flow: "xtls-rprx-vision"}}
+	users := []xrayClient{{ID: "u1", Email: "u1"}}
 	base, err := renderConfig(validInbound(), users)
 	if err != nil {
 		t.Fatalf("renderConfig: %v", err)
@@ -298,6 +397,80 @@ func TestRender_CascadeFragmentsMerged(t *testing.T) {
 	}
 	if cascadeIdx < lastIdx {
 		t.Errorf("cascade rule (idx %d) must come after base block rules (last block idx %d)", cascadeIdx, lastIdx)
+	}
+}
+
+// TestRender_CascadeAutoBalancer covers the C3-auto path: a latency-balanced
+// entry ships a top-level `observatory` plus `routing.balancers`, and its user
+// rule targets the balancer via `balancerTag`. All three must land verbatim.
+func TestRender_CascadeAutoBalancer(t *testing.T) {
+	cascade := &CascadeFragments{
+		Outbounds: []json.RawMessage{
+			json.RawMessage(`{"tag":"cascade-link-out-0","protocol":"vless"}`),
+			json.RawMessage(`{"tag":"cascade-link-out-1","protocol":"vless"}`),
+		},
+		RoutingRules: []json.RawMessage{
+			json.RawMessage(`{"type":"field","network":"tcp,udp","balancerTag":"auto"}`),
+		},
+		Observatory: json.RawMessage(`{"subjectSelector":["cascade-link-out"],"probeURL":"https://www.gstatic.com/generate_204","probeInterval":"5m"}`),
+		Balancers: []json.RawMessage{
+			json.RawMessage(`{"tag":"auto","selector":["cascade-link-out"],"strategy":{"type":"leastPing"}}`),
+		},
+	}
+	blob, err := renderConfigWithCascade(validInbound(), []xrayClient{{ID: "u1", Email: "u1"}}, cascade)
+	if err != nil {
+		t.Fatalf("renderConfigWithCascade: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(blob, &m); err != nil {
+		t.Fatalf("output is not valid JSON: %v", err)
+	}
+	obs, ok := m["observatory"].(map[string]any)
+	if !ok {
+		t.Fatalf("observatory missing/not an object: %v", m["observatory"])
+	}
+	if obs["probeURL"] != "https://www.gstatic.com/generate_204" {
+		t.Errorf("observatory probeURL not carried through: %v", obs)
+	}
+	routing := m["routing"].(map[string]any)
+	bals, ok := routing["balancers"].([]any)
+	if !ok || len(bals) != 1 {
+		t.Fatalf("routing.balancers missing/wrong len: %v", routing["balancers"])
+	}
+	if bals[0].(map[string]any)["tag"] != "auto" {
+		t.Errorf("balancer tag not carried: %v", bals[0])
+	}
+	var sawBal bool
+	for _, raw := range routing["rules"].([]any) {
+		if raw.(map[string]any)["balancerTag"] == "auto" {
+			sawBal = true
+		}
+	}
+	if !sawBal {
+		t.Errorf("balancerTag routing rule not merged: %v", routing["rules"])
+	}
+}
+
+// TestRender_CascadeNoBalancer_NoKeys: a plain cascade WITHOUT observatory/
+// balancers must NOT emit those keys, the balancer path is strictly additive.
+func TestRender_CascadeNoBalancer_NoKeys(t *testing.T) {
+	cascade := &CascadeFragments{
+		Outbounds:    []json.RawMessage{json.RawMessage(`{"tag":"cascade-link-out","protocol":"vless"}`)},
+		RoutingRules: []json.RawMessage{json.RawMessage(`{"type":"field","outboundTag":"cascade-link-out"}`)},
+	}
+	blob, err := renderConfigWithCascade(validInbound(), nil, cascade)
+	if err != nil {
+		t.Fatalf("renderConfigWithCascade: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(blob, &m); err != nil {
+		t.Fatalf("bad json: %v", err)
+	}
+	if _, ok := m["observatory"]; ok {
+		t.Errorf("observatory must be absent when not provided")
+	}
+	if _, ok := m["routing"].(map[string]any)["balancers"]; ok {
+		t.Errorf("routing.balancers must be absent when not provided")
 	}
 }
 
@@ -597,7 +770,7 @@ func TestRender_B3_XhttpMode(t *testing.T) {
 func TestRender_B3_XhttpDefaultsToAutoNoPadding(t *testing.T) {
 	cfg := validInbound()
 	cfg.Network = "xhttp"
-	// XhttpMode / XhttpPaddingBytes left empty — must render as before B3.
+	// XhttpMode / XhttpPaddingBytes left empty, must render as before B3.
 	xh := vlessStream(t, renderToMap(t, cfg))["xhttpSettings"].(map[string]any)
 	if xh["mode"] != "auto" {
 		t.Errorf("xhttp default mode: got %v want auto", xh["mode"])

@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { redactRepliesOf } from './token-secrets.js';
 
 /**
  * Map an authenticated API-token request to the scope it requires. Returns null
@@ -21,10 +22,73 @@ export function requiredScopeFor(method: string, url: string | undefined): strin
   if (url === '/api/users/:id/endpoints' && (method === 'GET' || method === 'HEAD')) {
     return 'sub:read';
   }
+  // The chain password is read behind the same right as the bootstrap that
+  // installs it (nodes/chain-secret.ts promises so), which is a POST:
+  // nodes:write, not nodes:read (A-109).
+  if (url === '/api/nodes/:id/chain-secret') return 'nodes:write';
   const resource = url.slice('/api/'.length).split('/')[0];
   if (!resource) return null;
   const verb = method === 'GET' || method === 'HEAD' ? 'read' : 'write';
   return `${resource}:${verb}`;
+}
+
+/**
+ * Resources a scoped API token can legitimately be granted, i.e. the first
+ * path segment after `/api/` for every token-reachable route (see
+ * requiredScopeFor). Kept in sync with the routes by hand. `api-tokens`,
+ * `auth`, `internal` and `audit` are omitted on purpose: tokens can never
+ * reach those (blockApiTokenAccess / login / node-only / AUDIT_ADMIN_ONLY),
+ * so granting them would be a dead scope.
+ *
+ * "By hand" went wrong (A-040, 22.10): route-policies, node-policies,
+ * named-outbounds and geo-sets were never added, so no scoped token could be
+ * given them and KNOWN_SCOPES refused them at mint. scope.routes.test.ts now
+ * reads every `/api/<segment>` in the source and fails on one missing here.
+ */
+export const SCOPEABLE_RESOURCES = [
+  'users',
+  'nodes',
+  'profiles',
+  'bindings',
+  'hosts',
+  'squads',
+  'srr',
+  'regions',
+  // 'inbounds' left with its routes and tables (A-281). A token minted with it
+  // before keeps the scope on its row; nothing answers to it.
+  'cascades',
+  'hwid-devices',
+  'settings',
+  'recipes',
+  'dashboard',
+  'system',
+  'route-policies',
+  'node-policies',
+  'named-outbounds',
+  'geo-sets',
+  'routing-presets',
+  'subscription-templates',
+] as const;
+
+/** First segments a token can never reach, so no scope is offered for them. */
+export const UNSCOPED_RESOURCES = ['api-tokens', 'auth', 'internal', 'audit'] as const;
+
+/**
+ * The set of scopes a token may carry: `*` (full), the special `sub:read`
+ * (the per-user endpoints route), and `<resource>:read|write` for every
+ * scopeable resource. Used to validate scopes at mint time so a typo like
+ * `user:read` (vs `users:read`) is rejected instead of silently producing a
+ * token that matches no route and 403s everywhere (a fail-closed footgun).
+ */
+export const KNOWN_SCOPES: ReadonlySet<string> = new Set<string>([
+  '*',
+  'sub:read',
+  ...SCOPEABLE_RESOURCES.flatMap((r) => [`${r}:read`, `${r}:write`]),
+]);
+
+/** True if `scope` is a scope the panel actually recognises (see KNOWN_SCOPES). */
+export function isKnownScope(scope: string): boolean {
+  return KNOWN_SCOPES.has(scope);
 }
 
 /**
@@ -42,7 +106,7 @@ export async function enforceScopes(
   reply: FastifyReply,
 ): Promise<void> {
   const token = request.apiToken;
-  if (!token) return; // admin JWT or public route — not scope-restricted
+  if (!token) return; // admin JWT or public route, not scope-restricted
   const scopes = token.scopes;
   if (scopes.length === 0 || scopes.includes('*')) return; // full / legacy token
 
@@ -55,4 +119,6 @@ export async function enforceScopes(
         : 'API token scope does not grant access to this route',
     });
   }
+  // Let in: what it reads goes out without server secrets (A-109).
+  redactRepliesOf(request, reply);
 }

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildXrayJson } from './xrayjson.js';
+import { buildXrayJson, buildXrayJsonArray, withVlessRouteTag } from './xrayjson.js';
 import type { SubscriptionEndpoint } from '../subscription.formats.js';
+// An outbound tag is the endpoint's identity, not its name, so the expected
+// value is asked of the same function the formatter asks. Spelling the tag out
+// as a literal is what these assertions used to do, and it is exactly how a tag
+// silently became a display string.
+import { endpointTag } from '../endpoint-identity.js';
+import { expandCascadeEntry } from '../cascade-entries.js';
 
 const xrayEp: SubscriptionEndpoint = {
   protocol: 'xray',
@@ -16,6 +22,37 @@ const xrayEp: SubscriptionEndpoint = {
   uri: 'vless://...',
 };
 
+const xrayEp2: SubscriptionEndpoint = {
+  ...xrayEp,
+  nodeName: 'us-2',
+  host: 'n2.example.com',
+  uri: 'vless://...2',
+};
+
+const hy2Ep: SubscriptionEndpoint = {
+  protocol: 'hysteria',
+  nodeName: 'hy-de',
+  host: 'hy.example.com',
+  port: 443,
+  password: 'hy-secret',
+  obfsPassword: 'salt',
+  upMbps: 100,
+  downMbps: 300,
+  uri: 'hysteria2://...',
+};
+
+// A protocol the array does NOT emit (not xray, not hysteria), to prove the
+// filter still skips everything else.
+const naiveEp: SubscriptionEndpoint = {
+  protocol: 'naive',
+  nodeName: 'nv-1',
+  host: 'nv.example.com',
+  port: 443,
+  username: 'u',
+  password: 'p',
+  uri: 'naive+https://...',
+};
+
 const hysteriaEp: SubscriptionEndpoint = {
   protocol: 'hysteria',
   nodeName: 'eu-1',
@@ -25,8 +62,77 @@ const hysteriaEp: SubscriptionEndpoint = {
   uri: 'hysteria2://...',
 };
 
-function parse(out: string) {
-  return JSON.parse(out);
+/**
+ * The xray config as these tests READ it.
+ *
+ * Only what the assertions touch, named once instead of `any` forty-four times.
+ * The repetition was the problem: each `as any` is an admission that nothing is
+ * checked, and forty-four of them meant a renamed key (`vnexr`, `realitySetings`)
+ * read as undefined and failed somewhere unrelated, or quietly passed a
+ * `toBeUndefined`.
+ *
+ * NOT a description of xray's schema, which is enormous: a description of what
+ * OUR builder emits. Every `?` below says "this outbound does not carry that".
+ */
+interface XrayUser {
+  id?: string;
+  encryption?: string;
+  flow?: string;
+  security?: string;
+  alterId?: number;
+}
+
+interface XrayOutbound {
+  tag?: string;
+  protocol?: string;
+  settings?: {
+    vnext?: { address: string; port: number; users: XrayUser[] }[];
+    servers?: Record<string, unknown>[];
+    fragment?: Record<string, unknown>;
+  };
+  streamSettings?: {
+    network?: string;
+    security?: string;
+    realitySettings?: Record<string, unknown>;
+    tlsSettings?: Record<string, unknown>;
+    xhttpSettings?: Record<string, unknown>;
+    hysteriaSettings?: Record<string, unknown>;
+    sockopt?: Record<string, unknown>;
+  };
+  proxySettings?: Record<string, unknown>;
+  mux?: Record<string, unknown>;
+}
+
+interface XrayConfig {
+  log?: Record<string, unknown>;
+  inbounds: {
+    protocol: string;
+    port: number;
+    listen: string;
+    settings: { udp?: boolean };
+  }[];
+  outbounds: XrayOutbound[];
+  routing: {
+    domainStrategy?: string;
+    rules: Record<string, unknown>[];
+    balancers?: Record<string, unknown>[];
+  };
+  observatory?: Record<string, unknown>;
+}
+
+function parse(out: string): XrayConfig {
+  return JSON.parse(out) as XrayConfig;
+}
+
+/** The array format: the same config per server, each carrying the label the
+ *  client shows in its list. Its own helper because the single format has no
+ *  `remarks` and reading one off it should not compile. */
+interface XrayConfigEntry extends XrayConfig {
+  remarks?: string;
+}
+
+function parseArray(out: string): XrayConfigEntry[] {
+  return JSON.parse(out) as XrayConfigEntry[];
 }
 
 describe('buildXrayJson', () => {
@@ -47,8 +153,8 @@ describe('buildXrayJson', () => {
 
   it('emits a vless+REALITY outbound with v24.9.30 raw network', () => {
     const cfg = parse(buildXrayJson([xrayEp]));
-    const v = cfg.outbounds.find((o: any) => o.protocol === 'vless');
-    expect(v.tag).toBe('eu-1-xray');
+    const v = cfg.outbounds.find((o) => o.protocol === 'vless');
+    expect(v.tag).toBe(endpointTag(xrayEp));
     const user = v.settings.vnext[0].users[0];
     expect(user.id).toBe('11111111-2222-3333-4444-555555555555');
     expect(user.flow).toBe('xtls-rprx-vision');
@@ -67,7 +173,7 @@ describe('buildXrayJson', () => {
         { ...xrayEp, subprotocol: 'vmess', securityLayer: 'none', network: 'ws', flow: undefined },
       ]),
     );
-    const v = cfg.outbounds.find((o: any) => o.protocol === 'vmess');
+    const v = cfg.outbounds.find((o) => o.protocol === 'vmess');
     expect(v).toBeDefined();
     const user = v.settings.vnext[0].users[0];
     expect(user.id).toBe('11111111-2222-3333-4444-555555555555');
@@ -79,15 +185,15 @@ describe('buildXrayJson', () => {
 
   it('emits a trojan outbound (servers/password), not a vless one', () => {
     const cfg = parse(buildXrayJson([{ ...xrayEp, subprotocol: 'trojan' }]));
-    const t = cfg.outbounds.find((o: any) => o.protocol === 'trojan');
+    const t = cfg.outbounds.find((o) => o.protocol === 'trojan');
     expect(t).toBeDefined();
     expect(t.settings.servers[0].password).toBe('11111111-2222-3333-4444-555555555555');
-    expect(cfg.outbounds.find((o: any) => o.protocol === 'vless')).toBeUndefined();
+    expect(cfg.outbounds.find((o) => o.protocol === 'vless')).toBeUndefined();
   });
 
   it('security tls emits tlsSettings, not realitySettings', () => {
     const cfg = parse(buildXrayJson([{ ...xrayEp, securityLayer: 'tls' }]));
-    const v = cfg.outbounds.find((o: any) => o.protocol === 'vless');
+    const v = cfg.outbounds.find((o) => o.protocol === 'vless');
     expect(v.streamSettings.security).toBe('tls');
     expect(v.streamSettings.tlsSettings.serverName).toBe('www.cloudflare.com');
     expect(v.streamSettings.realitySettings).toBeUndefined();
@@ -95,14 +201,14 @@ describe('buildXrayJson', () => {
 
   it('always includes freedom (direct) and blackhole (block) outbounds', () => {
     const cfg = parse(buildXrayJson([xrayEp]));
-    expect(cfg.outbounds.find((o: any) => o.protocol === 'freedom')).toBeDefined();
-    expect(cfg.outbounds.find((o: any) => o.protocol === 'blackhole')).toBeDefined();
+    expect(cfg.outbounds.find((o) => o.protocol === 'freedom')).toBeDefined();
+    expect(cfg.outbounds.find((o) => o.protocol === 'blackhole')).toBeDefined();
   });
 
   it('sets a catch-all route to the first proxy when xray endpoints exist', () => {
     const second: SubscriptionEndpoint = { ...xrayEp, nodeName: 'us-1' };
     const cfg = parse(buildXrayJson([xrayEp, second]));
-    expect(cfg.routing.rules[0].outboundTag).toBe('eu-1-xray');
+    expect(cfg.routing.rules[0].outboundTag).toBe(endpointTag(xrayEp));
     expect(cfg.routing.rules[0].network).toBe('tcp,udp');
   });
 
@@ -110,14 +216,14 @@ describe('buildXrayJson', () => {
     const cfg = parse(buildXrayJson([hysteriaEp]));
     expect(cfg.routing.rules[0].outboundTag).toBe('direct');
     // No vless outbound emitted.
-    expect(cfg.outbounds.find((o: any) => o.protocol === 'vless')).toBeUndefined();
+    expect(cfg.outbounds.find((o) => o.protocol === 'vless')).toBeUndefined();
   });
 
   it('skips non-xray endpoints silently', () => {
     const out = buildXrayJson([hysteriaEp, xrayEp]);
     expect(out).not.toContain('hy-secret');
     expect(out).not.toContain('hysteria2');
-    expect(out).toContain('eu-1-xray');
+    expect(out).toContain(endpointTag(xrayEp));
   });
 
   it('output is byte-deterministic for the same input', () => {
@@ -151,7 +257,7 @@ describe('buildXrayJson', () => {
       expect(rules[2].outboundTag).toBe('direct');
       // Catch-all stays last so unmatched traffic still tunnels.
       expect(rules[3].network).toBe('tcp,udp');
-      expect(rules[3].outboundTag).toBe('eu-1-xray');
+      expect(rules[3].outboundTag).toBe(endpointTag(xrayEp));
     });
 
     it('ru-split switches domainStrategy to IPIfNonMatch', () => {
@@ -205,7 +311,7 @@ describe('buildXrayJson', () => {
       expect(rules[2].outboundTag).toBe('direct');
       // Catch-all stays last so unmatched traffic still tunnels.
       expect(rules[3].network).toBe('tcp,udp');
-      expect(rules[3].outboundTag).toBe('eu-1-xray');
+      expect(rules[3].outboundTag).toBe(endpointTag(xrayEp));
     });
 
     it('switches domainStrategy to IPIfNonMatch', () => {
@@ -256,14 +362,14 @@ describe('buildXrayJson', () => {
       );
       const cfg = parse(buildXrayJson([xrayEp]));
       // No fragment outbound, no dialerProxy on the proxy outbound.
-      expect(cfg.outbounds.find((o: any) => o.tag === 'fragment')).toBeUndefined();
-      const v = cfg.outbounds.find((o: any) => o.protocol === 'vless');
+      expect(cfg.outbounds.find((o) => o.tag === 'fragment')).toBeUndefined();
+      const v = cfg.outbounds.find((o) => o.protocol === 'vless');
       expect(v.streamSettings.sockopt).toBeUndefined();
     });
 
     it('ON emits a freedom outbound tagged "fragment" with the fragment object', () => {
       const cfg = parse(buildXrayJson([xrayEp], { tlsFragment: true }));
-      const frag = cfg.outbounds.find((o: any) => o.tag === 'fragment');
+      const frag = cfg.outbounds.find((o) => o.tag === 'fragment');
       expect(frag).toBeDefined();
       expect(frag.protocol).toBe('freedom');
       expect(frag.settings.fragment).toEqual({
@@ -275,42 +381,42 @@ describe('buildXrayJson', () => {
 
     it('ON sets sockopt.dialerProxy="fragment" on the proxy outbound (existing stream fields preserved)', () => {
       const cfg = parse(buildXrayJson([xrayEp], { tlsFragment: true }));
-      const v = cfg.outbounds.find((o: any) => o.protocol === 'vless');
+      const v = cfg.outbounds.find((o) => o.protocol === 'vless');
       expect(v.streamSettings.sockopt.dialerProxy).toBe('fragment');
       // The REALITY stream settings are untouched.
       expect(v.streamSettings.security).toBe('reality');
       expect(v.streamSettings.realitySettings.serverName).toBe('www.cloudflare.com');
       // The fragment outbound itself carries no dialerProxy (it IS the dialer).
-      const frag = cfg.outbounds.find((o: any) => o.tag === 'fragment');
+      const frag = cfg.outbounds.find((o) => o.tag === 'fragment');
       expect(frag.streamSettings).toBeUndefined();
     });
 
     it('ON does NOT touch the direct/block outbounds', () => {
       const cfg = parse(buildXrayJson([xrayEp], { tlsFragment: true }));
-      const direct = cfg.outbounds.find((o: any) => o.tag === 'direct');
-      const block = cfg.outbounds.find((o: any) => o.tag === 'block');
+      const direct = cfg.outbounds.find((o) => o.tag === 'direct');
+      const block = cfg.outbounds.find((o) => o.tag === 'block');
       expect(direct.streamSettings).toBeUndefined();
       expect(block.streamSettings).toBeUndefined();
     });
 
-    it('a node named "fragment" does not collide (its proxy tag is "fragment-xray", dialer stays "fragment")', () => {
+    it('a node named "fragment" does not collide: the proxy tag is not a name at all', () => {
       const named: SubscriptionEndpoint = { ...xrayEp, nodeName: 'fragment' };
       const cfg = parse(buildXrayJson([named], { tlsFragment: true }));
-      const v = cfg.outbounds.find((o: any) => o.protocol === 'vless');
-      expect(v.tag).toBe('fragment-xray');
+      const v = cfg.outbounds.find((o) => o.protocol === 'vless');
+      expect(v.tag).toBe(endpointTag(named));
       // No proxy tag equals "fragment", so the dialer keeps the canonical tag.
       expect(v.streamSettings.sockopt.dialerProxy).toBe('fragment');
-      const frag = cfg.outbounds.find((o: any) => o.tag === 'fragment');
+      const frag = cfg.outbounds.find((o) => o.tag === 'fragment');
       expect(frag).toBeDefined();
       expect(frag.protocol).toBe('freedom');
       // Every outbound tag stays unique.
-      const tags = cfg.outbounds.map((o: any) => o.tag);
+      const tags = cfg.outbounds.map((o) => o.tag);
       expect(new Set(tags).size).toBe(tags.length);
     });
 
     it('no xray endpoints: nothing fragment-related is emitted', () => {
       const cfg = parse(buildXrayJson([hysteriaEp], { tlsFragment: true }));
-      expect(cfg.outbounds.find((o: any) => o.tag === 'fragment')).toBeUndefined();
+      expect(cfg.outbounds.find((o) => o.tag === 'fragment')).toBeUndefined();
     });
 
     it('composes with the ru-split routing preset (fragment outbound + split rules, unique tags)', () => {
@@ -318,16 +424,16 @@ describe('buildXrayJson', () => {
         buildXrayJson([xrayEp], { tlsFragment: true, routingPreset: 'ru-split' }),
       );
       // Fragment outbound present + proxy dials through it.
-      const frag = cfg.outbounds.find((o: any) => o.tag === 'fragment');
+      const frag = cfg.outbounds.find((o) => o.tag === 'fragment');
       expect(frag).toBeDefined();
-      const v = cfg.outbounds.find((o: any) => o.protocol === 'vless');
+      const v = cfg.outbounds.find((o) => o.protocol === 'vless');
       expect(v.streamSettings.sockopt.dialerProxy).toBe('fragment');
       // ru-split rules + split DNS still present.
       expect(cfg.routing.domainStrategy).toBe('IPIfNonMatch');
       expect(cfg.routing.rules[0].outboundTag).toBe('block');
       expect(cfg.dns.servers).toHaveLength(2);
       // Every outbound tag is unique.
-      const tags = cfg.outbounds.map((o: any) => o.tag);
+      const tags = cfg.outbounds.map((o) => o.tag);
       expect(new Set(tags).size).toBe(tags.length);
     });
   });
@@ -339,10 +445,10 @@ describe('buildXrayJson', () => {
       expect(cfg.log).toBeUndefined();
       expect(cfg.inbounds).toBeUndefined();
       // proxy + freedom + blackhole still present for routing rules to reference.
-      expect(cfg.outbounds.find((o: any) => o.protocol === 'vless')).toBeDefined();
-      expect(cfg.outbounds.find((o: any) => o.protocol === 'freedom')).toBeDefined();
-      expect(cfg.outbounds.find((o: any) => o.protocol === 'blackhole')).toBeDefined();
-      expect(cfg.routing.rules[0].outboundTag).toBe('eu-1-xray');
+      expect(cfg.outbounds.find((o) => o.protocol === 'vless')).toBeDefined();
+      expect(cfg.outbounds.find((o) => o.protocol === 'freedom')).toBeDefined();
+      expect(cfg.outbounds.find((o) => o.protocol === 'blackhole')).toBeDefined();
+      expect(cfg.routing.rules[0].outboundTag).toBe(endpointTag(xrayEp));
     });
 
     it('still emits split-DNS + ru-split rules when the preset is ru-split', () => {
@@ -366,7 +472,7 @@ describe('buildXrayJson', () => {
       const cfg = parse(buildXrayJson([xrayEp], { customRules: custom, routingPreset: 'ru-split' }));
       const rules = cfg.routing.rules;
       expect(rules[0]).toEqual(custom[0]); // custom rule wins (first)
-      expect(rules[rules.length - 1].outboundTag).toBe('eu-1-xray'); // catch-all stays last
+      expect(rules[rules.length - 1].outboundTag).toBe(endpointTag(xrayEp)); // catch-all stays last
       // the ru-split block still sits between custom and catch-all
       expect(JSON.stringify(rules)).toContain('geosite:category-ru');
     });
@@ -408,9 +514,9 @@ describe('buildXrayJson', () => {
         domain: ['example.ru', 'domain:gosuslugi.ru'],
         outboundTag: 'direct',
       });
-      expect(rules[2]).toEqual({ type: 'field', domain: ['youtube.com'], outboundTag: 'eu-1-xray' });
+      expect(rules[2]).toEqual({ type: 'field', domain: ['youtube.com'], outboundTag: endpointTag(xrayEp) });
       // Catch-all stays last.
-      expect(rules[rules.length - 1].outboundTag).toBe('eu-1-xray');
+      expect(rules[rules.length - 1].outboundTag).toBe(endpointTag(xrayEp));
       expect(rules[rules.length - 1].network).toBe('tcp,udp');
     });
 
@@ -423,7 +529,7 @@ describe('buildXrayJson', () => {
       const rules = cfg.routing.rules;
       // proxy rule then catch-all (no block/direct rules).
       expect(rules).toHaveLength(2);
-      expect(rules[0]).toEqual({ type: 'field', domain: ['youtube.com'], outboundTag: 'eu-1-xray' });
+      expect(rules[0]).toEqual({ type: 'field', domain: ['youtube.com'], outboundTag: endpointTag(xrayEp) });
     });
 
     it('drops the proxy bucket when no xray endpoint exists (no valid proxy tag)', () => {
@@ -452,7 +558,7 @@ describe('buildXrayJson', () => {
       expect(rules[0]).toEqual(custom[0]);
       expect(rules[1]).toEqual({ type: 'field', domain: ['example.ru'], outboundTag: 'direct' });
       expect(rules[2].domain).toEqual(['geosite:category-ads-all']);
-      expect(rules[rules.length - 1].outboundTag).toBe('eu-1-xray');
+      expect(rules[rules.length - 1].outboundTag).toBe(endpointTag(xrayEp));
     });
 
     it('does not change domainStrategy for proxy-all (domain rules work under AsIs)', () => {
@@ -463,5 +569,272 @@ describe('buildXrayJson', () => {
       );
       expect(cfg.routing.domainStrategy).toBe('AsIs');
     });
+  });
+});
+
+// T1 - A1 array format. The migration blocker: Happ reads the single-config
+// buildXrayJson as ONE server; this array is N standalone configs it reads as N
+// servers. buildXrayJson must stay untouched (still needed for the balancer).
+describe('buildXrayJsonArray (T1)', () => {
+  it('produces a top-level JSON array with a trailing newline', () => {
+    const out = buildXrayJsonArray([xrayEp, xrayEp2]);
+    expect(out.endsWith('\n')).toBe(true);
+    const arr = parse(out);
+    expect(Array.isArray(arr)).toBe(true);
+  });
+
+  it('emits one standalone config per xray endpoint', () => {
+    const arr = parseArray(buildXrayJsonArray([xrayEp, xrayEp2]));
+    expect(arr).toHaveLength(2);
+    expect(arr[0].remarks).toBe('eu-1');
+    expect(arr[1].remarks).toBe('us-2');
+  });
+
+  it('each element is a full config: own socks inbound + proxy/direct/block outbounds', () => {
+    const arr = parseArray(buildXrayJsonArray([xrayEp]));
+    const cfg = arr[0];
+    expect(cfg.inbounds).toHaveLength(1);
+    expect(cfg.inbounds[0].protocol).toBe('socks');
+    expect(cfg.inbounds[0].port).toBe(10808);
+    const tags = cfg.outbounds.map((o) => o.tag);
+    expect(tags).toEqual([endpointTag(xrayEp), 'direct', 'block']);
+  });
+
+  it('per-config routing: bittorrent -> direct, catch-all -> that proxy', () => {
+    const arr = parseArray(buildXrayJsonArray([xrayEp, xrayEp2]));
+    // config[1] routes to ITS OWN proxy, not the first one.
+    const rules = arr[1].routing.rules;
+    expect(rules[0]).toEqual({ type: 'field', protocol: ['bittorrent'], outboundTag: 'direct' });
+    expect(rules[1]).toEqual({ type: 'field', network: 'tcp,udp', outboundTag: endpointTag(xrayEp2) });
+  });
+
+  it('reuses buildProxyOutbound: the proxy carries REALITY + the endpoint uuid', () => {
+    const arr = parseArray(buildXrayJsonArray([xrayEp]));
+    const v = arr[0].outbounds.find((o) => o.protocol === 'vless');
+    expect(v.streamSettings.security).toBe('reality');
+    expect(v.streamSettings.realitySettings.serverName).toBe('www.cloudflare.com');
+    expect(v.settings.vnext[0].users[0].id).toBe('11111111-2222-3333-4444-555555555555');
+  });
+
+  it('skips protocols the array does not emit (not xray, not hysteria)', () => {
+    expect(parseArray(buildXrayJsonArray([naiveEp]))).toEqual([]);
+    expect(parseArray(buildXrayJsonArray([naiveEp, xrayEp]))).toHaveLength(1);
+  });
+});
+
+// A4: route-profiles (explicit cascade exit selection).
+describe('withVlessRouteTag', () => {
+  it('rewrites only the 3rd group with a big-endian uint16, zero-padded', () => {
+    expect(withVlessRouteTag('11111111-2222-3333-4444-555555555555', 1)).toBe(
+      '11111111-2222-0001-4444-555555555555',
+    );
+    expect(withVlessRouteTag('11111111-2222-3333-4444-555555555555', 14)).toBe(
+      '11111111-2222-000e-4444-555555555555',
+    );
+    expect(withVlessRouteTag('11111111-2222-3333-4444-555555555555', 14514)).toBe(
+      '11111111-2222-38b2-4444-555555555555',
+    );
+  });
+  it('leaves a malformed uuid untouched', () => {
+    expect(withVlessRouteTag('not-a-uuid', 1)).toBe('not-a-uuid');
+  });
+});
+
+describe('buildXrayJsonArray A4 profile expansion', () => {
+  const entryEp: SubscriptionEndpoint = {
+    ...xrayEp,
+    nodeName: 'ru-entry',
+    // Plain profiles for two exits: tag = routeTag(0, index) = index+1.
+    cascadeExits: [
+      { label: 'de-exit', tag: 1 },
+      { label: 'nl-exit', tag: 2 },
+    ],
+  };
+  // A-262: the routes are expanded once before any format (generateSubscription);
+  // handed in as there, through the one rule.
+  const expandedArray = (eps: SubscriptionEndpoint[]) => buildXrayJsonArray(eps.flatMap(expandCascadeEntry));
+
+  it('expands one entry endpoint into one config per profile, labelled by profile', () => {
+    const arr = parseArray(expandedArray([entryEp]));
+    expect(arr).toHaveLength(2);
+    expect(arr.map((c) => c.remarks)).toEqual(['de-exit', 'nl-exit']);
+  });
+
+  it('encodes the profile tag into UUID bytes 7-8 so the node vlessRoute rule pins it', () => {
+    const arr = parseArray(expandedArray([entryEp]));
+    const uuidOf = (c) =>
+      c.outbounds.find((o) => o.protocol === 'vless').settings.vnext[0].users[0].id;
+    expect(uuidOf(arr[0])).toBe('11111111-2222-0001-4444-555555555555');
+    expect(uuidOf(arr[1])).toBe('11111111-2222-0002-4444-555555555555');
+  });
+
+  it('ad-split profile: a policy-band tag (257) encodes as bytes 0101', () => {
+    // routeTag(1, 0) = 1*256 + 0 + 1 = 257 = 0x0101. The "CH В· Р‘РµР· СЂРµРєР»Р°РјС‹" profile.
+    const arr = parse(
+      expandedArray([{ ...entryEp, cascadeExits: [{ label: 'de-exit В· Р‘РµР· СЂРµРєР»Р°РјС‹', tag: 257 }] }]),
+    );
+    expect(arr).toHaveLength(1);
+    expect(arr[0].remarks).toBe('de-exit В· Р‘РµР· СЂРµРєР»Р°РјС‹');
+    expect(arr[0].outbounds.find((o) => o.protocol === 'vless').settings.vnext[0].users[0].id)
+      .toBe('11111111-2222-0101-4444-555555555555');
+  });
+
+  it('all profile configs still dial the same entry host', () => {
+    const arr = parseArray(expandedArray([entryEp]));
+    const hostOf = (c) =>
+      c.outbounds.find((o) => o.protocol === 'vless').settings.vnext[0].address;
+    expect(hostOf(arr[0])).toBe('n1.example.com');
+    expect(hostOf(arr[1])).toBe('n1.example.com');
+  });
+
+  it('takes the profile label as given, whatever the host is called', () => {
+    // This format used to append the host remark itself, and so did the plain
+    // one, each blind to the other and to whether anything actually collided.
+    // Labels are made unique once for the whole subscription now
+    // (disambiguateCascadeLabels in subscription.service), so a format that
+    // still decorated them would double the suffix.
+    for (const hostRemark of ['Default', 'test 2']) {
+      expect(
+        parseArray(expandedArray([{ ...entryEp, hostRemark }])).map((c) => c.remarks),
+      ).toEqual(['de-exit', 'nl-exit']);
+    }
+  });
+
+  it('an xray endpoint with no profiles stays a single unmodified config', () => {
+    const arr = parseArray(expandedArray([xrayEp]));
+    expect(arr).toHaveLength(1);
+    expect(arr[0].remarks).toBe('eu-1');
+    const uuid = arr[0].outbounds.find((o) => o.protocol === 'vless').settings.vnext[0]
+      .users[0].id;
+    expect(uuid).toBe('11111111-2222-3333-4444-555555555555');
+  });
+
+  it('an empty exit list falls back to a single config', () => {
+    const arr = parseArray(expandedArray([{ ...xrayEp, cascadeExits: [] }]));
+    expect(arr).toHaveLength(1);
+    expect(arr[0].remarks).toBe('eu-1');
+  });
+});
+
+// hy2 in the array (FIELD-PENDING, see buildHysteriaOutbound). Structure is
+// tested here; the exact hysteriaSettings shape is verified against the СЌС‚Р°Р»РѕРЅ
+// and a live hy2 node before sign-off.
+describe('buildXrayJsonArray hysteria (hy2)', () => {
+  it('emits a hysteria config in xray-core outbound shape', () => {
+    const cfg = parseArray(buildXrayJsonArray([hy2Ep]))[0];
+    expect(cfg.remarks).toBe('hy-de');
+    const out = cfg.outbounds.find((o) => o.protocol === 'hysteria');
+    expect(out.tag).toBe(endpointTag(hy2Ep));
+    expect(out.settings).toEqual({ version: 2, address: 'hy.example.com', port: 443 });
+    expect(out.streamSettings.network).toBe('hysteria');
+    expect(out.streamSettings.hysteriaSettings.version).toBe(2);
+    expect(out.streamSettings.hysteriaSettings.auth).toBe('hy-secret');
+  });
+
+  it('maps Brutal bandwidth to unit-suffixed up/down', () => {
+    const out = parseArray(buildXrayJsonArray([hy2Ep]))[0].outbounds.find(
+      (o) => o.protocol === 'hysteria',
+    );
+    expect(out.streamSettings.hysteriaSettings.up).toBe('100mbps');
+    expect(out.streamSettings.hysteriaSettings.down).toBe('300mbps');
+  });
+
+  it('does NOT emit obfs (xray-core hy2 outbound has no field for it)', () => {
+    // Documented limitation: an obfs node needs Happ native hy2 core, not this.
+    const out = JSON.stringify(buildXrayJsonArray([hy2Ep]));
+    expect(out).not.toContain('salt');
+    expect(out.toLowerCase()).not.toContain('obfs');
+  });
+
+  it('catch-all routes to the hy2 tag', () => {
+    const rules = parseArray(buildXrayJsonArray([hy2Ep]))[0].routing.rules;
+    expect(rules[rules.length - 1]).toEqual({
+      type: 'field',
+      network: 'tcp,udp',
+      outboundTag: endpointTag(hy2Ep),
+    });
+  });
+
+  it('mixed xray + hy2 keeps endpoint order, one config each', () => {
+    const arr = parseArray(buildXrayJsonArray([xrayEp, hy2Ep]));
+    expect(arr.map((c) => c.remarks)).toEqual(['eu-1', 'hy-de']);
+    expect(arr[0].outbounds.find((o) => o.protocol === 'vless')).toBeDefined();
+    expect(arr[1].outbounds.find((o) => o.protocol === 'hysteria')).toBeDefined();
+  });
+});
+
+// T2 - the array carries the same routing surface as the single-config builder,
+// but every proxy target is THIS config's own proxy.
+describe('buildXrayJsonArray routing (T2)', () => {
+  it('applies the ru-split preset per config: split rules, split DNS, IPIfNonMatch', () => {
+    const arr = parseArray(buildXrayJsonArray([xrayEp, xrayEp2], { routingPreset: 'ru-split' }));
+    for (const [i, cfg] of arr.entries()) {
+      const ownTag = i === 0 ? endpointTag(xrayEp) : endpointTag(xrayEp2);
+      expect(cfg.routing.domainStrategy).toBe('IPIfNonMatch');
+      expect(cfg.dns.servers[0].address).toBe('77.88.8.8');
+      const rules = cfg.routing.rules;
+      // block/direct split rules present, then bittorrent, then catch-all to OWN proxy.
+      expect(rules[0].domain).toEqual(['geosite:category-ads-all']);
+      expect(rules[rules.length - 1]).toEqual({
+        type: 'field',
+        network: 'tcp,udp',
+        outboundTag: ownTag,
+      });
+    }
+  });
+
+  it('proxy-all: no split DNS, AsIs, just bittorrent + catch-all', () => {
+    const cfg = parseArray(buildXrayJsonArray([xrayEp]))[0];
+    expect(cfg.dns).toBeUndefined();
+    expect(cfg.routing.domainStrategy).toBe('AsIs');
+    expect(cfg.routing.rules).toHaveLength(2);
+  });
+
+  it('custom domain lists target THIS config proxy, not a shared first', () => {
+    const arr = parse(
+      buildXrayJsonArray([xrayEp, xrayEp2], {
+        customDomainLists: { block: [], direct: [], proxy: ['youtube.com'] },
+      }),
+    );
+    // config[1]'s proxy rule points at us-2-xray, not eu-1-xray.
+    const proxyRule = arr[1].routing.rules.find((r) => r.domain?.includes('youtube.com'));
+    expect(proxyRule.outboundTag).toBe(endpointTag(xrayEp2));
+  });
+
+  it('prepends raw customRules ahead of everything per config', () => {
+    const custom = [{ type: 'field', domain: ['my.corp'], outboundTag: 'direct' }];
+    const cfg = parseArray(buildXrayJsonArray([xrayEp], { customRules: custom }))[0];
+    expect(cfg.routing.rules[0]).toEqual(custom[0]);
+  });
+
+  it('tlsFragment: each config gets its own fragment outbound + proxy dials through it', () => {
+    const arr = parseArray(buildXrayJsonArray([xrayEp, xrayEp2], { tlsFragment: true }));
+    for (const cfg of arr) {
+      const frag = cfg.outbounds.find((o) => o.tag === 'fragment');
+      expect(frag).toBeDefined();
+      expect(frag.settings.fragment).toEqual({
+        packets: 'tlshello',
+        length: '100-200',
+        interval: '10-20',
+      });
+      const v = cfg.outbounds.find((o) => o.protocol === 'vless');
+      expect(v.streamSettings.sockopt.dialerProxy).toBe('fragment');
+    }
+  });
+
+  it('carries the endpoint transport into the array proxy (xhttp)', () => {
+    const xhttpEp: SubscriptionEndpoint = {
+      ...xrayEp,
+      network: 'xhttp',
+      path: '/dl',
+      hostHeader: 'cdn.example.com',
+    };
+    const v = parseArray(buildXrayJsonArray([xhttpEp]))[0].outbounds.find(
+      (o) => o.protocol === 'vless',
+    );
+    expect(v.streamSettings.network).toBe('xhttp');
+    expect(v.streamSettings.xhttpSettings.path).toBe('/dl');
+    expect(v.streamSettings.xhttpSettings.mode).toBe('packet-up');
+    expect(v.streamSettings.xhttpSettings.extra).toEqual({ path: '/dl', uplinkHTTPMethod: 'GET' });
   });
 });

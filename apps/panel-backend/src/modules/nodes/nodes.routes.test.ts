@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../app.js';
 import { prisma } from '../../prisma.js';
-import { closeRedis } from '../../lib/redis.js';
+import { closeRedis } from '../../lib/infra/redis.js';
 import { cleanDatabase } from '../../../tests/helpers/db.js';
 import { registerAndLogin } from '../../../tests/helpers/auth.js';
 import { decodeNodePayload } from '../keygen/keygen.service.js';
@@ -46,7 +46,7 @@ describe('POST /api/nodes', () => {
     expect(body.address).toBe('10.0.0.1:8443');
     expect(body.countryCode).toBe('DE');
     expect(body.status).toBe('unknown');
-    expect(body.consumptionMultiplier).toBe('1');
+    expect(body.consumptionMultiplier).toBe(1);
     expect(typeof body.payload).toBe('string');
 
     const decoded = decodeNodePayload(body.payload);
@@ -247,6 +247,72 @@ describe('node hardening (Zashchita) → install command', () => {
     expect(cmd).not.toContain('--fail2ban');
     expect(cmd).not.toContain('--realistic-fallback');
     expect(cmd).not.toContain('--ssh-allowlist');
+  });
+
+  it('installs every intended core: --engines in the create and the refresh command alike', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/nodes',
+      headers: auth(),
+      payload: {
+        name: 'engines-1',
+        address: '10.0.0.8:1337',
+        intendedEngines: ['xray', 'hysteria', 'singbox'],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const body = JSON.parse(created.body);
+    const refreshed = await app.inject({
+      method: 'POST',
+      url: `/api/nodes/${body.id}/bootstrap`,
+      headers: auth(),
+    });
+    const enginesLine = (s: string) => s.split('\n').filter((l) => l.includes('--engines'));
+    expect(enginesLine(body.bootstrap.command)).toEqual(['  --engines xray,hysteria,singbox \\']);
+    expect(enginesLine(JSON.parse(refreshed.body).command)).toEqual(enginesLine(body.bootstrap.command));
+    // Right after the payload source (the token, or the payload file on a panel
+    // without https, A-295), carrying its own continuation, and no --protocol:
+    // the cores are a set, none of them the main one (25.09).
+    const source = body.bootstrap.payloadOnly ? '--payload-file' : '--bootstrap';
+    expect(body.bootstrap.command).toContain(`${source} `);
+    expect(body.bootstrap.command).toMatch(new RegExp(`${source} \\S+ \\\\\\n {2}--engines xray,hysteria,singbox \\\\\\n`));
+    for (const cmd of [body.bootstrap.command, JSON.parse(refreshed.body).command]) {
+      expect(cmd).not.toContain('--protocol');
+    }
+  });
+
+  it('E30: a node on an IP gets no hysteria domain, and its REALITY domain is not taken for one', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/nodes',
+      headers: auth(),
+      payload: { name: 'ru-ip', address: '46.149.66.235:1337', domain: 'cam.example.com', intendedEngines: ['hysteria'] },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const body = JSON.parse(created.body);
+    const refreshed = JSON.parse(
+      (await app.inject({ method: 'POST', url: `/api/nodes/${body.id}/bootstrap`, headers: auth() })).body,
+    );
+    for (const cmd of [body.bootstrap.command as string, refreshed.command as string]) {
+      expect(cmd).toContain('--engines hysteria');
+      expect(cmd).not.toContain('--hysteria-domain');
+      expect(cmd).not.toContain('--hysteria-email');
+      expect(cmd).not.toContain('cam.example.com');
+    }
+  });
+
+  it('an old create body (protocol alone) installs its core by --engines', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/nodes',
+      headers: auth(),
+      payload: { name: 'old-form-1', address: 'hy.example.com:1337', protocol: 'hysteria' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const cmd: string = JSON.parse(created.body).bootstrap.command;
+    expect(cmd).toContain('  --engines hysteria \\');
+    expect(cmd).toContain('--hysteria-domain hy.example.com');
+    expect(cmd).not.toContain('--protocol');
   });
 
   it('create and refresh commands carry the same hardening flags (mirror contract)', async () => {

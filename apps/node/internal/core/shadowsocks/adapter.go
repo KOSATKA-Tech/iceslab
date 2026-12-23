@@ -43,6 +43,9 @@ type Config struct {
 type RunCmdFunc func(ctx context.Context, name string, args ...string) ([]byte, error)
 
 type Adapter struct {
+	// See CoreVersion: asked again only when the binary on disk changes.
+	versions core.VersionProbe
+
 	cfg    Config
 	logger *slog.Logger
 
@@ -76,17 +79,52 @@ func defaultRunCmd(ctx context.Context, name string, args ...string) ([]byte, er
 
 func (a *Adapter) Name() string { return Name }
 
+// Engine reports the proxy core. Shadowsocks (SS2022) is served by xray-core,
+// so its native engine is "xray"; engine-choice can route ss to sing-box.
+func (a *Adapter) Engine() string { return "xray" }
+
+// Provisioned implements core.Provisionable: without a cipher there is nothing
+// to render. Shares the condition with Start so the two cannot drift apart.
+func (a *Adapter) Provisioned() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.Inbound.Method != ""
+}
+
 // Start writes the initial config and spawns xray. If the inbound has no
 // Method set (deferred via ApplyInbound), Start is a no-op.
 func (a *Adapter) Start(ctx context.Context) error {
-	a.mu.Lock()
-	noMethod := a.cfg.Inbound.Method == ""
-	a.mu.Unlock()
-	if noMethod {
-		a.logger.Info("shadowsocks adapter: no Method yet — waiting for ApplyInbound from panel")
+	if !a.Provisioned() {
+		a.logger.Info("shadowsocks adapter: no Method yet, waiting for ApplyInbound from panel")
 		return nil
 	}
 	return a.regenerateAndRestart(ctx)
+}
+
+// Idle implements core.Idler: no shadowsocks inbound in the last push. Stops
+// the process and forgets the cipher, which is what Provisioned reads, so the
+// next ApplyInbound, even with the same cipher and key, brings it back up.
+// Until this a deleted shadowsocks inbound served on: this adapter has no
+// reconcile, and nothing else told it the inbound was gone.
+func (a *Adapter) Idle(ctx context.Context) error {
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+	a.mu.Lock()
+	if a.cfg.Inbound.Method == "" && a.proc == nil {
+		a.mu.Unlock()
+		return nil
+	}
+	a.cfg.Inbound.Method = ""
+	a.cfg.Inbound.ServerPSK = ""
+	a.started = false
+	proc := a.proc
+	a.proc = nil
+	a.mu.Unlock()
+	a.logger.Info("shadowsocks: no inbound in the last push, stopped")
+	if proc == nil {
+		return nil
+	}
+	return proc.Stop(ctx)
 }
 
 // Stop terminates the subprocess. The on-disk config is left in place. Reads +
@@ -105,12 +143,12 @@ func (a *Adapter) Stop(ctx context.Context) error {
 	return proc.Stop(ctx)
 }
 
-// AddUser registers a user. We use user.XrayUUID as the SS password —
+// AddUser registers a user. We use user.XrayUUID as the SS password,
 // matches what the panel emits in subscription URIs (see slice 24d notes).
 // Idempotent.
 func (a *Adapter) AddUser(user core.User) error {
 	if user.XrayUUID == "" {
-		// User has no shared credential — nothing to add for SS either.
+		// User has no shared credential, nothing to add for SS either.
 		return nil
 	}
 	a.mu.Lock()
@@ -123,7 +161,7 @@ func (a *Adapter) AddUser(user core.User) error {
 	started := a.started
 	a.mu.Unlock()
 	if !started {
-		// Not started yet — Method might not be configured. Cache the user
+		// Not started yet, Method might not be configured. Cache the user
 		// and let Start/ApplyInbound flush it later.
 		return nil
 	}
@@ -365,7 +403,7 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 }
 
 // GetStats reports per-user SS byte counters via xray's StatsService.
-// Same mechanism as the xray adapter (slice 24c part 1) — `xray api
+// Same mechanism as the xray adapter (slice 24c part 1), `xray api
 // statsquery -reset` over the loopback gRPC inbound. Soft-fails to zero
 // counters on error so a transient stats failure doesn't stall the panel
 // poller for the rest of the node's adapters.
@@ -387,12 +425,12 @@ func (a *Adapter) GetStats() (*core.Stats, error) {
 		return &core.Stats{Users: users}, nil
 	}
 
-	// Cycle #6 (2026-05-12) — the SS adapter is registered whenever
+	// Cycle #6 (2026-05-12): the SS adapter is registered whenever
 	// XRAY_BINARY is set (because SS rides the xray binary), even on nodes
 	// that don't actually run an SS inbound. Polling stats every cron tick
 	// then hits `failed to dial 127.0.0.1:8081 (xray api inbound not up)`
 	// and spammed `WARN shadowsocks GetStats: statsquery failed` every 30s
-	// forever. Short-circuit when there are no SS users to query — that's
+	// forever. Short-circuit when there are no SS users to query, that's
 	// the only state we'd ever populate, so an empty stats response is
 	// semantically identical AND we never hit the dead API port.
 	if len(users) == 0 {
@@ -401,13 +439,14 @@ func (a *Adapter) GetStats() (*core.Stats, error) {
 
 	counters, err := queryUserStats(context.Background(), run, binary, apiPort)
 	if err != nil {
-		// Demote to Debug — operators on hysteria-only nodes shouldn't see
+		// Demote to Debug, operators on hysteria-only nodes shouldn't see
 		// SS-stats failures in their default `journalctl -u iceslab-node`
 		// view; the adapter is registered defensively for "maybe an SS
 		// inbound shows up later" and stats noise is operationally
 		// meaningless until the inbound exists.
 		a.logger.Debug("shadowsocks GetStats: statsquery failed", "err", err)
-		return &core.Stats{Users: users}, nil
+		// NoData, not zeros (A-163): absent, the panel moves nothing.
+		return &core.Stats{NoData: true}, nil
 	}
 
 	out := make([]core.UserStats, 0, len(users))
@@ -508,4 +547,34 @@ func sortedClients(in map[string]ssClient) []ssClient {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
 	return out
+}
+
+// Installed reports whether the xray binary SS2022 runs inside is on this
+// machine. Empty path is config-only mode.
+func (a *Adapter) Installed() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return core.BinaryPresent(a.cfg.BinaryPath)
+}
+
+// ReservedPorts: this adapter's own loopback gRPC stats port.
+//
+// Its own, and not xray's: SS2022 runs in a second xray process with a separate
+// api inbound, one above the first so the two never collide on a node serving
+// both. The panel has to know both numbers for the same reason.
+func (a *Adapter) ReservedPorts() []core.ReservedPort {
+	a.mu.Lock()
+	apiPort := a.cfg.Inbound.ApiPort
+	a.mu.Unlock()
+	if apiPort == 0 {
+		apiPort = 8081
+	}
+	return []core.ReservedPort{{Owner: "shadowsocks-api", Port: apiPort}}
+}
+
+// CoreVersion implements core.Versioner from `xray version`: SS2022 runs inside xray-core, so this is xray's version, re-asked only when
+// the binary on disk changes, so an upgrade shows without an agent restart.
+// Empty when the binary is absent or does not answer.
+func (a *Adapter) CoreVersion() string {
+	return a.versions.Version(a.cfg.BinaryPath, []string{"version"}, nil)
 }

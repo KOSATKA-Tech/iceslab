@@ -1,4 +1,5 @@
-import type { SubscriptionEndpoint } from '../subscription.formats.js';
+import { transportServed } from '@iceslab/shared';
+import { isPlainXray, type SubscriptionEndpoint } from '../subscription.formats.js';
 
 /**
  * Surge proxy-line list (`?format=surge`). One `Name = type, host, port, ...`
@@ -23,28 +24,39 @@ export function buildSurgeConf(endpoints: SubscriptionEndpoint[]): string {
       lines.push(`${name} = ss, ${e.host}, ${e.port}, encrypt-method=${e.method}, password=${e.password}, udp-relay=true`);
     } else if (e.protocol === 'hysteria') {
       const p = [`${name} = hysteria2, ${e.host}, ${e.port}, password=${e.password}`];
+      if (e.sni && e.sni !== e.host) p.push(`sni=${e.sni}`);
       if (e.downMbps) p.push(`download-bandwidth=${e.downMbps}`);
       if (e.obfsPassword) p.push(`salamander-password=${e.obfsPassword}`);
       if (e.portHoppingStart && e.portHoppingEnd) {
         p.push(`port-hopping=${e.portHoppingStart}-${e.portHoppingEnd}`);
       }
+      // E30a: the panel's self-signed certificate on a node addressed by IP.
+      // Surge's pin replaces X.509 validation outright, so no skip-cert-verify.
+      if (e.tlsPin) p.push(`server-cert-fingerprint-sha256=${e.tlsPin.certSha256}`);
       lines.push(p.join(', '));
-    } else if (e.protocol === 'xray') {
+    } else if (e.protocol === 'xray' && !isPlainXray(e)) {
+      // socks/http (the Telegram doors) are carried by plain, clash, sing-box and
+      // xray-json only, by decision of 23.09; this format leaves them out.
       const sec = e.securityLayer ?? 'default';
-      // Surge cannot do REALITY; only emit xray endpoints over real TLS.
-      if (sec === 'default') continue;
+      // What Surge carries is the shared table's to say (A-224): no VLESS, no
+      // REALITY, and WebSocket the one transport (`ws=true`, `ws-path=`,
+      // `ws-headers=Host:<name>`, manual.nssurge.com policies/vmess|trojan).
+      if (!transportServed('surge', e)) continue;
       const tls = sec === 'tls';
       const ws = e.network === 'ws';
+      const wsParts = ws
+        ? ['ws=true', `ws-path=${e.path ?? '/'}`, ...(e.hostHeader ? [`ws-headers=Host:${e.hostHeader}`] : [])]
+        : [];
       if (e.subprotocol === 'trojan') {
         const p = [`${name} = trojan, ${e.host}, ${e.port}, password=${e.uuid}`];
         if (tls) p.push(`sni=${e.sni}`);
-        if (ws) p.push('ws=true', `ws-path=${e.path ?? '/'}`);
+        p.push(...wsParts);
         if (e.allowInsecure) p.push('skip-cert-verify=true');
         lines.push(p.join(', '));
       } else if (e.subprotocol === 'vmess') {
         const p = [`${name} = vmess, ${e.host}, ${e.port}, username=${e.uuid}`, 'vmess-aead=true'];
         if (tls) p.push('tls=true', `sni=${e.sni}`);
-        if (ws) p.push('ws=true', `ws-path=${e.path ?? '/'}`);
+        p.push(...wsParts);
         if (e.allowInsecure) p.push('skip-cert-verify=true');
         lines.push(p.join(', '));
       }

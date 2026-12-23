@@ -5,17 +5,32 @@
 #   1. Verifies Go + git (installs them on Ubuntu/Debian if missing)
 #   2. Clones repo into $ICESLAB_NODE_DIR (default /opt/iceslab-node)
 #   3. Builds the static node-agent binary -> /usr/local/bin/iceslab-node
-#   4. (per --protocol) chains the protocol-specific bootstrap:
-#        hysteria     -> installs official hysteria via get.hy2.sh
-#        xray         -> installs official xray via XTLS install-script
-#        amneziawg    -> runs apps/node/scripts/bootstrap-amneziawg.sh
-#        naive        -> runs apps/node/scripts/bootstrap-naive.sh (xcaddy + plugin)
-#        shadowsocks  -> reuses xray-core (SS2022 multi-user runs inside xray)
-#        mtproto      -> runs apps/node/scripts/bootstrap-mtg.sh (9seconds/mtg)
-#        mieru        -> runs apps/node/scripts/bootstrap-mieru.sh (enfein/mieru)
-#   5. Drops a systemd unit at /etc/systemd/system/iceslab-node.service
-#   6. Writes /etc/iceslab-node/env with NODE_PAYLOAD + protocol env
-#   7. Enables + starts the service, waits for /healthz
+#   4. Writes /etc/iceslab-node/env with NODE_PAYLOAD and the install flags
+#   5. Runs the bootstrap of every core the node gets (--engines, plus the
+#      core of --protocol), the same apps/node/scripts/bootstrap-<core>.sh the
+#      panel's "how to install" runs on a live node. Each one installs its core
+#      and writes its own block of the env (and its unit, where it has one), so
+#      the installer keeps no copy of any of that:
+#        xray, shadowsocks            -> bootstrap-xray.sh (SS2022 runs in xray)
+#        tuic, anytls, shadowtls      -> bootstrap-singbox.sh
+#        hysteria                     -> bootstrap-hysteria.sh (+ hysteria.service)
+#        amneziawg                    -> bootstrap-amneziawg.sh (DKMS module + tools)
+#        naive                        -> bootstrap-naive.sh (xcaddy + plugin)
+#        mtproto                      -> bootstrap-mtg.sh (9seconds/mtg)
+#        mieru                        -> bootstrap-mieru.sh (enfein/mieru, mita.service)
+#   6. Drops a systemd unit at /etc/systemd/system/iceslab-node.service
+#   7. Enables + starts the service, waits for it to be active
+#
+# The cores are a set, none of them the main one (what the panel emits, one
+# core too):
+#   --engines xray,hysteria,singbox
+# The order means nothing, and the set may be empty: with no --engines and no
+# --protocol only the agent goes on (env, mTLS, its unit, ufw for its port),
+# its cores added later from the node page. The older spellings still work: --protocol <p> adds
+# the core <p> runs on (shadowsocks runs on xray; tuic, anytls and shadowtls on
+# singbox), so a command an older panel printed installs what it always did;
+# --with-singbox adds singbox. Install flags follow the core they belong to:
+# --hysteria-* act when hysteria is in the set, --xray-reality-* when xray is.
 #
 # Usage (as root). Recommended: bootstrap-token flow (single command, no
 # manual file transfer needed):
@@ -23,7 +38,7 @@
 #   bash <(curl -fsSL .../install-iceslab-node.sh) \
 #     --panel-url https://panel.example.com \
 #     --bootstrap bs_AbC123dEf456 \
-#     --protocol xray
+#     --engines xray
 #
 # Get the bootstrap token + ready-made command by clicking "Create node"
 # in the panel UI: the modal shows a copy-pastable single-liner. Token is
@@ -42,24 +57,27 @@
 # + ACME cert) pass per-protocol flags. Otherwise install-iceslab-node.sh installs
 # the binaries and you have to drop config files manually.
 #
-# Hysteria 2, auto-configure server with LE-issued cert + masquerade:
+# Hysteria 2: the agent writes its config and gets its certificate on the
+# panel's first push (ACME for the domain below; a node on an IP gets the
+# panel's self-signed one). Nothing is started here (E34):
 #   bash <(curl -fsSL .../install-iceslab-node.sh) \
 #     --panel-url https://panel.example.com \
 #     --bootstrap bs_xxx \
-#     --protocol hysteria \
-#     --hysteria-domain hy2-01.example.com \
-#     --hysteria-email admin@example.com
-#   # Optional: --hysteria-masquerade-url https://en.wikipedia.org/
-#   #           --hysteria-obfs-password <salamander-pwd>
-#   #           --hysteria-port-range 20000-50000   (port-hopping;
+#     --engines hysteria \
+#     --hysteria-domain hy2-01.example.com
+#   # Optional: --hysteria-email you@your-domain   (the ACME account's
+#   #             contact; an example.* or localhost address is refused).
+#   # Optional: --hysteria-port-range 20000-50000   (port-hopping;
 #   #             defeats RU TSPU UDP/443 throttle. Pass "" to disable.)
+#   # --hysteria-masquerade-url / --hysteria-obfs-password are still accepted
+#   # and do nothing: masquerade and obfuscation come from the panel's profile.
 #
 # Xray, pre-fill REALITY env so adapter starts immediately. Get keypair
 # from the inbound creation form (panel UI: Inbounds > Create > Generate):
 #   bash <(curl -fsSL .../install-iceslab-node.sh) \
 #     --panel-url https://panel.example.com \
 #     --bootstrap bs_xxx \
-#     --protocol xray \
+#     --engines xray \
 #     --xray-reality-private-key sI_p9bg-7cy... \
 #     --xray-reality-short-ids abc123 \
 #     --xray-reality-server-names www.cloudflare.com \
@@ -89,9 +107,10 @@
 #   bash <(curl -fsSL .../install-iceslab-node.sh) --protocol xray --payload-file /tmp/payload.b64
 #   bash <(curl -fsSL .../install-iceslab-node.sh) --protocol xray --payload "@/tmp/payload.b64"
 #
-# Or interactive:
+# No core named at all: the agent alone, the cores added later from the node
+# page. Without --payload/--bootstrap it asks for the payload (accepts
+# `@/path/to/file` syntax):
 #   bash <(curl -fsSL .../install-iceslab-node.sh)
-# (asks for protocol, then payload; accepts `@/path/to/file` syntax).
 #
 # Don't paste the raw payload string into the terminal directly. Linux
 # TTY canonical-mode truncates pastes at 4096 bytes; real payloads are ~6-7
@@ -112,9 +131,11 @@
 #     # wipes prior state silently, then installs fresh
 #
 #   bash <(curl -fsSL .../install-iceslab-node.sh) --uninstall
-#     # stops + disables systemd unit, removes binary, /etc/iceslab-node,
-#     # /opt/iceslab-node, and the UFW allow-rule for $NODE_PORT/tcp.
-#     # Per-protocol services (xray.service, etc) are kept intact.
+#     # a clean machine: stops the agent and every core, takes each core off
+#     # with its bootstrap's --remove, then removes the unit, binary,
+#     # /etc/iceslab-node, /opt/iceslab-node and the UFW allow-rule for
+#     # $NODE_PORT/tcp. Ends with "Removed: agent, ...; kept: ...".
+#     # Add --keep-cores to leave the cores on the machine (the old behaviour).
 #
 # Without either flag, an existing install triggers an interactive prompt.
 
@@ -187,18 +208,74 @@ banner() {
   printf '  | | (__| _|\\__ \\| |__ / _ \\| _ \\\n'
   printf ' |___\\___|___|___/|____/_/ \\_\\___/\033[0m  node-agent\n'
   printf '\n'
-  printf '  v0.1.8  ·  github.com/icecompany-tech/iceslab\n'
+  printf '  v0.3.1  ·  github.com/KOSATKA-Tech/iceslab\n'
   printf '\n'
 }
 
 [[ $EUID -eq 0 ]] || fail "Must run as root (sudo bash $0)"
 
+ICESLAB_NODE_REPO=${ICESLAB_NODE_REPO:-https://github.com/KOSATKA-Tech/iceslab.git}
+ICESLAB_NODE_REF=${ICESLAB_NODE_REF:-v0.3.1}
+# Exported, so the installer handed over to installs exactly the ref it was
+# fetched for, whatever its own default is.
+export ICESLAB_NODE_REF
+
+# ───── The installer of the version being installed ─────
+# The panel prints this script's URL on main (a v0.2.1 panel always did),
+# and main moves on: on 27.10 main carried the v0.3.0-rc.1 installer while
+# the default checkout was still v0.2.1, so a node got one version's steps
+# over another version's tree, and the e-mail a v0.2.1 panel prints was
+# refused by a check v0.2.1 never had. When ICESLAB_NODE_REF names another
+# version than this script's own, the script of THAT ref runs instead,
+# before anything is touched here (the bootstrap token included).
+#
+# A ref that is not a tag (main, develop, a commit) is handed over as well:
+# the script of that branch or commit installs that branch or commit. Its
+# own check (ICESLAB_NODE_REF_SHA) runs there, on the environment it
+# inherits. $0 is /dev/fd/N under `bash <(curl ...)`, so the script is
+# always fetched, never read back from itself.
+#
+# ICESLAB_SCRIPT_REF is the tag this script is released with, not the
+# default ref above: it moves with every tag (RELEASING §4b), the default
+# moves only with a final. The same function is in install-iceslab.sh
+# (apps/node/installer_handover_test.go holds the two together).
+ICESLAB_SCRIPT_REF="v0.3.1"
+
+# handover_to_ref <ref> <repo url> <path in repo> [args...]: exec that ref's
+# copy of <path> with the same arguments and environment, once
+# (ICESLAB_HANDOVER marks the second run). Stdin stays the terminal: exec
+# keeps every descriptor. A copy that cannot be fetched stops the install
+# here, in words: running this version over that tree is what this prevents.
+handover_to_ref() {
+  local ref="$1" repo="$2" path="$3" owner_name url tmp
+  shift 3
+  [[ -n "${ICESLAB_HANDOVER:-}" || "$ref" == "$ICESLAB_SCRIPT_REF" ]] && return 0
+  owner_name="${repo%/}"
+  owner_name="${owner_name%.git}"
+  if [[ ! "$owner_name" =~ ^https://github\.com/([^/]+/[^/]+)$ ]]; then
+    fail "This installer is $ICESLAB_SCRIPT_REF and you asked for $ref from $repo, which is not a GitHub repository it can fetch $path from. Run $path from $ref of that repository, or set ICESLAB_HANDOVER=off to run this one over it."
+  fi
+  url="https://raw.githubusercontent.com/${BASH_REMATCH[1]}/${ref}/${path}"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/iceslab-installer.XXXXXX")" || fail "cannot create a temp file for the $ref installer"
+  if ! curl -fsSL --proto '=https' --retry 3 -o "$tmp" "$url"; then
+    rm -f "$tmp"
+    fail "This installer is $ICESLAB_SCRIPT_REF and you asked for $ref, but its installer could not be fetched from $url. Check the ref, or run that installer yourself. Nothing was changed."
+  fi
+  if [[ "$(head -c 2 "$tmp")" != '#!' ]]; then
+    rm -f "$tmp"
+    fail "$url is not an installer script. Nothing was changed."
+  fi
+  log "Handing over to the installer of $ref ($url)"
+  export ICESLAB_HANDOVER="$ref"
+  exec bash "$tmp" "$@"
+}
+handover_to_ref "$ICESLAB_NODE_REF" "$ICESLAB_NODE_REPO" scripts/install-iceslab-node.sh "$@"
+
 banner
 
 # ───── Concurrency + apt lock hygiene ─────
-# Same protections as install-iceslab.sh: flock against concurrent runs,
-# wait on apt locks via DPkg::Lock::Timeout, stale-lock cleanup for the
-# orphan-apt-process case. See install-iceslab.sh for the rationale.
+# flock against concurrent runs, apt's own wait (DPkg::Lock::Timeout) on every
+# apt call, and a wait for a running apt before the first one (wait_for_apt).
 exec 9>/var/run/iceslab-node-install.lock || fail "cannot open install lockfile"
 if ! flock -n 9; then
   fail "another install-iceslab-node.sh is already running. Wait, or remove /var/run/iceslab-node-install.lock if you're sure it crashed."
@@ -207,75 +284,143 @@ fi
 APT_OPTS=(-o "DPkg::Lock::Timeout=300" -o "Dpkg::Options::=--force-confold" -o "Dpkg::Options::=--force-confdef")
 APT_ENV=(env DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none)
 
-cleanup_stale_apt_locks() {
-  local lock_holder
-  for lockfile in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock; do
-    [[ -e "$lockfile" ]] || continue
-    lock_holder=$(fuser "$lockfile" 2>/dev/null || true)
-    if [[ -z "$lock_holder" ]]; then
-      log "stale apt lock at $lockfile, removing"
-      rm -f "$lockfile"
+# apt's locks, and why this installer never deletes one.
+#
+# 26.09 on ru-01: every --uninstall printed four
+# "stale apt lock ... removing" lines on a machine where apt never ran. These
+# four files exist on every Debian/Ubuntu for good; apt and dpkg lock them with
+# fcntl (F_SETLK) on an open descriptor, not by creating them. The old check
+# called a file "stale" when `fuser` named no holder, and on a machine without
+# psmisc `fuser` does not exist, so every file read as unheld and was deleted,
+# a running unattended-upgrades' included: a second apt then takes a fresh
+# file, and two package managers write /var/lib/dpkg at once.
+#
+# A lock file nobody holds needs no removing: an fcntl lock dies with its
+# process, a crashed apt leaves nothing locked. So the files are never touched.
+# What is done instead: wait while apt or dpkg runs (APT_WAIT_SECONDS, default
+# 300), fail in words if it outlasts that, and only on a quiet machine finish
+# what a crashed dpkg left half-configured.
+APT_LOCKS="/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock"
+APT_WAIT_SECONDS="${APT_WAIT_SECONDS:-300}"
+
+# apt_busy: why apt is busy, or nothing when it is not. Any one of three is
+# enough: a package-manager process, a lock `lslocks` lists (util-linux, on
+# every such system; it sees fcntl locks, which `flock -n` does not), a holder
+# `fuser` names where psmisc is installed.
+#
+# unattended-upgrades by its command line, not by name: the kernel cuts a name
+# to 15 characters, and `unattended-upgr` is also unattended-upgrade-shutdown
+# --wait-for-signal, which idles on every stock Ubuntu for as long as the
+# machine is up. Matched by name, it kept every install waiting its 300 s and
+# failing (25.10, a stock Ubuntu with automatic updates on). The real run is
+# `.../unattended-upgrade` with nothing after the name but arguments.
+apt_busy() {
+  local p locks f holders
+  for p in apt apt-get aptitude dpkg; do
+    if pgrep -x "$p" >/dev/null 2>&1; then
+      printf '%s is running' "$p"
+      return 0
     fi
+  done
+  if pgrep -f '(^|[/ ])unattended-upgrade( |$)' >/dev/null 2>&1; then
+    printf 'unattended-upgrade is running'
+    return 0
+  fi
+  locks="$(lslocks -n -o PATH 2>/dev/null || true)"
+  for f in $APT_LOCKS; do
+    if grep -qxF "$f" <<<"$locks"; then
+      printf '%s is locked' "$f"
+      return 0
+    fi
+    if command -v fuser >/dev/null 2>&1 && [[ -e "$f" ]]; then
+      holders="$(fuser "$f" 2>/dev/null || true)"
+      if [[ -n "${holders// /}" ]]; then
+        printf '%s is held by pid%s' "$f" "$holders"
+        return 0
+      fi
+    fi
+  done
+  return 0
+}
+
+wait_for_apt() {
+  local why waited=0
+  why="$(apt_busy)"
+  [[ -z "$why" ]] && { dpkg --configure -a >/dev/null 2>&1 || true; return 0; }
+  log "apt is busy ($why), waiting up to ${APT_WAIT_SECONDS}s"
+  while [[ -n "$why" ]]; do
+    if (( waited >= APT_WAIT_SECONDS )); then
+      fail "apt busy ($why) for ${APT_WAIT_SECONDS}s; retry later, once it has finished (the lock files are left alone on purpose)"
+    fi
+    sleep 5
+    waited=$((waited + 5))
+    why="$(apt_busy)"
   done
   dpkg --configure -a >/dev/null 2>&1 || true
 }
-cleanup_stale_apt_locks
+wait_for_apt
 
 ICESLAB_NODE_DIR=${ICESLAB_NODE_DIR:-/opt/iceslab-node}
-ICESLAB_NODE_REPO=${ICESLAB_NODE_REPO:-https://github.com/icecompany-tech/iceslab.git}
-ICESLAB_NODE_REF=${ICESLAB_NODE_REF:-v0.1.8}
+# ICESLAB_NODE_REPO and ICESLAB_NODE_REF are set above, before the handover.
 
-# ───── Third-party installer pinning (supply-chain) ─────
+# ───── Cores ─────
 #
-# Hysteria and Xray installers previously ran as `bash <(curl get.hy2.sh)`
-# and `XTLS/Xray-install/raw/main/...`, both unpinned, executing whatever
-# the upstream `main`/HTTP host serves at the moment of install. A
-# compromise of either upstream (or a DNS hijack on the box) gave the
-# attacker root.
+# Every core, its pin, its checksum and its download live in its bootstrap
+# (apps/node/scripts/bootstrap-<core>.sh), generated from the version manifest
+# (packages/shared/src/core-versions.ts). This installer carries no pin block
+# and downloads no core itself: the hysteria copy it kept here (upstream's
+# install_server.sh plus its own pin) went with --engines, and hysteria now goes
+# on through bootstrap-hysteria.sh like every other core.
+
+# apply_core_versions_from_payload <agent binary>
+# The panel resolves the node's intent (Node.coreVersions) into the payload's
+# coreVersions block: the release of every core, with its files and sha256s.
+# The freshly built agent turns that into env pairs for THIS machine's arch
+# (`iceslab-node core-env`), and each pair becomes the default for the
+# bootstrap script that reads it. Three sources, in order of strength:
+#   an explicit pair in the operator's env    wins, left exactly as it is;
+#   the payload's pair                        otherwise;
+#   the script's own generated pin block      when neither says anything.
+# A pair is taken whole or not at all, because a script takes no version
+# without its checksum.
 #
-# Pinning: fetch the installer from a specific tag/commit, optionally
-# verify a sha256, then run. Operators who want full supply-chain
-# hardening set the *_SHA env var; default is tag-pin only (still better
-# than `main`). To bump: pick a new tag, run the installer once with
-# --dry-pin to print the sha, paste it back here.
-# Hysteria: apernet/hysteria releases the server/client under the `app/v*`
-# tag prefix (their `v*` tags are for the legacy hysteria-v1 lineage and
-# do NOT have the server install script). Bump to a later app/* tag as
-# upstream releases.
-HYSTERIA_INSTALLER_REF=${HYSTERIA_INSTALLER_REF:-app/v2.9.1}
-HYSTERIA_INSTALLER_SHA=${HYSTERIA_INSTALLER_SHA:-}
-HYSTERIA_VERSION=${HYSTERIA_VERSION:-}   # passed as --version to the script; empty = installer default
-
-# Xray-install: XTLS/Xray-install publishes no tags/releases, only a
-# `main` branch. We pin to a specific commit SHA so a hostile commit to
-# main doesn't auto-deploy. Bump by reading `git rev-parse main` on the
-# upstream repo and updating both this default and SECURITY.md. The
-# `pinned_fetch` SHA-256 knob (XRAY_INSTALLER_SHA) is the second line of
-# defence; production operators should set it.
-XRAY_INSTALLER_REF=${XRAY_INSTALLER_REF:-e741a4f56d368afbb9e5be3361b40c4552d3710d}
-XRAY_INSTALLER_SHA=${XRAY_INSTALLER_SHA:-}
-
-# pinned_fetch <url> <out-path> [<expected-sha256>]
-# Fetches a URL over HTTPS with no redirects, optionally verifying the
-# sha256. --proto =https blocks accidental http:// downgrade; --max-redirs 0
-# closes the MITM-via-302 vector. Refuses to write if sha mismatches.
-pinned_fetch() {
-  local url="$1" out="$2" expect_sha="${3:-}"
-  curl --proto '=https' --max-redirs 0 -fsSL "$url" -o "$out" || {
-    fail "pinned_fetch: download failed: $url"
-  }
-  if [[ -n "$expect_sha" ]]; then
-    local actual_sha
-    actual_sha=$(sha256sum "$out" | awk '{print $1}')
-    if [[ "$actual_sha" != "$expect_sha" ]]; then
-      rm -f "$out"
-      fail "pinned_fetch: sha256 mismatch for $url (expected $expect_sha, got $actual_sha): upstream tampered or you need to bump the pin"
-    fi
-    log "pinned_fetch: sha256 verified for $(basename "$out")"
-  else
-    log "pinned_fetch: $(basename "$out") fetched (tag-pinned, sha256 NOT verified; set the *_SHA env to harden)"
+# Nothing here fails the install. A checkout older than the panel may build an
+# agent that knows no `core-env`, or not the component the panel sent: that is
+# a warning, and the script installs its own pin.
+apply_core_versions_from_payload() {
+  local bin="$1" out key value prefix a b
+  [[ -n "${PAYLOAD:-}" ]] || return 0
+  if ! out=$(printf '%s' "$PAYLOAD" | env -u NODE_PAYLOAD "$bin" core-env); then
+    warn "this agent cannot read the panel's core versions (checkout older than the panel?); every core gets its script's own pin"
+    return 0
   fi
+  declare -A from_payload=()
+  while IFS='=' read -r key value; do
+    [[ -n "$key" ]] || continue
+    case "$key" in
+      XRAY_VERSION|XRAY_SHA256|SINGBOX_VERSION|SINGBOX_SHA256|HYSTERIA_VERSION|HYSTERIA_SHA256|\
+      MTG_VERSION|MTG_SHA256|MIERU_VERSION|MIERU_SHA256|\
+      AWG_MODULE_TAG|AWG_MODULE_SHA|AWG_TOOLS_TAG|AWG_TOOLS_SHA)
+        from_payload[$key]="$value" ;;
+      *) warn "the panel names $key, which this installer does not know; that core keeps its script's own pin" ;;
+    esac
+  done <<<"$out"
+
+  for prefix in XRAY SINGBOX HYSTERIA MTG MIERU AWG_MODULE AWG_TOOLS; do
+    case "$prefix" in
+      AWG_*) a="${prefix}_TAG"; b="${prefix}_SHA" ;;
+      *)     a="${prefix}_VERSION"; b="${prefix}_SHA256" ;;
+    esac
+    [[ -n "${from_payload[$a]:-}" && -n "${from_payload[$b]:-}" ]] || continue
+    if [[ -n "${!a:-}" || -n "${!b:-}" ]]; then
+      log "core versions: $a/$b set in the environment, the panel's choice is not used"
+      continue
+    fi
+    export "$a=${from_payload[$a]}" "$b=${from_payload[$b]}"
+    log "core versions: ${a}=${from_payload[$a]} from the panel"
+  done
 }
+
 NODE_HOST=${NODE_HOST:-0.0.0.0}
 # Default moved to 1337 (2026-05-21). The old 8443 is the canonical
 # HTTPS-alt port and the first thing every bot probes after 443. 1337
@@ -288,11 +433,15 @@ NODE_HOST=${NODE_HOST:-0.0.0.0}
 NODE_PORT=${NODE_PORT:-1337}
 
 PROTOCOL=""
+ENGINES_ARG=""
+ENGINES_GIVEN=0   # --engines was passed at all, even as ''
+WITH_SINGBOX=0
 PAYLOAD=""
 PANEL_URL=""
 BOOTSTRAP_TOKEN=""
 RESET=0
 UNINSTALL=0
+KEEP_CORES=0
 # UFW lock-down. When set, only this IP/CIDR (or comma-list) is allowed to
 # reach :NODE_PORT. Without it the mTLS port is open to the whole internet:
 # mTLS rejects everyone, but bots still spend our CPU on TLS handshakes and
@@ -316,13 +465,13 @@ FAIL2BAN=0
 REALISTIC_FALLBACK=0
 SSH_ALLOWLIST=""   # comma-list of IP/CIDR; empty = keep world-open 22/tcp
 
-# Hysteria 2 server config (only used with --protocol hysteria). When DOMAIN
-# is given, the script writes /etc/hysteria/config.yaml + a hysteria systemd
-# unit and starts the server, so the admin gets a configured node from one
-# command, no manual SSH editing.
+# Hysteria 2 (only used when hysteria is a core): the domain and e-mail its
+# ACME certificate is asked for, written to the agent's env (core_flags_env);
+# the agent renders the config on the panel's first push (E34). The masquerade
+# and obfs flags are accepted for old commands and unused: the profile says.
 HY_DOMAIN=""
 HY_EMAIL=""
-HY_MASQUERADE_URL="https://www.bing.com/"
+HY_MASQUERADE_URL=""
 HY_OBFS_PASSWORD=""
 # Port-hopping. iptables NAT-REDIRECT for a UDP port range so clients can
 # rotate destination ports per connection (mport=START-END in the URI).
@@ -330,11 +479,11 @@ HY_OBFS_PASSWORD=""
 # is wide enough to give clients room without colliding with common service
 # ports. Admin can narrow or widen via flag. The range here must be a
 # superset of any per-profile range emitted in the panel, otherwise the
-# panel-emitted ports rotate outside the iptables redirect and never reach
-# hysteria.
+# hysteria. Set up by bootstrap-hysteria.sh, which reads it as
+# HYSTERIA_PORT_RANGE.
 HY_PORT_RANGE="20000-50000"
 
-# Xray REALITY inbound params (only used with --protocol xray). When the
+# Xray REALITY inbound params (only used when xray is a core). When the
 # required ones are passed, they're written into /etc/iceslab-node/env so
 # the node-agent's xray adapter spawns a REALITY listener at startup.
 # Without these flags the Xray adapter stays disabled until the admin edits
@@ -355,9 +504,9 @@ XR_PORT="443"
 # Wipe everything install-iceslab-node.sh creates: systemd unit, binary, source
 # checkout, env dir, UFW allow-rule for the mTLS port, and the per-protocol
 # config the script generates (hysteria/xray service config).
-# Keep upstream binaries (the `hysteria` / `xray` exes from their official
-# installers); only the config files, which are tied to the panel's
-# domain/email/keys, get wiped so a re-install regenerates them cleanly.
+# The core binaries are not this function's: --uninstall takes them off first
+# (uninstall_all below, E41), and --reset and --keep-cores leave them, so only
+# the config files tied to the panel's domain/email/keys are wiped here.
 # Idempotent, safe on a half-installed VPS.
 do_uninstall() {
   log "Stopping iceslab-node service (if running)"
@@ -404,10 +553,141 @@ do_uninstall() {
   log "Removing source checkout ($ICESLAB_NODE_DIR)"
   rm -rf "$ICESLAB_NODE_DIR"
 
-  if command -v ufw >/dev/null && ufw status | grep -q "${NODE_PORT}/tcp"; then
-    log "Removing UFW allow rule for ${NODE_PORT}/tcp"
-    ufw --force delete allow "${NODE_PORT}/tcp" >/dev/null || true
+  # The rules into a variable first, never `| grep -q` (E33): under pipefail
+  # grep leaving early can kill ufw with SIGPIPE and the rule is left behind.
+  if command -v ufw >/dev/null; then
+    ufw_rules=$(ufw status 2>/dev/null || true)
+    if grep -q "${NODE_PORT}/tcp" <<<"$ufw_rules"; then
+      log "Removing UFW allow rule for ${NODE_PORT}/tcp"
+      ufw --force delete allow "${NODE_PORT}/tcp" >/dev/null || true
+    fi
   fi
+}
+
+# ───── --uninstall: the cores too ─────
+#
+# E41, 25.09 on ru-01: --uninstall stopped at the agent (do_uninstall above
+# keeps upstream binaries by design). xray, sing-box, hysteria and the AWG
+# module stayed on the machine, the next install without --engines found them,
+# the node came up "without cores" while everything stood there, and a host
+# bound to it by the fact. To an operator --uninstall means a clean machine.
+#
+# So --uninstall is now, in this order:
+#   1. stop the agent, so nothing starts a core again;
+#   2. stop every core our bootstraps put on a machine (stop_cores);
+#   3. run each bootstrap-*.sh --remove from the checkout while it is still
+#      there (remove_cores); a --remove refuses a running core, hence 2 first;
+#   4. do_uninstall, which removes the checkout last.
+# --keep-cores keeps the old behaviour (1 and 4 only), for an operator who
+# keeps the cores themselves.
+
+# The processes of the cores our bootstraps install, by name.
+CORE_PROCESSES="xray sing-box hysteria mtg caddy-naive mita"
+
+# stop_cores: every core down, whoever started it: the agent (its children),
+# systemd (units of older installs, mita, awg-quick@), or by hand.
+stop_cores() {
+  local u i p left
+  for u in hysteria hysteria-server mita xray caddy-naive mtg iceslab-hyhop; do
+    systemctl stop "$u" >/dev/null 2>&1 || true
+  done
+  for u in $(systemctl list-units --plain --no-legend 'xray@*' 'awg-quick@*' 2>/dev/null | awk '{print $1}' || true); do
+    systemctl stop "$u" >/dev/null 2>&1 || true
+  done
+  # Every AmneziaWG interface, the users' and a cascade leg's alike.
+  for i in $(ip -o link show type amneziawg 2>/dev/null | awk -F': ' '{print $2}' || true); do
+    i="${i%%@*}"
+    awg-quick down "$i" >/dev/null 2>&1 || ip link del "$i" >/dev/null 2>&1 || true
+  done
+  for p in $CORE_PROCESSES; do
+    pkill -TERM -x "$p" >/dev/null 2>&1 || true
+  done
+  for _ in 1 2 3 4 5; do
+    left=""
+    for p in $CORE_PROCESSES; do
+      if pgrep -x "$p" >/dev/null 2>&1; then left+="$p "; fi
+    done
+    [[ -z "$left" ]] && return 0
+    sleep 1
+  done
+  for p in $left; do
+    pkill -KILL -x "$p" >/dev/null 2>&1 || true
+  done
+}
+
+# core_present <engine>: something of this core is on the machine, the fact
+# the summary is written from.
+core_present() {
+  case "$1" in
+    xray)      [[ -e /usr/local/bin/xray ]] ;;
+    singbox)   [[ -e /usr/local/bin/sing-box ]] ;;
+    hysteria)  [[ -e /usr/local/bin/hysteria ]] ;;
+    mtproto)   [[ -e /usr/local/bin/mtg ]] ;;
+    naive)     [[ -e /usr/local/bin/caddy-naive ]] ;;
+    mieru)     [[ -e /usr/local/bin/mita ]] || dpkg -s mita >/dev/null 2>&1 ;;
+    amneziawg) command -v awg >/dev/null 2>&1 || [[ -n "$(dkms status amneziawg 2>/dev/null || true)" ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+# remove_cores <scripts dir>: each bootstrap's --remove, the present cores and
+# the absent ones alike (a --remove of nothing is quiet, and it sweeps what an
+# older install left). Sets REMOVED_CORES and KEPT_CORES for the summary, from
+# what was present before.
+remove_cores() {
+  local dir="$1" e script present
+  REMOVED_CORES=()
+  KEPT_CORES=()
+  for e in $KNOWN_ENGINES; do
+    present=0
+    core_present "$e" && present=1
+    script="$dir/$(bootstrap_of "$e")"
+    if [[ ! -f "$script" ]]; then
+      [[ $present -eq 1 ]] && KEPT_CORES+=("$e (no $script)")
+      continue
+    fi
+    # A bootstrap from before --remove takes the flag for an install: it would
+    # put the core BACK on the machine. Asked of the file, not a pipe.
+    if ! grep -q 'NODE_ENV_REMOVE' "$script"; then
+      [[ $present -eq 1 ]] && KEPT_CORES+=("$e (the checkout predates --remove)")
+      continue
+    fi
+    # ICESLAB_UNINSTALL: every core goes, so a bootstrap's warning about what
+    # its removal leaves another core without is noise here.
+    if ICESLAB_UNINSTALL=1 bash "$script" --remove; then
+      [[ $present -eq 1 ]] && REMOVED_CORES+=("$e")
+    elif [[ $present -eq 1 ]]; then
+      KEPT_CORES+=("$e (its --remove refused, see above)")
+    fi
+  done
+  # Not the status of the last `[[ present ]] &&` above: under set -e a core
+  # that was simply absent would end the uninstall here.
+  return 0
+}
+
+# uninstall_all: --uninstall, in the order the block above explains.
+uninstall_all() {
+  local removed kept
+  log "Stopping iceslab-node service (if running)"
+  systemctl stop iceslab-node 2>/dev/null || true
+  REMOVED_CORES=()
+  KEPT_CORES=()
+  if [[ $KEEP_CORES -eq 1 ]]; then
+    log "--keep-cores: the cores stay on this machine"
+  else
+    log "Stopping every core"
+    stop_cores
+    log "Removing the cores (bootstrap-*.sh --remove)"
+    remove_cores "$ICESLAB_NODE_DIR/apps/node/scripts"
+  fi
+  do_uninstall
+  local e
+  removed="agent"
+  for e in "${REMOVED_CORES[@]}"; do removed+=", $e"; done
+  kept=""
+  for e in "${KEPT_CORES[@]}"; do kept+="${kept:+, }$e"; done
+  [[ $KEEP_CORES -eq 1 ]] && kept="every core (--keep-cores)"
+  log "Removed: ${removed}; kept: ${kept:-none}"
 }
 
 resolve_payload() {
@@ -433,10 +713,255 @@ resolve_bootstrap() {
   tr -d '\n\r \t' < "$value"
 }
 
+# ───── Cores: which, and how each goes on ─────
+
+KNOWN_ENGINES="xray singbox hysteria amneziawg mtproto mieru naive"
+
+# native_engine_of <protocol>: the core a --protocol runs on. The protocol is
+# a label of the install, not a core: shadowsocks runs inside xray, and tuic,
+# anytls and shadowtls run on sing-box.
+native_engine_of() {
+  case "$1" in
+    xray|shadowsocks)                       echo xray ;;
+    tuic|anytls|shadowtls)                  echo singbox ;;
+    hysteria|amneziawg|naive|mtproto|mieru) echo "$1" ;;
+    *) return 1 ;;
+  esac
+}
+
+# bootstrap_of <engine>: its script under apps/node/scripts. The same table as
+# ENGINE_BOOTSTRAP in packages/shared/src/core-versions.ts, which the panel's
+# "how to install" reads; bootstrap_env_test.go holds the two together.
+bootstrap_of() {
+  case "$1" in
+    xray)      echo bootstrap-xray.sh ;;
+    singbox)   echo bootstrap-singbox.sh ;;
+    hysteria)  echo bootstrap-hysteria.sh ;;
+    amneziawg) echo bootstrap-amneziawg.sh ;;
+    mtproto)   echo bootstrap-mtg.sh ;;
+    mieru)     echo bootstrap-mieru.sh ;;
+    naive)     echo bootstrap-naive.sh ;;
+    *) return 1 ;;
+  esac
+}
+
+# resolve_engines: ENGINES, the set of cores this node gets; none of them is
+# the main one. --engines names them; --protocol, the older spelling, adds the
+# core it runs on; --with-singbox adds singbox. The set may be empty: nothing
+# named installs the agent alone, and the cores come later from the node page.
+# `--engines ''` is refused all the same: it names a list and puts nothing in.
+#
+# The order means nothing to the node. It matters only to an old checkout,
+# which installs the first core alone (install_engines), so the core of
+# --protocol goes first: that is the one such a command always installed.
+resolve_engines() {
+  local native e seen=" " listed=" "
+  ENGINES=()
+  if [[ -n "$PROTOCOL" ]]; then
+    native="$(native_engine_of "$PROTOCOL")" || fail "Unknown protocol: $PROTOCOL"
+    ENGINES=("$native")
+    seen+="$native "
+  fi
+  if [[ "$ENGINES_GIVEN" == 1 || -n "$ENGINES_ARG" ]]; then
+    local -a named=()
+    IFS=',' read -ra named <<<"${ENGINES_ARG// /}"
+    for e in "${named[@]}"; do
+      [[ -n "$e" ]] || continue
+      [[ " $KNOWN_ENGINES " == *" $e "* ]] || fail "--engines: unknown core '$e' (known: ${KNOWN_ENGINES// /, })"
+      [[ "$listed" != *" $e "* ]] || fail "--engines: '$e' is named twice"
+      listed+="$e "
+      if [[ "$seen" != *" $e "* ]]; then
+        ENGINES+=("$e")
+        seen+="$e "
+      fi
+    done
+    [[ "$listed" != " " ]] || fail "--engines names no core"
+  fi
+  if [[ "$WITH_SINGBOX" == 1 && "$seen" != *" singbox "* ]]; then
+    ENGINES+=(singbox)
+  fi
+}
+
+has_engine() { [[ " ${ENGINES[*]} " == *" $1 "* ]]; }
+
+# check_hysteria_flags: --hysteria-domain and --hysteria-email before anything
+# is spent (the bootstrap token included). The e-mail is optional: the agent
+# asks for the certificate without one (A-276). One Let's Encrypt refuses is
+# refused here instead, where it still names the flag: an example domain or
+# localhost (invalidContact) failed the first push hours later, in the journal.
+check_hysteria_flags() {
+  if [[ -n "$HY_EMAIL" ]]; then
+    local domain="${HY_EMAIL##*@}"
+    domain="${domain,,}"
+    if [[ "$HY_EMAIL" != *@* || -z "$domain" || -z "${HY_EMAIL%@*}" ]]; then
+      fail "--hysteria-email '$HY_EMAIL' is not an e-mail address. Leave the flag out to get the certificate without one."
+    fi
+    case "$domain" in
+      example.com|example.net|example.org|localhost|*.localhost)
+        fail "--hysteria-email '$HY_EMAIL': Let's Encrypt refuses addresses at $domain. Give a real address or leave the flag out." ;;
+    esac
+    if [[ -z "$HY_DOMAIN" ]]; then
+      warn "--hysteria-email without --hysteria-domain does nothing: a node on an IP gets the panel's self-signed certificate."
+    fi
+  elif [[ -n "$HY_DOMAIN" ]]; then
+    log "Hysteria certificate for $HY_DOMAIN is requested without an e-mail (--hysteria-email adds one)."
+  fi
+}
+
+# core_flags_env: the install flags of each core in the set, into the env. By
+# the core, not by --protocol: --hysteria-domain acts on any node with
+# hysteria, a REALITY key on any node with xray.
+core_flags_env() {
+  # Hysteria's identity from --hysteria-domain / --hysteria-email, so the
+  # agent's rewrites of the hysteria config keep it (without these it fell back
+  # to "your.domain.net" on the next write; caught live on the first install).
+  if has_engine hysteria; then
+    if [[ -n "$HY_DOMAIN" ]]; then echo "HYSTERIA_HOSTNAME=${HY_DOMAIN}" >> "$ENV_FILE"; fi
+    if [[ -n "$HY_EMAIL" ]]; then echo "HYSTERIA_ACME_EMAIL=${HY_EMAIL}" >> "$ENV_FILE"; fi
+  fi
+  # Xray REALITY pre-filled from --xray-reality-*, so the adapter starts at once.
+  if has_engine xray && [[ -n "$XR_PRIVATE_KEY" && -n "$XR_SHORT_IDS" ]]; then
+    cat >> "$ENV_FILE" <<EOF
+XRAY_REALITY_PRIVATE_KEY=${XR_PRIVATE_KEY}
+XRAY_REALITY_SHORT_IDS=${XR_SHORT_IDS}
+XRAY_REALITY_SERVER_NAMES=${XR_SERVER_NAMES}
+XRAY_REALITY_DEST=${XR_DEST}
+XRAY_PORT=${XR_PORT}
+EOF
+    log "Xray REALITY env populated (port=${XR_PORT}, sni=${XR_SERVER_NAMES})"
+  fi
+}
+
+# run_bootstrap <engine> <scripts dir>: one core's bootstrap, in a process of
+# its own, its output shown as it runs and kept. Returns the bootstrap's exit
+# code; its last line (colours stripped) is left in BOOTSTRAP_LAST, which for a
+# refusal is the `[fail]` line that says why.
+#
+# Called only as a condition (`if run_bootstrap ...`), so neither `set -e` nor
+# the ERR trap ends the install on a core that failed: E32, 25.09, mieru failed
+# on nl-01 and set -e took the agent's unit, ufw, fail2ban and the four other
+# cores down with it, after the one-shot bootstrap token was already spent.
+run_bootstrap() {
+  local e="$1" dir="$2" out rc
+  out=$(mktemp)
+  bash "$dir/$(bootstrap_of "$e")" 2>&1 | tee "$out"
+  rc=${PIPESTATUS[0]}
+  BOOTSTRAP_LAST=$(sed 's/\x1b\[[0-9;]*m//g' "$out" | grep -v '^[[:space:]]*$' | tail -n 1)
+  rm -f "$out"
+  return "$rc"
+}
+
+# The cores that went on, and the ones that did not with the reason, filled by
+# install_engines. core_ok <engine>: it is in the first list.
+core_ok() { [[ " ${INSTALLED_ENGINES[*]} " == *" $1 "* ]]; }
+
+# cores_summary: the lines the end of the install prints about the cores, one
+# per failed core with the command that puts it on later.
+cores_summary() {
+  local i
+  printf '  Cores        %s\n' "${INSTALLED_ENGINES[*]:-no cores installed, add them from the node page}"
+  for i in "${!FAILED_ENGINES[@]}"; do
+    printf '  FAILED       %s: %s\n' "${FAILED_ENGINES[$i]}" "${FAILED_REASONS[$i]}"
+    printf '               install later: sudo bash %s/apps/node/scripts/%s --restart-agent\n' \
+      "$ICESLAB_NODE_DIR" "$(bootstrap_of "${FAILED_ENGINES[$i]}")"
+  done
+}
+
+# install_engines <scripts dir>: the bootstrap of every core in ENGINES, in
+# order. Each installs its core and writes its own block of the env (see
+# lib/node-env.sh there), so nothing about a core is repeated in this file.
+#
+# A core that fails does not stop the install: the others, the agent and its
+# unit still go on, the node reports what it runs, and the end of the install
+# names the failed core, why, and how to add it later (E32). Its exit code is
+# the install's, non-zero, but the node is up.
+#
+# A checkout from before that (no lib/node-env.sh) has bootstraps that only
+# install: it gets the first core alone, wired by legacy_primary_env below, and
+# a warning that says what fixes it.
+install_engines() {
+  local dir="$1" e
+  INSTALLED_ENGINES=()
+  FAILED_ENGINES=()
+  FAILED_REASONS=()
+  BOOTSTRAP_LAST=""
+  if [[ ${#ENGINES[@]} -eq 0 ]]; then
+    log "No core named: the agent alone, its cores come from the node page"
+    return 0
+  fi
+  if [[ ! -f "$dir/lib/node-env.sh" ]]; then
+    warn "the checkout at $ICESLAB_NODE_DIR ($ICESLAB_NODE_REF) predates --engines: its bootstraps do not wire their core into the agent"
+    warn "installing only one core, ${ENGINES[0]}, wired by this installer"
+    if [[ ${#ENGINES[@]} -gt 1 ]]; then
+      warn "NOT installed: ${ENGINES[*]:1}"
+    fi
+    warn "to fix: rerun this installer with ICESLAB_NODE_REF=main, or on this node"
+    warn "  git -C $ICESLAB_NODE_DIR fetch --depth 1 origin main && git -C $ICESLAB_NODE_DIR reset --hard FETCH_HEAD"
+    warn "  and then for each missing core: sudo bash $dir/bootstrap-<core>.sh --restart-agent"
+    warn "  (rebuilding the agent from that checkout by hand needs Go: this installer put it in /usr/local/go;"
+    warn "  a node where 'go' is missing gets it back by rerunning this installer,"
+    warn "  or by unpacking go${GO_VERSION:-${GO_PINNED_VERSION:-1.27.3}} there and linking /usr/local/go/bin/go into /usr/local/bin)"
+    LEGACY_CHECKOUT=1
+    if run_bootstrap "${ENGINES[0]}" "$dir"; then
+      legacy_primary_env
+      INSTALLED_ENGINES+=("${ENGINES[0]}")
+    else
+      warn "core ${ENGINES[0]} failed: ${BOOTSTRAP_LAST:-no output}"
+      FAILED_ENGINES+=("${ENGINES[0]}")
+      FAILED_REASONS+=("${BOOTSTRAP_LAST:-no output}")
+    fi
+    return 0
+  fi
+  for e in "${ENGINES[@]}"; do
+    log "Core $e: $(bootstrap_of "$e")"
+    if run_bootstrap "$e" "$dir"; then
+      INSTALLED_ENGINES+=("$e")
+    else
+      warn "core $e failed: ${BOOTSTRAP_LAST:-no output}; the install goes on without it"
+      FAILED_ENGINES+=("$e")
+      FAILED_REASONS+=("${BOOTSTRAP_LAST:-no output}")
+    fi
+  done
+}
+
+# legacy_primary_env: what this installer wrote for the one core an old
+# checkout installs, before the bootstraps wrote it themselves. For an old
+# checkout ONLY (install_engines); delete once no supported release lacks
+# lib/node-env.sh. Keyed by --protocol when given (shadowsocks has its own
+# config), else by that core.
+legacy_primary_env() {
+  case "${PROTOCOL:-${ENGINES[0]}}" in
+    hysteria)
+      {
+        echo "HYSTERIA_BINARY=/usr/local/bin/hysteria"
+        echo "HYSTERIA_CONFIG=/etc/hysteria/config.yaml"
+        echo "HYSTERIA_AUTH_PORT=9000"
+        echo "HYSTERIA_STATS_LISTEN=127.0.0.1:9999"
+        echo "HYSTERIA_STATS_SECRET=$(openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+        # The unit exists only where the ACME branch below writes it.
+        if [[ -n "$HY_DOMAIN" && -n "$HY_EMAIL" ]]; then echo "HYSTERIA_SERVICE_UNIT=hysteria"; fi
+      } >>"$ENV_FILE" ;;
+    xray)
+      printf 'XRAY_BINARY=/usr/local/bin/xray\nXRAY_CONFIG=/usr/local/etc/xray/config.json\n' >>"$ENV_FILE" ;;
+    shadowsocks)
+      printf 'XRAY_BINARY=/usr/local/bin/xray\nSHADOWSOCKS_CONFIG=/etc/xray/shadowsocks.json\n' >>"$ENV_FILE" ;;
+    naive)
+      printf 'CADDY_NAIVE_BIN=/usr/local/bin/caddy-naive\nNAIVE_CONFIG=/etc/caddy/Caddyfile\n' >>"$ENV_FILE" ;;
+    mtproto)
+      printf 'MTG_BINARY=/usr/local/bin/mtg\nMTG_CONFIG=/etc/mtg/config.toml\n' >>"$ENV_FILE" ;;
+    mieru)
+      printf 'MITA_BINARY=/usr/local/bin/mita\nMITA_CONFIG=/etc/mita/server.json\n' >>"$ENV_FILE" ;;
+    singbox|tuic|anytls|shadowtls)
+      printf 'SINGBOX_BINARY=/usr/local/bin/sing-box\nSINGBOX_CERT=/etc/sing-box/cert.pem\nSINGBOX_KEY=/etc/sing-box/key.pem\n' >>"$ENV_FILE" ;;
+    amneziawg) ;; # the agent finds awg on its own
+  esac
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    # The older spelling of a core: adds the one this protocol runs on.
     --protocol)      PROTOCOL="$2"; shift 2 ;;
-    --payload)       PAYLOAD=$(resolve_payload "$2"); shift 2 ;;
+    --payload)     PAYLOAD=$(resolve_payload "$2"); shift 2 ;;
     --payload-file)  PAYLOAD=$(resolve_payload "@$2"); shift 2 ;;
     --panel-url)     PANEL_URL="${2%/}"; shift 2 ;;
     # --bootstrap exposes the token in /proc/cmdline; prefer --bootstrap-file
@@ -444,7 +969,8 @@ while [[ $# -gt 0 ]]; do
     --bootstrap)         BOOTSTRAP_TOKEN="$2"; shift 2 ;;
     --bootstrap-file)    BOOTSTRAP_TOKEN=$(resolve_bootstrap "$2"); shift 2 ;;
     --port)          NODE_PORT="$2"; shift 2 ;;
-    # Hysteria 2: auto-configure server (config.yaml + systemd unit)
+    # Hysteria 2: the ACME name and e-mail for the agent's env (E34: nothing
+    # is configured or started here any more).
     --hysteria-domain)         HY_DOMAIN="$2"; shift 2 ;;
     --hysteria-email)          HY_EMAIL="$2"; shift 2 ;;
     --hysteria-masquerade-url) HY_MASQUERADE_URL="$2"; shift 2 ;;
@@ -467,12 +993,20 @@ while [[ $# -gt 0 ]]; do
     # "overwrite? [y/N]" prompt; non-interactive runs (no tty) abort.
     --reset)         RESET=1; shift ;;
     --uninstall)     UNINSTALL=1; shift ;;
+    # With --uninstall: leave the cores on the machine (the behaviour before
+    # E41), for an operator who keeps them themselves.
+    --keep-cores)    KEEP_CORES=1; shift ;;
     --panel-ip)      PANEL_IP="$2"; shift 2 ;;
     # Zashchita (hardening): see the HARDEN_UFW/FAIL2BAN block above.
     --harden-ufw)         HARDEN_UFW=1; shift ;;
     --fail2ban)           FAIL2BAN=1; shift ;;
     --realistic-fallback) REALISTIC_FALLBACK=1; shift ;;
     --ssh-allowlist)      SSH_ALLOWLIST="$2"; shift 2 ;;
+    # The cores this node gets, comma-separated, in any order:
+    # xray,singbox,hysteria,amneziawg,mtproto,mieru,naive. See resolve_engines.
+    --engines)            ENGINES_ARG="$2"; ENGINES_GIVEN=1; shift 2 ;;
+    # The old spelling of adding singbox, still accepted.
+    --with-singbox)       WITH_SINGBOX=1; shift ;;
     -h|--help)
       grep '^#' "$0" | sed 's/^# \?//'
       exit 0
@@ -485,15 +1019,15 @@ done
 # Run BEFORE bootstrap-token redemption, otherwise `--uninstall` would
 # pointlessly consume a one-shot bootstrap token.
 if [[ $UNINSTALL -eq 1 ]]; then
-  if [[ -f /etc/iceslab-node/env || -x /usr/local/bin/iceslab-node ]]; then
-    log "Uninstalling previous iceslab-node"
-    do_uninstall
-    ok "Uninstall complete. Rerun install-iceslab-node.sh to set up a fresh agent."
-  else
-    log "Nothing to uninstall: no prior iceslab-node found."
-  fi
+  # Not gated on the agent any more: a machine an older --uninstall left with
+  # its cores has no agent and still is not clean (E41).
+  log "Uninstalling iceslab-node"
+  uninstall_all
+  ok "Uninstall complete. Rerun install-iceslab-node.sh to set up a fresh agent."
   exit 0
 fi
+
+check_hysteria_flags
 
 # If both --panel-url and --bootstrap given, redeem the bootstrap token to
 # fetch the full payload from panel over HTTP. This is the recommended flow:
@@ -525,6 +1059,7 @@ if [[ -n "$BOOTSTRAP_TOKEN" && -n "$PANEL_URL" ]]; then
     200) PAYLOAD=$(tr -d '\n\r \t' < "$TMP_PAYLOAD"); rm -f "$TMP_PAYLOAD" ;;
     404) rm -f "$TMP_PAYLOAD"; fail "Bootstrap token not found at $PANEL_URL: typo or expired+purged" ;;
     410) rm -f "$TMP_PAYLOAD"; fail "Bootstrap token already consumed or expired: issue a fresh one in the panel UI" ;;
+    409) fail "The panel refused this node's core versions: $(cat "$TMP_PAYLOAD"; rm -f "$TMP_PAYLOAD"). The token is still valid." ;;
     000) rm -f "$TMP_PAYLOAD"; fail "Cannot reach panel at $PANEL_URL: check the URL, TLS cert, firewall" ;;
     *)   rm -f "$TMP_PAYLOAD"; fail "Unexpected HTTP $HTTP_CODE from panel: see panel logs" ;;
   esac
@@ -532,38 +1067,6 @@ if [[ -n "$BOOTSTRAP_TOKEN" && -n "$PANEL_URL" ]]; then
 elif [[ -n "$BOOTSTRAP_TOKEN" || -n "$PANEL_URL" ]]; then
   fail "--panel-url and --bootstrap must be passed TOGETHER (got only one)"
 fi
-
-prompt_protocol() {
-  cat <<'EOF'
-
-Pick a protocol for this node (one protocol per VPS is the recommended
-pattern: resource isolation, simpler firewall):
-
-  1) Xray          VLESS+REALITY+Vision (TCP/443, raw/xhttp/ws/grpc transports)
-  2) Hysteria 2    UDP/443, QUIC, Brutal CC, best throughput on lossy links
-  3) AmneziaWG     DPI-resistant WireGuard fork (needs kernel module + DKMS)
-  4) NaiveProxy    Caddy fork with klzgrad/forwardproxy@naive (≥2 GB RAM build)
-  5) Shadowsocks   SS2022 multi-user via xray-core (TCP+UDP/443, no separate bin)
-  6) MTProto       Telegram-only proxy via 9seconds/mtg (Fake-TLS over TCP/443)
-  7) Mieru         Stealth proxy via enfein/mieru (mita server, TCP+UDP)
-
-EOF
-  local choice
-  while true; do
-    read -rp "Select [1-7]: " choice </dev/tty || fail "no /dev/tty; pass --protocol explicitly"
-    case "$choice" in
-      1) PROTOCOL=xray;        break ;;
-      2) PROTOCOL=hysteria;    break ;;
-      3) PROTOCOL=amneziawg;   break ;;
-      4) PROTOCOL=naive;       break ;;
-      5) PROTOCOL=shadowsocks; break ;;
-      6) PROTOCOL=mtproto;     break ;;
-      7) PROTOCOL=mieru;       break ;;
-      *) echo "  → invalid choice '$choice'; enter 1-7." ;;
-    esac
-  done
-  log "Selected protocol: $PROTOCOL"
-}
 
 prompt_payload() {
   cat <<'EOF'
@@ -638,17 +1141,14 @@ if [[ $EXISTING_INSTALL -eq 1 ]]; then
   fi
 fi
 
+# The cores come from --engines; --protocol (the older spelling) is optional
+# and adds its core. Nothing named at all: the agent alone (25.09), no menu.
 case "$PROTOCOL" in
-  hysteria|xray|amneziawg|naive|shadowsocks|mtproto|mieru) ;;
-  "")
-    if [[ -e /dev/tty ]]; then
-      prompt_protocol
-    else
-      fail "Pass --protocol hysteria|xray|amneziawg|naive|shadowsocks|mtproto|mieru (no /dev/tty for interactive menu)"
-    fi
-    ;;
-  *)  fail "Unknown protocol: $PROTOCOL (valid: hysteria|xray|amneziawg|naive|shadowsocks|mtproto|mieru)" ;;
+  ""|hysteria|xray|amneziawg|naive|shadowsocks|mtproto|mieru|tuic|anytls|shadowtls) ;;
+  *)  fail "Unknown protocol: $PROTOCOL (valid: hysteria|xray|amneziawg|naive|shadowsocks|mtproto|mieru|tuic|anytls|shadowtls)" ;;
 esac
+resolve_engines
+LEGACY_CHECKOUT=0
 
 step "Prerequisites"
 . /etc/os-release
@@ -656,7 +1156,7 @@ case "${ID:-}" in
   ubuntu|debian) ;;
   *) fail "Only Ubuntu/Debian supported here" ;;
 esac
-ok "$PRETTY_NAME · protocol=$PROTOCOL"
+ok "$PRETTY_NAME · cores: ${ENGINES[*]:-none, the agent alone}"
 
 # RAM / swap check, same insurance as install-iceslab.sh. Go build itself is
 # light, but the protocol bootstrap scripts (xcaddy compile for Naive, DKMS
@@ -690,6 +1190,31 @@ if [[ "$TOTAL_RAM_MB" -lt 1500 && "$CURRENT_SWAP_MB" -lt 500 ]]; then
   fi
 fi
 
+# ───── network tuning (QUIC buffers + BBR) ─────
+# Hysteria2 and TUIC ride QUIC over UDP; the distro-default net.core.rmem_max
+# (~208 KiB) caps quic-go's receive buffer and throttles throughput on high-BDP
+# (fast + distant) links, so cross-continent nodes feel slow despite headroom.
+# Raise the UDP socket buffers and switch qdisc/congestion control to fq + BBR
+# (also helps the TCP/REALITY paths). Idempotent drop-in, reboot-persistent;
+# every step guarded so a built-in-BBR kernel or a headless box never aborts.
+SYSCTL_DROPIN=/etc/sysctl.d/99-iceslab.conf
+log "Tuning kernel network buffers + BBR (drop-in $SYSCTL_DROPIN)"
+cat > "$SYSCTL_DROPIN" <<'EOF'
+# Iceslab node network tuning. Managed by install-iceslab-node.sh.
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+EOF
+sysctl -p "$SYSCTL_DROPIN" >/dev/null 2>&1 || true
+# default_qdisc only affects qdiscs created after this point (a reboot). Swap the
+# live default-route interface to fq now so BBR is active without a reboot.
+_ICE_IFACE="$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')"
+if [[ -n "$_ICE_IFACE" ]]; then
+  tc qdisc replace dev "$_ICE_IFACE" root fq >/dev/null 2>&1 || true
+fi
+ok "network tuning applied (rmem/wmem 16 MiB, fq + BBR)"
+
 # ───── 2a. OS upgrade ─────
 # Pull pending security + package updates before laying down node-agent.
 # Opt-in: dist-upgrade is intrusive on alpha (reboots kernel, restarts sshd).
@@ -719,24 +1244,47 @@ log "Installing apt prereqs"
 "${APT_ENV[@]}" apt-get "${APT_OPTS[@]}" install -y git curl ca-certificates ufw unzip
 
 # ───── 3. Go ─────
+# The agent's toolchain, the same as `toolchain` in apps/node/go.mod and as
+# CI, release.yml and the agent's Dockerfile; bootstrap_checks_test.go holds
+# all of them to go.mod. A Go older than this would only download it again on
+# the first `go build` (GOTOOLCHAIN=auto), from proxy.golang.org, which a node
+# behind a filtered network may not reach; so the installer puts this one on.
+#
+# The archive is checked against the sha256 go.dev publishes for it (the
+# "sha256" of https://go.dev/dl/?mode=json&include=all). Another version
+# comes only with its sum: GO_VERSION and GO_SHA256 together, or neither.
+GO_PINNED_VERSION=1.27.3
+declare -A GO_PINNED_SHA256=(
+  [amd64]=65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40
+  [arm64]=a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49
+)
+if [[ -n "${GO_VERSION:-}" && -z "${GO_SHA256:-}" ]] || [[ -z "${GO_VERSION:-}" && -n "${GO_SHA256:-}" ]]; then
+  fail "GO_VERSION and GO_SHA256 go together: a Go without its checksum is not installed"
+fi
+GO_VERSION=${GO_VERSION:-$GO_PINNED_VERSION}
 NEED_GO=true
 if command -v go >/dev/null; then
   CUR=$(go version | awk '{print $3}' | sed 's/^go//')
-  if [[ "$(printf '%s\n' "1.22" "$CUR" | sort -V | head -1)" == "1.22" ]]; then
+  if [[ "$(printf '%s\n' "$GO_VERSION" "$CUR" | sort -V | head -1)" == "$GO_VERSION" ]]; then
     NEED_GO=false
   fi
 fi
 if $NEED_GO; then
-  GO_VERSION=${GO_VERSION:-1.23.4}
   ARCH=$(dpkg --print-architecture)
   case "$ARCH" in
     amd64) GO_ARCH=amd64 ;;
     arm64) GO_ARCH=arm64 ;;
     *) fail "Unsupported arch: $ARCH" ;;
   esac
+  GO_WANT_SHA=${GO_SHA256:-${GO_PINNED_SHA256[$GO_ARCH]}}
   log "Installing Go $GO_VERSION"
   TMPDL=$(mktemp -d)
   curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" -o "${TMPDL}/go.tar.gz"
+  GO_GOT_SHA=$(sha256sum "${TMPDL}/go.tar.gz" | awk '{print $1}')
+  if [[ "$GO_GOT_SHA" != "$GO_WANT_SHA" ]]; then
+    rm -rf "$TMPDL"
+    fail "Go ${GO_VERSION} archive checksum mismatch: got ${GO_GOT_SHA}, expected ${GO_WANT_SHA}"
+  fi
   rm -rf /usr/local/go
   tar -C /usr/local -xzf "${TMPDL}/go.tar.gz"
   rm -rf "$TMPDL"
@@ -779,111 +1327,25 @@ fi
 
 step "Build node-agent (Go, static)"
 cd "$ICESLAB_NODE_DIR/apps/node"
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /usr/local/bin/iceslab-node .
+# The version the agent reports (A-202): the release tag when the checkout is
+# one, else the short commit. Without -X it said "dev" on every node, and an
+# SSH update is this same rebuild. A shallow fetch of a tag by name leaves no
+# local tag for `git describe`, so a ref that is a release tag counts as well;
+# the shape check keeps anything else out of -ldflags.
+AGENT_VERSION=$(git -C "$ICESLAB_NODE_DIR" describe --tags --exact-match HEAD 2>/dev/null || true)
+if [[ -z "$AGENT_VERSION" && "$ICESLAB_NODE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+  AGENT_VERSION=$ICESLAB_NODE_REF
+fi
+if [[ ! "$AGENT_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+  AGENT_VERSION=$(git -C "$ICESLAB_NODE_DIR" rev-parse --short=7 HEAD 2>/dev/null || echo dev)
+fi
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${AGENT_VERSION}" -o /usr/local/bin/iceslab-node .
 chmod +x /usr/local/bin/iceslab-node
-ok "built /usr/local/bin/iceslab-node ($(stat -c %s /usr/local/bin/iceslab-node) bytes)"
+ok "built /usr/local/bin/iceslab-node ${AGENT_VERSION} ($(stat -c %s /usr/local/bin/iceslab-node) bytes)"
 
-step "Protocol bootstrap (${PROTOCOL})"
-case "$PROTOCOL" in
-  hysteria)
-    if ! command -v hysteria >/dev/null; then
-      log "Installing hysteria via pinned apernet/hysteria@$HYSTERIA_INSTALLER_REF"
-      HY_TMP=$(mktemp)
-      pinned_fetch \
-        "https://raw.githubusercontent.com/apernet/hysteria/${HYSTERIA_INSTALLER_REF}/scripts/install_server.sh" \
-        "$HY_TMP" \
-        "$HYSTERIA_INSTALLER_SHA"
-      if [[ -n "$HYSTERIA_VERSION" ]]; then
-        bash "$HY_TMP" --version "$HYSTERIA_VERSION"
-      else
-        bash "$HY_TMP"
-      fi
-      rm -f "$HY_TMP"
-    else
-      log "hysteria already present: $(hysteria version | head -1)"
-    fi
-    PROTO_BINARY=$(command -v hysteria)
-    PROTO_CONFIG=/etc/hysteria/config.yaml
-    ;;
-  xray)
-    if ! command -v xray >/dev/null; then
-      log "Installing xray via pinned XTLS/Xray-install@$XRAY_INSTALLER_REF"
-      XR_TMP=$(mktemp)
-      pinned_fetch \
-        "https://raw.githubusercontent.com/XTLS/Xray-install/${XRAY_INSTALLER_REF}/install-release.sh" \
-        "$XR_TMP" \
-        "$XRAY_INSTALLER_SHA"
-      # XTLS/Xray-install's install-release.sh takes the operation as its
-      # first positional arg ('install', 'install-geodata', 'remove', etc).
-      # An earlier copy of this line had `@ install`; the stray `@` made
-      # the installer print "unknown option -- -" and abort. Pass the
-      # operation directly.
-      bash "$XR_TMP" install
-      rm -f "$XR_TMP"
-    else
-      log "xray already present: $(xray version | head -1)"
-    fi
-    # XTLS installer creates its own xray.service that conflicts with our
-    # node-agent's subprocess management. Disable it: iceslab-node owns xray.
-    systemctl stop xray.service  >/dev/null 2>&1 || true
-    systemctl disable xray.service >/dev/null 2>&1 || true
-    log "XTLS xray.service disabled; iceslab-node manages xray directly"
-    PROTO_BINARY=$(command -v xray)
-    PROTO_CONFIG=/usr/local/etc/xray/config.json
-    ;;
-  amneziawg)
-    log "Chaining bootstrap-amneziawg.sh"
-    bash "$ICESLAB_NODE_DIR/apps/node/scripts/bootstrap-amneziawg.sh"
-    PROTO_BINARY=""
-    PROTO_CONFIG=""
-    ;;
-  naive)
-    log "Chaining bootstrap-naive.sh"
-    bash "$ICESLAB_NODE_DIR/apps/node/scripts/bootstrap-naive.sh"
-    PROTO_BINARY=/usr/local/bin/caddy-naive
-    PROTO_CONFIG=/etc/caddy/Caddyfile
-    ;;
-  shadowsocks)
-    # SS2022 multi-user runs inside xray-core. No separate binary.
-    # Reuse the xray install path; the SS adapter on the node-agent shells out
-    # to its own xray-api inbound on 127.0.0.1:8081 (one above the VLESS
-    # adapter's :8080 to avoid collision when both adapters live on one node).
-    if ! command -v xray >/dev/null; then
-      log "Installing xray (SS2022 runs inside xray-core) via pinned XTLS/Xray-install@$XRAY_INSTALLER_REF"
-      XR_TMP=$(mktemp)
-      pinned_fetch \
-        "https://raw.githubusercontent.com/XTLS/Xray-install/${XRAY_INSTALLER_REF}/install-release.sh" \
-        "$XR_TMP" \
-        "$XRAY_INSTALLER_SHA"
-      # XTLS/Xray-install's install-release.sh takes the operation as its
-      # first positional arg ('install', 'install-geodata', 'remove', etc).
-      # An earlier copy of this line had `@ install`; the stray `@` made
-      # the installer print "unknown option -- -" and abort. Pass the
-      # operation directly.
-      bash "$XR_TMP" install
-      rm -f "$XR_TMP"
-    else
-      log "xray already present: $(xray version | head -1)"
-    fi
-    systemctl stop xray.service  >/dev/null 2>&1 || true
-    systemctl disable xray.service >/dev/null 2>&1 || true
-    log "XTLS xray.service disabled; iceslab-node manages xray directly"
-    PROTO_BINARY=$(command -v xray)
-    PROTO_CONFIG=/etc/xray/shadowsocks.json
-    ;;
-  mtproto)
-    log "Chaining bootstrap-mtg.sh"
-    bash "$ICESLAB_NODE_DIR/apps/node/scripts/bootstrap-mtg.sh"
-    PROTO_BINARY=/usr/local/bin/mtg
-    PROTO_CONFIG=/etc/mtg/config.toml
-    ;;
-  mieru)
-    log "Chaining bootstrap-mieru.sh"
-    bash "$ICESLAB_NODE_DIR/apps/node/scripts/bootstrap-mieru.sh"
-    PROTO_BINARY=/usr/local/bin/mita
-    PROTO_CONFIG=/etc/mita/server.json
-    ;;
-esac
+# The core versions the panel chose for this node, as defaults for the
+# bootstrap scripts below; an explicit env pair still wins.
+apply_core_versions_from_payload /usr/local/bin/iceslab-node
 
 step "Environment file (/etc/iceslab-node/env)"
 ENV_DIR=/etc/iceslab-node
@@ -893,9 +1355,14 @@ mkdir -p "$ENV_DIR"
 # explicit ReadWritePaths. ReadWritePaths can't create directories, only
 # permit writes inside existing ones, so we pre-create every per-protocol
 # config dir here, even if the protocol isn't installed on this node.
-mkdir -p /etc/xray /etc/hysteria /etc/amnezia/amneziawg /etc/caddy /etc/mtg /etc/mita
+mkdir -p /etc/xray /etc/hysteria /etc/amnezia/amneziawg /etc/caddy /etc/mtg /etc/mita /etc/sing-box
 ENV_FILE="$ENV_DIR/env"
 
+# The file is written BEFORE the cores go on: every bootstrap writes its own
+# block into it, and a bootstrap that finds no env file takes the machine for
+# one without an agent and writes nothing. What is written here is only what
+# belongs to this install: the payload, the agent's address, and the flags.
+#
 # Honour --payload only if the env file doesn't exist OR the user passed one.
 if [[ -n "$PAYLOAD" || ! -f "$ENV_FILE" ]]; then
   if [[ -z "$PAYLOAD" ]]; then
@@ -905,6 +1372,14 @@ if [[ -n "$PAYLOAD" || ! -f "$ENV_FILE" ]]; then
       fail "First-time install needs --payload <base64-blob> from panel (no /dev/tty for interactive prompt)"
     fi
   fi
+  # A new payload is a new identity. The agent keeps its mTLS pair on disk
+  # (tls/: node.crt, node.key, their .prev, pending.json) and prefers it to
+  # NODE_PAYLOAD at start whenever it chains to the node's CA, so a pair left
+  # from an earlier install against the same panel would override the payload
+  # written here (A-124). --reset, the wipe prompt and --uninstall already
+  # remove all of /etc/iceslab-node; this covers the install that finds no env
+  # file and no binary but an old tls/ beside them.
+  rm -rf "$ENV_DIR/tls"
   log "Writing $ENV_FILE"
   cat > "$ENV_FILE" <<EOF
 NODE_PAYLOAD=${PAYLOAD}
@@ -914,113 +1389,20 @@ EOF
   # Zashchita (hardening): record realistic-fallback intent for the agent.
   # The agent reads REALISTIC_FALLBACK when generating the REALITY/Caddy
   # fallback so an active probe hits a real-looking site instead of a bare
-  # reset. The flag is recorded here; the protocol-specific fallback wiring is
-  # the agent's job (it already owns config generation). Default 0 = off.
+  # reset. Default 0 = off.
   if [[ "$REALISTIC_FALLBACK" == "1" ]]; then
     echo "REALISTIC_FALLBACK=1" >> "$ENV_FILE"
   fi
-  case "$PROTOCOL" in
-    hysteria)
-      cat >> "$ENV_FILE" <<EOF
-HYSTERIA_BINARY=${PROTO_BINARY}
-HYSTERIA_CONFIG=${PROTO_CONFIG}
-HYSTERIA_AUTH_HOST=127.0.0.1
-HYSTERIA_AUTH_PORT=9000
-EOF
-      # Pass domain + email through to the agent so subsequent ApplyInbound
-      # pushes can rewrite the Hysteria config without losing identity.
-      # Without these, the agent's hysteria adapter falls back to defaults
-      # ("your.domain.net") on the next config write; caught live on the
-      # first ice-hys2-test install.
-      if [[ -n "$HY_DOMAIN" ]]; then
-        echo "HYSTERIA_HOSTNAME=${HY_DOMAIN}" >> "$ENV_FILE"
-      fi
-      if [[ -n "$HY_EMAIL" ]]; then
-        echo "HYSTERIA_ACME_EMAIL=${HY_EMAIL}" >> "$ENV_FILE"
-      fi
-      # Tell the agent we're delegating hysteria's lifecycle to systemd
-      # (the install just wrote /etc/systemd/system/hysteria.service).
-      # Without this, the agent's adapter assumes "spawn-mode" and tries
-      # to fork its own hysteria process, which then fights the systemd-
-      # managed copy for :443/udp and dies with "address already in use".
-      echo "HYSTERIA_SERVICE_UNIT=hysteria" >> "$ENV_FILE"
-      # Traffic API endpoint. Without this hysteria-server doesn't expose
-      # per-user uplink/downlink and the panel UI is stuck on "0 B today" for
-      # every Hysteria node even under multi-MiB load. Generate a random
-      # secret here so adapter (poller) and hysteria-server (validator) share
-      # the same value; bind loopback-only so the endpoint is unreachable
-      # from outside.
-      HYSTERIA_STATS_SECRET=$(openssl rand -hex 24 2>/dev/null || head -c 32 /dev/urandom | base64 | tr -d '=+/' | head -c 48)
-      {
-        echo "HYSTERIA_STATS_LISTEN=127.0.0.1:9999"
-        echo "HYSTERIA_STATS_SECRET=${HYSTERIA_STATS_SECRET}"
-      } >> "$ENV_FILE"
-      ;;
-    xray)
-      cat >> "$ENV_FILE" <<EOF
-XRAY_BINARY=${PROTO_BINARY}
-XRAY_CONFIG=${PROTO_CONFIG}
-EOF
-      if [[ -n "$XR_PRIVATE_KEY" && -n "$XR_SHORT_IDS" ]]; then
-        cat >> "$ENV_FILE" <<EOF
-XRAY_REALITY_PRIVATE_KEY=${XR_PRIVATE_KEY}
-XRAY_REALITY_SHORT_IDS=${XR_SHORT_IDS}
-XRAY_REALITY_SERVER_NAMES=${XR_SERVER_NAMES}
-XRAY_REALITY_DEST=${XR_DEST}
-XRAY_PORT=${XR_PORT}
-EOF
-        log "Xray REALITY env populated (port=${XR_PORT}, sni=${XR_SERVER_NAMES})"
-      else
-        cat >> "$ENV_FILE" <<EOF
-# Fill in once you create an Xray inbound in the panel:
-# XRAY_REALITY_PRIVATE_KEY=
-# XRAY_REALITY_SHORT_IDS=
-# XRAY_REALITY_SERVER_NAMES=
-# XRAY_REALITY_DEST=www.cloudflare.com:443
-# XRAY_PORT=443
-EOF
-      fi
-      ;;
-    naive)
-      cat >> "$ENV_FILE" <<EOF
-NAIVE_BINARY=${PROTO_BINARY}
-NAIVE_CONFIG=${PROTO_CONFIG}
-EOF
-      ;;
-    shadowsocks)
-      # SS2022 multi-user is driven by xray-core; the SS adapter spawns its own
-      # api-inbound at :8081 separate from the VLESS adapter at :8080.
-      cat >> "$ENV_FILE" <<EOF
-XRAY_BINARY=${PROTO_BINARY}
-SHADOWSOCKS_CONFIG=${PROTO_CONFIG}
-# Cipher (default 2022-blake3-aes-256-gcm). Override only if you have a
-# legacy-client compatibility need.
-# SHADOWSOCKS_METHOD=2022-blake3-aes-256-gcm
-EOF
-      ;;
-    mtproto)
-      cat >> "$ENV_FILE" <<EOF
-MTG_BINARY=${PROTO_BINARY}
-MTG_CONFIG=${PROTO_CONFIG}
-MTG_PORT=443
-MTG_STATS_PORT=3129
-# Fake-TLS masquerade domain: must be a real, popular HTTPS host. Filled
-# in via panel UI when you create the MTProto inbound; safe default below.
-# MTG_DOMAIN=www.cloudflare.com
-EOF
-      ;;
-    mieru)
-      cat >> "$ENV_FILE" <<EOF
-MITA_BINARY=${PROTO_BINARY}
-MITA_CONFIG=${PROTO_CONFIG}
-EOF
-      ;;
-  esac
+  core_flags_env
   chmod 600 "$ENV_FILE"
 else
   log "$ENV_FILE exists; keeping current payload (pass --payload to overwrite)"
 fi
 
+step "Cores (${ENGINES[*]:-none})"
+# bootstrap-hysteria.sh sets up the port-hopping redirect from this.
+export HYSTERIA_PORT_RANGE="$HY_PORT_RANGE"
+install_engines "$ICESLAB_NODE_DIR/apps/node/scripts"
 step "Firewall (ufw)"
 # Allow SSH FIRST so enabling ufw can't lock us out, then per-protocol ports,
 # then flip defaults to deny + enable. Skip with SKIP_FIREWALL=1.
@@ -1085,7 +1467,12 @@ if [[ "${SKIP_FIREWALL:-0}" != "1" ]]; then
     warn "  ufw delete allow ${NODE_PORT}/tcp; ufw allow from <panel-ip> to any port ${NODE_PORT} proto tcp"
     ufw allow "${NODE_PORT}/tcp"           >/dev/null 2>&1 || true
   fi
-  case "$PROTOCOL" in
+  # Every core's ports (AmneziaWG above all: without the FORWARD policy flip
+  # below its clients connect and no packet gets through), and those of
+  # --protocol where an older command gave one: shadowsocks also wants 443/udp,
+  # which its core, xray, does not open.
+  for _FW in $PROTOCOL "${ENGINES[@]}"; do
+  case "$_FW" in
     hysteria)
       ufw allow 443/udp                  >/dev/null 2>&1 || true
       ufw allow 80/tcp                   >/dev/null 2>&1 || true  # ACME HTTP-01 (one-time)
@@ -1134,6 +1521,7 @@ if [[ "${SKIP_FIREWALL:-0}" != "1" ]]; then
       ufw allow 443/udp                  >/dev/null 2>&1 || true
       ;;
   esac
+  done
   ufw default deny incoming  >/dev/null
   ufw default allow outgoing >/dev/null
   ufw --force enable         >/dev/null
@@ -1228,8 +1616,16 @@ ProtectHome=true
 # ProtectSystem=strict forbids /run writes by default. /run/xtables.lock
 # matters too, iptables uses it from awg-quick PostUp.
 # /etc/iptables/ for netfilter-persistent users (rules.v4 rewrites).
+# /etc/ufw is where ufw persists user.rules/user6.rules. Without it the agent's
+# firewall.AllowFrom() fails with "/etc/ufw/user.rules is not writable" and the
+# allow-from-entry rule for a cascade link-in (port 24000+i) is silently
+# dropped, so the entry node can't reach the exit and it shows dead in the
+# observatory/balancer. Invisible on a single-node install (ports already open).
 # Caught live on a production node after fresh install.
-ReadWritePaths=-/var/log -/etc/iceslab-node -/etc/hysteria -/etc/xray -/usr/local/etc/xray -/etc/amnezia/amneziawg -/etc/caddy -/etc/mtg -/etc/mita -/var/lib/mita -/run -/etc/iptables
+# /etc/sing-box: the sing-box adapters write their configs there (tuic,
+# anytls, shadowtls, and the xray-family, hy2 and ss engines); it was missing
+# from this list while every other core's directory was on it.
+ReadWritePaths=-/var/log -/etc/iceslab-node -/etc/hysteria -/etc/xray -/usr/local/etc/xray -/etc/amnezia/amneziawg -/etc/caddy -/etc/mtg -/etc/mita -/var/lib/mita -/etc/sing-box -/run -/etc/iptables -/etc/ufw
 PrivateTmp=true
 
 # Journald log limits; without these a node running for months can balloon
@@ -1260,109 +1656,33 @@ systemctl daemon-reload
 systemctl enable iceslab-node.service
 systemctl restart iceslab-node.service
 
-# ───── 9b. Hysteria server config (auto-configure when domain given) ─────
-# When admin passes --hysteria-domain + --hysteria-email, we lay down a full
-# Hysteria 2 server config and systemd unit. Without this, the admin would
-# have to SSH in and write /etc/hysteria/config.yaml by hand after running
-# install-iceslab-node.sh, a friction point caught during a VPS test.
-# Skipped silently if either flag is missing or if the protocol isn't
-# hysteria.
-if [[ "$PROTOCOL" == "hysteria" && -n "$HY_DOMAIN" && -n "$HY_EMAIL" ]]; then
-  HY_CONFIG=/etc/hysteria/config.yaml
-
-  # The official get.hy2.sh script that runs earlier in this installer
-  # writes a placeholder config.yaml with `your.domain.net` /
-  # `your@email.com` before we get here. The old "skip if file exists"
-  # behaviour kept that placeholder and silently ignored the admin's
-  # --hysteria-domain / --hysteria-email flags, so hysteria came up trying
-  # to obtain a cert for `your.domain.net` and crashlooped. Detect the
-  # placeholder and overwrite when we have real values to write; only skip
-  # when the existing config already mentions our domain (genuine
-  # admin-customized state).
-  SHOULD_WRITE_CFG=1
-  if [[ -f "$HY_CONFIG" ]]; then
-    if grep -q "${HY_DOMAIN}" "$HY_CONFIG"; then
-      SHOULD_WRITE_CFG=0
-      log "Hysteria config already mentions ${HY_DOMAIN}; keeping admin-customized state"
-    else
-      log "Hysteria config at $HY_CONFIG exists but doesn't reference ${HY_DOMAIN} (likely placeholder from get.hy2.sh); overwriting"
-    fi
-  fi
-  if [[ $SHOULD_WRITE_CFG -eq 1 ]]; then
-    log "Writing Hysteria 2 server config at $HY_CONFIG (domain=$HY_DOMAIN)"
-    {
-      cat <<EOF
-listen: :443
-
-acme:
-  domains:
-    - ${HY_DOMAIN}
-  email: ${HY_EMAIL}
-
-auth:
-  type: http
-  http:
-    url: http://127.0.0.1:9000/auth
-    insecure: true
-
-masquerade:
-  type: proxy
-  proxy:
-    url: ${HY_MASQUERADE_URL}
-    rewriteHost: true
-
-bandwidth:
-  up: 1 gbps
-  down: 1 gbps
-
-# Clients (Hiddify iOS, NekoBox, Streisand) often negotiate up=0 with
-# Brutal CC at session start, leading to "tunnel handshakes but tx=0,
-# websites don't load". Forcing BBR here removes the dependency on a sane
-# client-side bandwidth declaration. Clients that do emit valid
-# upmbps/downmbps via subscription URI still benefit from Brutal because
-# we re-render this section on ApplyInbound from the panel.
-ignoreClientBandwidth: true
-
-# Traffic stats endpoint. Bind loopback-only so it isn't reachable from
-# outside; the agent polls it from the same host with the matching secret
-# from /etc/iceslab-node/env (HYSTERIA_STATS_SECRET). Without this block,
-# the agent's GetStats returns zero counters and the panel UI shows
-# "0 B today" for every Hysteria node.
-trafficStats:
-  listen: 127.0.0.1:9999
-  secret: ${HYSTERIA_STATS_SECRET}
-EOF
-      if [[ -n "$HY_OBFS_PASSWORD" ]]; then
-        cat <<EOF
-
-obfs:
-  type: salamander
-  salamander:
-    password: ${HY_OBFS_PASSWORD}
-EOF
-      fi
-    } > "$HY_CONFIG"
-    chmod 600 "$HY_CONFIG"
-  fi
-
-  # Also disable get.hy2.sh's own systemd unit so its placeholder config
-  # never gets picked up by a parallel service. Our hysteria.service
-  # below owns the runtime.
-  systemctl disable --now hysteria-server.service 2>/dev/null || true
-  systemctl disable --now hysteria-server@.service 2>/dev/null || true
-
+# ───── 9b. Hysteria: nothing to start here ─────
+# E34, 25.09 on nl-01: this step used to write /etc/hysteria/config.yaml and
+# START hysteria on 443/udp before the panel had said anything. The panel did
+# not know that port was taken; its first push put an AmneziaWG host on
+# 443/udp, awg-quick failed with "Address already in use", and the node sat
+# DEGRADED. The config and its certificate (ACME with --hysteria-domain, the
+# panel's self-signed pair on an IP, E30a) are the agent's, on its first push;
+# --hysteria-domain / --hysteria-email only land in the env (core_flags_env).
+# The port-hopping redirect moved to bootstrap-hysteria.sh, which takes
+# --hysteria-port-range as HYSTERIA_PORT_RANGE, so a hysteria added to a node
+# later from the panel gets it too.
+if core_ok hysteria; then
+  # ⚠ Old checkout ONLY: its bootstrap-hysteria.sh installs the binary and
+  # nothing else, so the unit the agent restarts comes from here. Enabled, not
+  # started, and only once a config exists. Delete with legacy_primary_env.
   HY_UNIT=/etc/systemd/system/hysteria.service
-  if [[ ! -f "$HY_UNIT" ]]; then
-    log "Installing Hysteria 2 systemd unit at $HY_UNIT"
+  if [[ "$LEGACY_CHECKOUT" == 1 && ! -f "$HY_UNIT" ]]; then
     cat > "$HY_UNIT" <<EOF
 [Unit]
-Description=Hysteria 2 server
+Description=Hysteria 2 server (run by iceslab-node)
 After=network-online.target iceslab-node.service
-Wants=network-online.target iceslab-node.service
+Wants=network-online.target
+ConditionPathExists=/etc/hysteria/config.yaml
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/hysteria server -c ${HY_CONFIG}
+ExecStart=/usr/local/bin/hysteria server -c /etc/hysteria/config.yaml
 Restart=always
 RestartSec=5
 LimitNOFILE=1048576
@@ -1373,117 +1693,10 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
+    systemctl enable hysteria.service >/dev/null 2>&1 || true
+    log "Wrote $HY_UNIT (old checkout)"
   fi
-  # ───── IPv6 sanity-check for hysteria's outbound resolver ─────
-  # Many VPS providers route IPv4 cleanly but leave IPv6 half-configured
-  # (AAAA records resolve, but the host can't actually reach IPv6
-  # destinations). Hysteria proxies a client-requested DNS name and Go's
-  # net resolver tries IPv6 first by default: when AAAA wins, every request
-  # times out at the v6 hop and the user sees "client connected but YouTube
-  # doesn't load." Force IPv4 preference via gai.conf so the libc resolver
-  # returns A records first; IPv6 still works if it works, this just demotes
-  # it from the default winner.
-  if ! grep -q '^precedence ::ffff:0:0/96  100' /etc/gai.conf 2>/dev/null; then
-    log "Configuring /etc/gai.conf to prefer IPv4 for hysteria's outbound resolver"
-    echo 'precedence ::ffff:0:0/96  100' >> /etc/gai.conf
-  fi
-
-  systemctl enable hysteria.service >/dev/null 2>&1 || true
-  systemctl restart hysteria.service
-  log "Hysteria 2 started; first run will obtain the LE certificate via HTTP-01"
-
-  # ───── Hysteria port-hopping (iptables REDIRECT) ─────
-  # We install a tiny up/down helper + systemd unit that owns a single
-  # NAT-PREROUTING rule redirecting `udp --dport START:END → :443`. The
-  # unit is `Type=oneshot RemainAfterExit=yes` with ExecStart=up and
-  # ExecStop=down so `systemctl stop` cleanly tears the rule down. The
-  # rule is also restored on every boot (WantedBy=multi-user.target).
-  #
-  # We only install when:
-  #   1. PROTOCOL=hysteria   (port-hopping is hysteria-specific)
-  #   2. HY_PORT_RANGE is non-empty (admin can pass "" to opt out)
-  #   3. iptables is present on the system
-  if [[ -n "$HY_PORT_RANGE" ]] && command -v iptables >/dev/null 2>&1; then
-    # Validate format BEFORE we substitute the value into the generated
-    # helper script: the script runs as root and a careless typo (or a
-    # tampered upstream install pipeline) would otherwise get baked in
-    # verbatim. Format: `START-END` where both are 1024..65535 and END>START.
-    if ! [[ "$HY_PORT_RANGE" =~ ^([0-9]{4,5})-([0-9]{4,5})$ ]]; then
-      fail "--hysteria-port-range must be START-END (1024..65535), got: $HY_PORT_RANGE"
-    fi
-    HY_PR_START="${BASH_REMATCH[1]}"
-    HY_PR_END="${BASH_REMATCH[2]}"
-    if (( HY_PR_START < 1024 || HY_PR_END > 65535 || HY_PR_END <= HY_PR_START )); then
-      fail "--hysteria-port-range out of bounds: $HY_PORT_RANGE (need 1024<start<end<=65535)"
-    fi
-    # iptables takes the range as `START:END` (colon). The flag we accept
-    # is `START-END` (hyphen) so it matches the URI form admins see.
-    HY_RANGE_IPT="${HY_PR_START}:${HY_PR_END}"
-    HY_LISTEN_PORT=443
-    HYHOP_BIN=/usr/local/bin/iceslab-hyhop
-    HYHOP_UNIT=/etc/systemd/system/iceslab-hyhop.service
-
-    log "Installing port-hopping iptables redirect: udp ${HY_PORT_RANGE} → ${HY_LISTEN_PORT}"
-
-    cat > "$HYHOP_BIN" <<EOF
-#!/usr/bin/env bash
-# Iceslab Hysteria 2 port-hopping helper. Managed by systemd unit
-# iceslab-hyhop.service, do not edit by hand. To change the range,
-# re-run install-iceslab-node.sh with --hysteria-port-range START-END.
-set -euo pipefail
-RANGE_IPT='${HY_RANGE_IPT}'
-LISTEN_PORT=${HY_LISTEN_PORT}
-case "\${1:-}" in
-  up)
-    iptables -t nat -C PREROUTING -p udp --dport "\$RANGE_IPT" -j REDIRECT --to-ports "\$LISTEN_PORT" 2>/dev/null \\
-      || iptables -t nat -A PREROUTING -p udp --dport "\$RANGE_IPT" -j REDIRECT --to-ports "\$LISTEN_PORT"
-    if command -v ip6tables >/dev/null 2>&1; then
-      ip6tables -t nat -C PREROUTING -p udp --dport "\$RANGE_IPT" -j REDIRECT --to-ports "\$LISTEN_PORT" 2>/dev/null \\
-        || ip6tables -t nat -A PREROUTING -p udp --dport "\$RANGE_IPT" -j REDIRECT --to-ports "\$LISTEN_PORT" \\
-        || true
-    fi
-    ;;
-  down)
-    iptables -t nat -D PREROUTING -p udp --dport "\$RANGE_IPT" -j REDIRECT --to-ports "\$LISTEN_PORT" 2>/dev/null || true
-    if command -v ip6tables >/dev/null 2>&1; then
-      ip6tables -t nat -D PREROUTING -p udp --dport "\$RANGE_IPT" -j REDIRECT --to-ports "\$LISTEN_PORT" 2>/dev/null || true
-    fi
-    ;;
-  *)
-    echo "usage: \$0 up|down" >&2
-    exit 64
-    ;;
-esac
-EOF
-    chmod 755 "$HYHOP_BIN"
-
-    cat > "$HYHOP_UNIT" <<EOF
-[Unit]
-Description=Iceslab Hysteria 2 port-hopping (UDP ${HY_PORT_RANGE} → :${HY_LISTEN_PORT})
-After=network-online.target hysteria.service
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=${HYHOP_BIN} up
-ExecStop=${HYHOP_BIN} down
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-    systemctl daemon-reload
-    systemctl enable iceslab-hyhop.service >/dev/null 2>&1 || true
-    systemctl restart iceslab-hyhop.service
-    log "Port-hopping active. Profile-side range MUST be a subset of ${HY_PORT_RANGE}."
-  else
-    [[ -z "$HY_PORT_RANGE" ]] && log "Port-hopping disabled by --hysteria-port-range ''"
-    command -v iptables >/dev/null 2>&1 || warn "iptables not installed; skipping port-hopping setup"
-  fi
-elif [[ "$PROTOCOL" == "hysteria" ]]; then
-  warn "Hysteria server NOT auto-configured; pass --hysteria-domain <fqdn> --hysteria-email <addr> next time"
-  warn "Or manually write /etc/hysteria/config.yaml + systemd unit (see Hysteria 2 upstream docs at v2.hysteria.network)"
+  log "hysteria.service waits for its config, which the agent writes on the panel's first push"
 fi
 
 step "Wait for node-agent ready"
@@ -1518,7 +1731,7 @@ printf '\033[1;32m────────────────────�
 printf '\033[1;32m  ✓ Iceslab node-agent is up\033[0m  \033[2m(total %s)\033[0m\n' "$(elapsed_total)"
 printf '\033[1;32m──────────────────────────────────────────────────────────────\033[0m\n'
 printf '\n'
-printf '  Protocol     %s\n' "$PROTOCOL"
+cores_summary
 printf '  Public IP    %s\n' "$PUBLIC_IP"
 printf '  mTLS port    %s/tcp  (panel connects here)\n' "$NODE_PORT"
 printf '  Env file     %s  (chmod 600)\n' "$ENV_FILE"
@@ -1529,3 +1742,10 @@ printf '  Logs       journalctl -u iceslab-node -f -o short-iso\n'
 printf '  Restart    systemctl restart iceslab-node\n'
 printf '  Status     systemctl status  iceslab-node\n'
 printf '\n'
+
+# The node is up and reports what it runs; a core that did not go on still
+# makes the install's exit code non-zero, for whoever scripts it (E32).
+if [[ ${#FAILED_ENGINES[@]} -gt 0 ]]; then
+  warn "not every core went on: ${FAILED_ENGINES[*]} (see FAILED above)"
+  exit 1
+fi

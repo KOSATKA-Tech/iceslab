@@ -1,0 +1,24 @@
+[
+  {
+    "cell": "hy2",
+    "port": 24000,
+    "transports": [
+      "udp"
+    ]
+  },
+  {
+    "cell": "tuic",
+    "port": 24001,
+    "transports": [
+      "udp"
+    ]
+  },
+  {
+    "cell": "shadowsocks",
+    "port": 24002,
+    "transports": [
+      "tcp",
+      "udp"
+    ]
+  }
+]

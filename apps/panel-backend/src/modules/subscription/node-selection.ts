@@ -1,8 +1,8 @@
-import { redis } from '../../lib/redis.js';
+import { redis } from '../../lib/infra/redis.js';
 import { config } from '../../config.js';
 
 /**
- * Slice 28 — server-side smart node selection.
+ * Slice 28: server-side smart node selection.
  *
  * Why this exists (and why it's deliberately small):
  *   Real deployments with 10+ regions want to hand each subscriber the
@@ -11,11 +11,11 @@ import { config } from '../../config.js';
  *   to map client IP → country/region, which we haven't bundled yet.
  *
  *   What's shipped here:
- *     - `lookupClientCountry(ip)` — pluggable GeoIP backend with Redis cache
+ *     - `lookupClientCountry(ip)`: pluggable GeoIP backend with Redis cache
  *       (60s). Default backend reads `CF-IPCountry` header passed in by the
  *       Cloudflare front edge; when that's missing it returns null and the
  *       selection algo falls back to "all nodes" rather than guessing.
- *     - `rankNodesForUser(nodes, country, limit)` — pure function that scores
+ *     - `rankNodesForUser(nodes, country, limit)`: pure function that scores
  *       eligible nodes by region match + utilization slot. Caller provides
  *       the eligible set so we never re-do squad/binding filtering here.
  *
@@ -31,14 +31,14 @@ export interface NodeForRanking {
   id: string;
   name: string;
   /** Region.code on the node row (`EU`, `RU`, `AS`, ...). null when the
-   *  node hasn't been tagged with a region yet — these nodes still rank,
+   *  node hasn't been tagged with a region yet, these nodes still rank,
    *  just without the region-match bonus. */
   regionCode: string | null;
   /** Current active user count → divided by approximate capacity to derive
    *  a utilization score. Pass `null` when unknown (e.g. node just booted
    *  and stats haven't landed yet); the ranker treats null as zero load. */
   currentUsers?: number | null;
-  /** Soft cap above which utilization score drops to zero. Optional —
+  /** Soft cap above which utilization score drops to zero. Optional:
    *  default 500 below; admins can tune per node when slice 28-follow-up
    *  lands the `maxUsers` column. */
   maxUsers?: number | null;
@@ -57,7 +57,7 @@ const DEFAULT_MAX_USERS = 500;
  *   - utilization adds 0..50 (lower load = higher score)
  *
  * Composable: drop-in additional signals later by widening the score
- * function — clients of `rankNodesForUser` only see the final ordering.
+ * function, clients of `rankNodesForUser` only see the final ordering.
  */
 function scoreNode(n: NodeForRanking, country: string | null): number {
   const regionScore = country && n.regionCode === country ? 100 : 0;
@@ -65,6 +65,61 @@ function scoreNode(n: NodeForRanking, country: string | null): number {
   const used = n.currentUsers ?? 0;
   const utilization = Math.max(0, 1 - used / Math.max(cap, 1));
   return regionScore + utilization * 50;
+}
+
+/**
+ * Rendezvous hashing (highest random weight), weighted by capacity.
+ *
+ * Replaces "sort by score" for entry selection, which was fully deterministic:
+ * with equal data every user got the SAME node, so a pool balanced nothing and
+ * the load metric's lag produced herding (everyone piles onto whichever node
+ * currently looks least loaded, then the metric catches up and the herd swings
+ * back).
+ *
+ * HRW gives three properties at once, which is why it beats plain random:
+ *   - stability: the same user maps to the same node while the pool is
+ *     unchanged, so a subscription refresh does not move anyone (on a router,
+ *     their actual product, a move drops every live connection);
+ *   - spread: proportional to weight across the population;
+ *   - minimal disruption: when a node leaves, only ITS users are rehashed, and
+ *     everyone else stays put.
+ *
+ * The weight is `maxUsers` (an existing capacity hint), not a new field: a node
+ * with maxUsers 1000 should take twice the share of one with 500, and a second
+ * "weight" column would only create ambiguity about which one wins.
+ */
+export function rendezvousOrder<N extends NodeForRanking>(
+  nodes: readonly N[],
+  userId: string,
+): N[] {
+  return nodes
+    .map((n) => ({ n, w: hrwScore(userId, n.id, n.maxUsers ?? DEFAULT_MAX_USERS) }))
+    // Ties broken by node id so the order is total and reproducible.
+    .sort((a, b) => b.w - a.w || (a.n.id < b.n.id ? -1 : 1))
+    .map((x) => x.n);
+}
+
+/**
+ * Weighted HRW score. `-weight / ln(h)` is the standard weighted form: h is a
+ * uniform (0,1) hash of (user, node), so a heavier node wins proportionally
+ * more often without any coordination between requests.
+ */
+function hrwScore(userId: string, nodeId: string, weight: number): number {
+  const h = unitHash(`${userId}:${nodeId}`);
+  if (h <= 0 || h >= 1) return 0;
+  return -Math.max(weight, 1) / Math.log(h);
+}
+
+/** Stable hash of a string into (0,1). FNV-1a: no crypto needed here, only an
+ *  even spread that is identical across processes and restarts. */
+function unitHash(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  // >>> 0 keeps it unsigned; +0.5 keeps the result strictly inside (0,1).
+  return ((h >>> 0) + 0.5) / 4294967296;
 }
 
 export function rankNodesForUser<N extends NodeForRanking>(
@@ -93,7 +148,7 @@ const GEOIP_CACHE_TTL_SEC = 60;
 
 export interface ClientGeoSignals {
   /** `CF-IPCountry` header passed in from the front edge. Empty / `XX`
-   *  treated same as missing — Cloudflare emits `XX` when the resolver
+   *  treated same as missing, Cloudflare emits `XX` when the resolver
    *  fails. */
   cfCountry?: string;
 }
@@ -102,7 +157,7 @@ export async function lookupClientCountry(
   ip: string,
   signals: ClientGeoSignals,
 ): Promise<string | null> {
-  // Public flag — when admin disables smart selection by not configuring
+  // Public flag, when admin disables smart selection by not configuring
   // any allowed countries, we still want the function to short-circuit
   // cleanly without hitting Redis. (config.ADMIN_ALLOWED_COUNTRIES being
   // non-empty is incidentally a good proxy for "Cloudflare front edge in

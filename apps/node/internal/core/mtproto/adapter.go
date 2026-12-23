@@ -28,7 +28,7 @@ type Config struct {
 	ConfigPath string
 
 	// Inbound is the static settings (domain, secret, ports). The Secret
-	// must be set before mtg can bind — adapter waits on first ApplyInbound
+	// must be set before mtg can bind, adapter waits on first ApplyInbound
 	// from panel before starting.
 	Inbound InboundConfig
 
@@ -38,7 +38,7 @@ type Config struct {
 
 	// MetricsURL is the mtg Prometheus stats endpoint. mtg's config.toml
 	// hard-codes `bind-to = "127.0.0.1:3129"` per renderConfig, so this
-	// defaults to that — overridable for tests.
+	// defaults to that, overridable for tests.
 	MetricsURL string
 
 	// metricsClient is the HTTP client used for scraping. nil → default
@@ -50,10 +50,13 @@ type RunCmdFunc func(ctx context.Context, name string, args ...string) ([]byte, 
 
 // Adapter implements core.CoreAdapter for MTProto.
 //
-// Per-user state is intentionally absent — mtg is single-secret upstream,
+// Per-user state is intentionally absent, mtg is single-secret upstream,
 // so AddUser/RemoveUser are no-ops. The adapter just tracks which user
 // IDs are "associated with this inbound" for GetStats book-keeping.
 type Adapter struct {
+	// See CoreVersion: asked again only when the binary on disk changes.
+	versions core.VersionProbe
+
 	cfg    Config
 	logger *slog.Logger
 
@@ -93,17 +96,49 @@ func defaultRunCmd(ctx context.Context, name string, args ...string) ([]byte, er
 
 func (a *Adapter) Name() string { return Name }
 
-// Start writes the initial config (if Domain+Secret are set) and spawns
-// mtg. If either is empty, defers — first ApplyInbound activates it.
-func (a *Adapter) Start(ctx context.Context) error {
+// Engine reports the native proxy core (mtg; no alternate engine).
+func (a *Adapter) Engine() string { return "mtproto" }
+
+// Provisioned implements core.Provisionable: mtg needs both the domain it fronts
+// and the secret. Shares the condition with Start so the two cannot drift apart.
+func (a *Adapter) Provisioned() bool {
 	a.mu.Lock()
-	notReady := a.cfg.Inbound.Domain == "" || a.cfg.Inbound.Secret == ""
-	a.mu.Unlock()
-	if notReady {
-		a.logger.Info("mtproto adapter: domain or secret not set — waiting for ApplyInbound from panel")
+	defer a.mu.Unlock()
+	return a.cfg.Inbound.Domain != "" && a.cfg.Inbound.Secret != ""
+}
+
+// Start writes the initial config (if Domain+Secret are set) and spawns
+// mtg. If either is empty, defers, first ApplyInbound activates it.
+func (a *Adapter) Start(ctx context.Context) error {
+	if !a.Provisioned() {
+		a.logger.Info("mtproto adapter: domain or secret not set, waiting for ApplyInbound from panel")
 		return nil
 	}
 	return a.regenerateAndRestart(ctx)
+}
+
+// Idle implements core.Idler: no MTProto inbound in the last push. Stops mtg
+// and forgets the domain and secret (what Provisioned reads), so the same
+// inbound pushed again brings it back.
+func (a *Adapter) Idle(ctx context.Context) error {
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+	a.mu.Lock()
+	if a.cfg.Inbound.Domain == "" && a.cfg.Inbound.Secret == "" && a.proc == nil {
+		a.mu.Unlock()
+		return nil
+	}
+	a.cfg.Inbound.Domain = ""
+	a.cfg.Inbound.Secret = ""
+	a.started = false
+	proc := a.proc
+	a.proc = nil
+	a.mu.Unlock()
+	a.logger.Info("mtproto: no inbound in the last push, stopped")
+	if proc == nil {
+		return nil
+	}
+	return proc.Stop(ctx)
 }
 
 // Stop terminates mtg. Reads + clears the shared fields under a.mu, then does
@@ -123,7 +158,7 @@ func (a *Adapter) Stop(ctx context.Context) error {
 }
 
 // AddUser is a panel-side bookkeeping no-op for MTProto. The mtg server
-// has no per-user concept — every user with this inbound's URI uses the
+// has no per-user concept, every user with this inbound's URI uses the
 // same shared secret. We track userIDs so GetStats can report them as
 // "online" without claiming per-user byte counters we can't measure.
 func (a *Adapter) AddUser(user core.User) error {
@@ -144,7 +179,7 @@ func (a *Adapter) RemoveUser(userID string) error {
 type inboundCfgWire struct {
 	Domain string `json:"domain"`
 	// Secret is computed by the panel from the inbound ID + domain
-	// (DeriveSecret) and pushed here. The agent doesn't re-derive — it
+	// (DeriveSecret) and pushed here. The agent doesn't re-derive, it
 	// trusts the panel's value, so panel and agent stay in sync even if
 	// derivation logic ever changes.
 	Secret string `json:"secret"`
@@ -156,8 +191,9 @@ type inboundCfgWire struct {
 // Wave-14 C1: port now flows from the panel binding into mtg's bind-to.
 // Pre-wave port was install-time only (MTG_PORT env, typically 443) and
 // admin port changes from the UI were silently dropped. Fallback chain:
-//   panel-pushed port → install-time ListenPort → 443 (mtg historic default
-//   applied by withDefaults at render).
+//
+//	panel-pushed port → install-time ListenPort → 443 (mtg historic default
+//	applied by withDefaults at render).
 func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 	var wire inboundCfgWire
 	if err := json.Unmarshal(rawCfg, &wire); err != nil {
@@ -206,7 +242,7 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 //
 // Metric source: `mtg_telegram_traffic{direction="from_client"|"to_client",...}`
 // summed across all (dc, telegram_ip) label combinations. `mtg_domain_fronting_traffic`
-// is deliberately ignored — that's SNI-probe traffic from non-Telegram
+// is deliberately ignored, that's SNI-probe traffic from non-Telegram
 // scanners that mtg forwards to the cover domain as camouflage, not user
 // traffic.
 func (a *Adapter) GetStats() (*core.Stats, error) {
@@ -217,12 +253,24 @@ func (a *Adapter) GetStats() (*core.Stats, error) {
 	}
 	url := a.cfg.MetricsURL
 	client := a.cfg.metricsClient
+	// E36: asked only of an mtg that is serving. The panel adds its users to
+	// every node, so the N10 guard below let an idle mtproto (no inbound, no
+	// process) scrape a port nobody listens on and WARN every 30 s. Serving is
+	// provisioned (what Idle clears) and, where this agent runs mtg, running.
+	serving := a.cfg.Inbound.Domain != "" && a.cfg.Inbound.Secret != "" &&
+		(a.cfg.BinaryPath == "" || (a.proc != nil && a.proc.Running()))
 	a.mu.Unlock()
 
 	// N10 - parity with the SS/xray guard: no tracked users means nothing to
 	// attribute, so skip the HTTP scrape of the mtg metrics endpoint. On a node
 	// where mtproto is registered defensively but unused, this stops a pointless
 	// GET (and its warn-spam when the endpoint is down) every cron tick.
+	// A-121: an mtg that is not serving has nobody on it, and its report says
+	// so: no users, rather than the cached roster with zero bytes, which read
+	// as every user present on an inbound that does not exist.
+	if !serving {
+		return &core.Stats{}, nil
+	}
 	if len(users) == 0 {
 		return &core.Stats{Users: users}, nil
 	}
@@ -231,9 +279,10 @@ func (a *Adapter) GetStats() (*core.Stats, error) {
 	if err != nil {
 		// Stats poll must not fail just because metrics endpoint is
 		// momentarily unreachable (mtg restart, port not yet bound, ...).
-		// Log + return zero totals so the panel-side cron stays happy.
-		a.logger.Warn("mtproto: prometheus scrape failed, returning zero totals", "err", err)
-		return &core.Stats{Users: users}, nil
+		// Said as NoData, not as zero totals (A-163): a zero total read as a
+		// counter reset and the next scrape landed whole.
+		a.logger.Warn("mtproto: prometheus scrape failed, no data this poll", "err", err)
+		return &core.Stats{NoData: true}, nil
 	}
 	return &core.Stats{
 		Users:         users,
@@ -310,7 +359,7 @@ func (a *Adapter) Healthy() bool {
 }
 
 // regenerateAndRestartLocked must be called with a.mu held. mtg has no
-// SIGHUP-based hot reload for the secret — restart on every config
+// SIGHUP-based hot reload for the secret, restart on every config
 // change. Domain changes are infrequent (admin-driven) so the
 // brief downtime is acceptable.
 // regenerateAndRestart renders config + (re)starts mtg. Bug #1: must NOT be
@@ -344,7 +393,7 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) error {
 		return nil
 	}
 
-	// Restart cleanly — there's no graceful reload path in mtg for the
+	// Restart cleanly, there's no graceful reload path in mtg for the
 	// secret. ~1s downtime is fine; users' clients reconnect.
 	a.mu.Lock()
 	old := a.proc
@@ -372,4 +421,25 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) error {
 	a.mu.Unlock()
 	a.logger.Info("mtproto (mtg) (re)started", "domain", inbound.Domain)
 	return nil
+}
+
+// Installed reports whether the mtg binary is on this machine.
+func (a *Adapter) Installed() bool { return core.BinaryPresent(a.cfg.BinaryPath) }
+
+// ReservedPorts: mtg's own stats endpoint.
+func (a *Adapter) ReservedPorts() []core.ReservedPort {
+	a.mu.Lock()
+	port := a.cfg.Inbound.StatsPort
+	a.mu.Unlock()
+	if port <= 0 {
+		return nil
+	}
+	return []core.ReservedPort{{Owner: "mtproto-stats", Port: port}}
+}
+
+// CoreVersion implements core.Versioner from `mtg --version`, re-asked only when
+// the binary on disk changes, so an upgrade shows without an agent restart.
+// Empty when the binary is absent or does not answer.
+func (a *Adapter) CoreVersion() string {
+	return a.versions.Version(a.cfg.BinaryPath, []string{"--version"}, nil)
 }

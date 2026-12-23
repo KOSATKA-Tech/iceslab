@@ -2,10 +2,15 @@ import { createHash } from 'node:crypto';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { findAdminById } from '../admin/admin.service.js';
 import { prisma } from '../../prisma.js';
+import { sessionState, type SessionState } from './revoked-tokens.js';
 
 interface JwtSignPayload {
   sub: string;
   role: string;
+  /** A-038: the token's own id, what sign-out revokes (revoked-tokens.ts). */
+  jti: string;
+  /** A-039: when it was signed, in ms, what a password change compares. */
+  iatMs: number;
 }
 
 interface JwtVerifiedPayload extends JwtSignPayload {
@@ -39,6 +44,9 @@ declare module '@fastify/jwt' {
 
 const API_TOKEN_PREFIX = 'icp_';
 
+/** admin_users.id is a uuid (auth.prisma); a JWT sub of any other shape names no admin. */
+const ADMIN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function hashApiToken(plaintext: string): string {
   return createHash('sha256').update(plaintext).digest('hex');
 }
@@ -49,12 +57,12 @@ function hashApiToken(plaintext: string): string {
  * if found, treat the request as authenticated with admin-level access.
  *
  * Trade-offs vs JWT:
- *   - Stateless? No — every request hits api_tokens. Acceptable: the table
+ *   - Stateless? No, every request hits api_tokens. Acceptable: the table
  *     is tiny (admin-issued, dozens of rows max). Could memoize in Redis
  *     later if it becomes a hotspot.
  *   - Revocation? Instant via DELETE /api/api-tokens/:id. JWT can't do that
  *     short of rotating the signing secret.
- *   - Expiry? Tokens don't expire today — admin manually revokes when no
+ *   - Expiry? Tokens don't expire today, admin manually revokes when no
  *     longer needed.
  */
 async function tryApiToken(
@@ -62,7 +70,7 @@ async function tryApiToken(
 ): Promise<
   | {
       /** Issuing admin's id, or null for legacy tokens minted before the
-       *  FK existed. Callers MUST cope with null — handlers that need to
+       *  FK existed. Callers MUST cope with null, handlers that need to
        *  attribute the action to a specific admin should 401 in that case. */
       adminId: string | null;
       role: string;
@@ -82,7 +90,7 @@ async function tryApiToken(
   const row = await prisma.apiToken.findUnique({ where: { tokenHash } });
   if (!row) return null;
 
-  // Best-effort lastUsedAt — fire-and-forget so the request response time
+  // Best-effort lastUsedAt, fire-and-forget so the request response time
   // doesn't pay for the audit write. Debounce to once-per-60s per token:
   // a hot integration hitting 10 rps would otherwise pin api_tokens with
   // 864k UPDATEs/day for the same row.
@@ -113,12 +121,12 @@ export async function requireAuth(
   request: FastifyRequest,
   reply: FastifyReply,
 ): Promise<void> {
-  // Try API-token path first — when the header is unmistakably
+  // Try API-token path first, when the header is unmistakably
   // `Bearer icp_*` we skip jwtVerify entirely.
   const apiAuth = await tryApiToken(request);
   if (apiAuth) {
     // Only populate request.admin when the token has a real issuing-admin
-    // FK. Legacy tokens (pre-migration) carry null and stay token-only —
+    // FK. Legacy tokens (pre-migration) carry null and stay token-only,
     // /api/auth/me will 401 for those instead of returning random data.
     if (apiAuth.adminId) {
       request.admin = { id: apiAuth.adminId, role: apiAuth.role };
@@ -139,6 +147,42 @@ export async function requireAuth(
   }
 
   const payload = request.user;
+  // A-290: the signature says who signed, not that the token names anyone. A
+  // sub that is not an admin id is refused here, before it reaches a lookup.
+  if (typeof payload.sub !== 'string' || !ADMIN_ID.test(payload.sub)) {
+    reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Missing or invalid token' });
+    return;
+  }
+  // A-038: a token that cannot be revoked is not taken. Every sign-in since
+  // this version carries a jti; one signed before it is refused once, and the
+  // admin signs in again.
+  if (typeof payload.jti !== 'string' || payload.jti === '') {
+    reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Missing or invalid token' });
+    return;
+  }
+  // Redis not answering (or not within the check's wait) is a refusal, not a
+  // pass: a pass would bring back every signed-out session, and every session
+  // a password change ended, for as long as Redis is away, and the operator
+  // would not know. 503, so it reads as the panel's trouble and not a
+  // sign-out; the panel's queues stop with Redis anyway.
+  // A-039: iatMs where the token has it; iat is whole seconds, and a token
+  // signed in the second of a password change would be refused with it.
+  const issuedMs = typeof payload.iatMs === 'number' ? payload.iatMs : payload.iat * 1000;
+  let state: SessionState;
+  try {
+    state = await sessionState(payload.jti, payload.sub, issuedMs);
+  } catch {
+    reply.code(503).send({ error: 'AUTH_UNAVAILABLE', message: 'Session check unavailable, try again' });
+    return;
+  }
+  if (state === 'signed-out') {
+    reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Signed out' });
+    return;
+  }
+  if (state === 'ended') {
+    reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Session ended by a password change' });
+    return;
+  }
   const admin = await findAdminById(payload.sub);
   if (!admin) {
     reply.code(401).send({ error: 'UNAUTHORIZED', message: 'Admin no longer exists' });
@@ -146,6 +190,26 @@ export async function requireAuth(
   }
 
   request.admin = { id: admin.id, role: admin.role };
+}
+
+/**
+ * After requireAuth on routes that change how the admin LOGS IN (2FA): an
+ * API token is refused, whatever its scopes.
+ *
+ * requireAuth sets request.admin from a token's issuing admin, and a full
+ * token passes every scope check, so without this a full token could call
+ * setup, compute the code from the secret it got back and enable 2FA: the
+ * next password login answers TOTP_REQUIRED and the owner, who has no code,
+ * is locked out of a panel the token still runs. The same reason the token
+ * routes refuse tokens (api-tokens.routes.ts).
+ */
+export async function requireSession(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  if (request.apiToken) {
+    return reply.code(403).send({
+      error: 'FORBIDDEN',
+      message: 'API tokens cannot manage 2FA, log in as admin',
+    });
+  }
 }
 
 // Re-export for tests / future call-sites.

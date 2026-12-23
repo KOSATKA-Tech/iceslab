@@ -27,12 +27,39 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
     env: testEnv,
-    // Integration tests share a single test Postgres — serialize across files
+    // Integration tests share a single test Postgres, serialize across files
     // to avoid collisions on cleanDatabase() / unique constraints.
     fileParallelism: false,
+    // ⚠ FORKS, NOT THREADS, and this is why the full suite finishes.
+    //
+    // Under the default `threads` pool the run on Windows printed its result
+    // and never exited: two full runs sat past twenty-five minutes with no
+    // report, while every module on its own finished in seconds (measured
+    // 2026-09-22, 23 directories, 1-103s each). Under `forks` the same 129
+    // files complete in 696s and the process exits 0.
+    //
+    // The open handles were never fixed: ioredis, the BullMQ queues and Prisma
+    // are still held past the last test. Changing the pool makes that stop
+    // mattering, because a forked child dies with its handles, and a worker
+    // thread waits for them. If the handles are ever closed properly this line
+    // can go; until then removing it brings the hang back.
+    pool: 'forks',
+    // A-019: the User-Agent rules compile with V8's linear-engine flag `l`,
+    // as in production (Dockerfile CMD). linear-regex.ts also sets it from
+    // inside the process; passing it here tests the way the panel runs.
+    execArgv: ['--enable-experimental-regexp-engine'],
     // First beforeEach in each file pays the buildApp() cold-start (~5-12s on
     // WSL: dotenv + Prisma client warmup + Fastify plugins). 30s gives slack.
-    // Per-test timeout stays at the default 5s.
     hookTimeout: 30_000,
+    // Vitest defaults to 5s per test, which is a sane number for unit tests
+    // that touch nothing. These are not those: a file here talks to a real
+    // Postgres and runs 18-40 seconds, and under a full serial run a single
+    // case crossing five seconds is load, not a defect. Four separate full runs
+    // on 2026-09-11 and 2026-09-12 lost one or two cases each to exactly this,
+    // in four DIFFERENT files, every one of them passing on its own.
+    //
+    // ⚠ A flake that survives TWENTY seconds is a bug, not load. Do not raise
+    // this again to make something go green; find out what is waiting.
+    testTimeout: 20_000,
   },
 });

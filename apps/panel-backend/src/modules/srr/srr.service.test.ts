@@ -1,8 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../../prisma.js';
-import { closeRedis } from '../../lib/redis.js';
+import { closeRedis } from '../../lib/infra/redis.js';
 import { cleanDatabase } from '../../../tests/helpers/db.js';
-import { matchFormatForUserAgent } from './srr.service.js';
+import { checkStoredRules, invalidateSrrCache, matchFormatForUserAgent } from './srr.service.js';
 
 interface RuleSeed {
   name: string;
@@ -28,6 +28,7 @@ async function seed(rules: RuleSeed[]): Promise<void> {
 
 beforeEach(async () => {
   await cleanDatabase();
+  invalidateSrrCache(); // the service caches compiled rules; reset between tests
 });
 
 afterAll(async () => {
@@ -83,11 +84,20 @@ describe('matchFormatForUserAgent', () => {
     await seed([
       { name: 'tail', uaPattern: 'TARGET$', format: 'clash', priority: 10 },
     ]);
-    // 1000 chars of padding then TARGET — beyond the 256 cap so won't match.
+    // 1000 chars of padding then TARGET, beyond the 256 cap so won't match.
     const padded = 'A'.repeat(1000) + 'TARGET';
     expect(await matchFormatForUserAgent(padded)).toBeNull();
     // But TARGET within the first 256 chars is matched.
     expect(await matchFormatForUserAgent('TARGET')).toBe('clash');
+  });
+
+  it('a stored rule the linear engine cannot run is named at start and not served (A-019)', async () => {
+    await seed([
+      { name: 'ahead', uaPattern: '(?=Hiddify)Hid', format: 'clash', priority: 10 },
+      { name: 'ok', uaPattern: 'Hiddify', format: 'singbox', priority: 20 },
+    ]);
+    expect((await checkStoredRules()).map((r) => r.name)).toEqual(['ahead']);
+    expect(await matchFormatForUserAgent('Hiddify/2.0')).toBe('singbox');
   });
 
   it('supports case-insensitive patterns via inline (?i)', async () => {

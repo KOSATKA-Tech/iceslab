@@ -1,0 +1,172 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "link-in",
+      "listen": "0.0.0.0",
+      "listen_port": 24000,
+      "users": [
+        {
+          "uuid": "00000000-0000-4000-8000-000000000002",
+          "name": "lnk-d1",
+          "flow": "xtls-rprx-vision"
+        },
+        {
+          "uuid": "00000000-0000-4000-8000-000000000003",
+          "name": "lnk-d2",
+          "flow": "xtls-rprx-vision"
+        },
+        {
+          "uuid": "00000000-0000-4000-8000-000000000004",
+          "name": "lnk-d3",
+          "flow": "xtls-rprx-vision"
+        },
+        {
+          "uuid": "00000000-0000-4000-8000-000000000005",
+          "name": "lnk-d4",
+          "flow": "xtls-rprx-vision"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "www.apple.com",
+        "reality": {
+          "enabled": true,
+          "handshake": {
+            "server": "www.apple.com",
+            "server_port": 443
+          },
+          "private_key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+          "short_id": [
+            "0123abcd"
+          ]
+        }
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "out-d1",
+      "server": "nl-1.example.com",
+      "server_port": 24001,
+      "uuid": "00000000-0000-4000-8000-000000000009",
+      "flow": "xtls-rprx-vision",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.apple.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "ppppppppppppppppppppppppppppppppppppppppppp",
+          "short_id": "0123abcd"
+        }
+      }
+    },
+    {
+      "type": "vless",
+      "tag": "out-d2",
+      "server": "ch.example.net",
+      "server_port": 443,
+      "uuid": "00000000-0000-4000-8000-000000000020",
+      "flow": "xtls-rprx-vision",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.apple.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "ppppppppppppppppppppppppppppppppppppppppppp",
+          "short_id": "abcd"
+        }
+      }
+    },
+    {
+      "type": "socks",
+      "tag": "out-d3",
+      "server": "203.0.113.7",
+      "server_port": 1080,
+      "version": "5",
+      "username": "op",
+      "password": "chain-socks-fixture-password-0000"
+    },
+    {
+      "type": "vless",
+      "tag": "out-d4",
+      "server": "tr.example.net",
+      "server_port": 8443,
+      "uuid": "00000000-0000-4000-8000-000000000021",
+      "tls": {
+        "enabled": true,
+        "server_name": "tr.example.net",
+        "alpn": [
+          "h2"
+        ]
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "port": [
+          25
+        ],
+        "action": "reject",
+        "method": "drop"
+      },
+      {
+        "protocol": "bittorrent",
+        "action": "reject",
+        "method": "drop"
+      },
+      {
+        "auth_user": [
+          "lnk-d1"
+        ],
+        "action": "route",
+        "outbound": "out-d1"
+      },
+      {
+        "auth_user": [
+          "lnk-d2"
+        ],
+        "action": "route",
+        "outbound": "out-d2"
+      },
+      {
+        "auth_user": [
+          "lnk-d3"
+        ],
+        "action": "route",
+        "outbound": "out-d3"
+      },
+      {
+        "auth_user": [
+          "lnk-d4"
+        ],
+        "action": "route",
+        "outbound": "out-d4"
+      }
+    ]
+  }
+}

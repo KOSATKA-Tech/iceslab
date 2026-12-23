@@ -3,9 +3,12 @@ package naive
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,9 +22,13 @@ const Name = "naive"
 const defaultReloadTimeout = 15 * time.Second
 
 // caddyLivenessGrace is how long N7 waits after spawning caddy before checking
-// it's still running — long enough to catch an immediate config/port/ACME exit,
+// it's still running, long enough to catch an immediate config/port/ACME exit,
 // short enough not to stall the applyInbound RPC.
 const caddyLivenessGrace = 1500 * time.Millisecond
+
+// DefaultAdminSocket: /run is on the agent unit's ReadWritePaths, and the
+// directory is the agent's alone.
+const DefaultAdminSocket = "/run/iceslab/caddy.sock"
 
 // Config is the per-instance settings for a NaiveProxyAdapter.
 type Config struct {
@@ -44,12 +51,19 @@ type Config struct {
 	// ReloadTimeout caps how long `caddy reload` may run. Default 15s.
 	ReloadTimeout time.Duration
 
+	// AdminSocket is the unix socket of caddy's admin API, which `caddy
+	// reload` talks to (A-118). Default DefaultAdminSocket.
+	AdminSocket string
+
 	// runCmd is an injection point for tests. nil → real exec.CommandContext.
 	runCmd func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
 // Adapter implements core.CoreAdapter for NaiveProxy via Caddy.
 type Adapter struct {
+	// See CoreVersion: asked again only when the binary on disk changes.
+	versions core.VersionProbe
+
 	cfg    Config
 	logger *slog.Logger
 
@@ -73,6 +87,9 @@ func New(cfg Config, logger *slog.Logger) *Adapter {
 	if cfg.ReloadTimeout == 0 {
 		cfg.ReloadTimeout = defaultReloadTimeout
 	}
+	if cfg.AdminSocket == "" {
+		cfg.AdminSocket = DefaultAdminSocket
+	}
 	if cfg.runCmd == nil {
 		cfg.runCmd = realRunCmd
 	}
@@ -91,8 +108,11 @@ func realRunCmd(ctx context.Context, name string, args ...string) ([]byte, error
 
 func (a *Adapter) Name() string { return Name }
 
+// Engine reports the native proxy core (caddy-naive; no alternate engine).
+func (a *Adapter) Engine() string { return "naive" }
+
 // Start either launches caddy now (when bootstrap-time config already has
-// Hostname) or defers — same pattern as mtproto/amneziawg adapters that
+// Hostname) or defers, same pattern as mtproto/amneziawg adapters that
 // wait for the panel's first ApplyInbound before they have enough to
 // render a config. Caddy can't open a TLS site without the FQDN (it'd
 // fail ACME), and Hostname only arrives via applyInbound (set on the
@@ -101,17 +121,55 @@ func (a *Adapter) Name() string { return Name }
 // Caught live cycle #8 2026-05-13: agent crash-looped with
 // `render Caddyfile: Hostname is required` because Start tried to render
 // before applyInbound landed.
-func (a *Adapter) Start(ctx context.Context) error {
+// Provisioned implements core.Provisionable: Caddy needs the FQDN before it can
+// render a site. Shares the condition with Start so the two cannot drift apart.
+func (a *Adapter) Provisioned() bool {
 	a.mu.Lock()
-	noHost := a.cfg.Inbound.Hostname == ""
-	a.mu.Unlock()
-	if noHost {
-		a.logger.Info("naive adapter: hostname not set — waiting for ApplyInbound from panel")
+	defer a.mu.Unlock()
+	return a.cfg.Inbound.Hostname != ""
+}
+
+var _ core.ACMEUser = (*Adapter)(nil)
+
+// UsesACME implements core.ACMEUser (A-280): naive has no other certificate.
+// A provisioned site is `:<port>, <hostname>` with `tls <email>`
+// (caddyfile.go:164-165), Caddy's automatic HTTPS from a public CA, whose
+// HTTP-01 challenge needs 80/tcp. Same condition as Provisioned; Idle clears
+// the hostname, so an idle naive needs nothing.
+func (a *Adapter) UsesACME() bool { return a.Provisioned() }
+
+func (a *Adapter) Start(ctx context.Context) error {
+	if !a.Provisioned() {
+		a.logger.Info("naive adapter: hostname not set, waiting for ApplyInbound from panel")
 		return nil
 	}
 	// regenerateAndReload handles the cold-start path (proc==nil → spawn) as
 	// well as reload, so Start just delegates.
 	return a.regenerateAndReload(ctx)
+}
+
+// Idle implements core.Idler: no NaiveProxy inbound in the last push. Stops
+// caddy and forgets the applied inbound (the hostname is what Provisioned
+// reads), so the same inbound pushed again brings it back. The listen port
+// from the install is kept: it is the fallback a push without one uses.
+func (a *Adapter) Idle(ctx context.Context) error {
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+	a.mu.Lock()
+	if a.cfg.Inbound.Hostname == "" && a.proc == nil {
+		a.mu.Unlock()
+		return nil
+	}
+	a.cfg.Inbound = InboundConfig{ListenPort: a.cfg.Inbound.ListenPort}
+	a.started = false
+	proc := a.proc
+	a.proc = nil
+	a.mu.Unlock()
+	a.logger.Info("naive: no inbound in the last push, stopped")
+	if proc == nil {
+		return nil
+	}
+	return proc.Stop(ctx)
 }
 
 // Stop gracefully terminates caddy. The on-disk Caddyfile is left in place.
@@ -131,7 +189,7 @@ func (a *Adapter) Stop(ctx context.Context) error {
 // credentials. Idempotent.
 //
 // Note: `caddy reload` is graceful (no session drop), but ALREADY-CONNECTED
-// clients keep their session until idle/tunnel timeout (~10 min) — that's
+// clients keep their session until idle/tunnel timeout (~10 min), that's
 // upstream NaiveProxy behaviour, not something we can shortcut. Disabling a
 // user blocks new connections only; document this in admin UI (slice 23).
 func (a *Adapter) AddUser(user core.User) error {
@@ -162,7 +220,7 @@ func (a *Adapter) RemoveUser(userID string) error {
 }
 
 // GetStats returns the tracked user list with zero counters. Per-user stats
-// require parsing Caddy access-logs (Phase 3) — upstream forwardproxy@naive
+// require parsing Caddy access-logs (Phase 3), upstream forwardproxy@naive
 // doesn't expose them via API.
 func (a *Adapter) GetStats() (*core.Stats, error) {
 	a.mu.Lock()
@@ -190,15 +248,15 @@ func (a *Adapter) Healthy() bool {
 
 // ApplyInbound parses panel-pushed Naive config, diffs vs the live
 // cfg.Inbound, and on change rewrites the Caddyfile + triggers `caddy reload`.
-// Reload is graceful — no in-flight session drop, but ALREADY-CONNECTED
-// clients keep their session until idle/tunnel timeout (~10 min) — that's
+// Reload is graceful, no in-flight session drop, but ALREADY-CONNECTED
+// clients keep their session until idle/tunnel timeout (~10 min), that's
 // upstream NaiveProxy behaviour, not something we can shortcut.
 //
 // Idempotent: byte-equivalent input → no-op (no rewrite, no reload).
 //
 // Hostname change is the gotcha: Caddy will request a fresh Let's Encrypt
 // cert for the new FQDN, and LE rate-limits 5 cert-issuances per 7 days per
-// FQDN. The adapter doesn't enforce that — UI should warn admins. If the
+// FQDN. The adapter doesn't enforce that, UI should warn admins. If the
 // limit is hit, `caddy reload` succeeds but new TLS handshakes fail until
 // the cooldown.
 func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
@@ -231,7 +289,7 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 		"hostname", newInbound.Hostname,
 		"masqueradeRoot", newInbound.MasqueradeRoot)
 
-	// Background context — caller's request may have a short deadline,
+	// Background context, caller's request may have a short deadline,
 	// but we want caddy to come back up even if the caller times out
 	// (matches the xray/hysteria/awg adapter pattern).
 	return a.regenerateAndReload(context.Background())
@@ -240,7 +298,7 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 // regenerateAndReloadLocked must be called with a.mu held. It writes the
 // current users-map to the Caddyfile and either:
 //   - cold-starts caddy if this is the first ApplyInbound (proc==nil)
-//   - tells the running caddy to reload via `caddy reload` — graceful,
+//   - tells the running caddy to reload via `caddy reload`, graceful,
 //     no session drop, no port re-bind
 //
 // Cold-start path matters: at install time the agent registers with no
@@ -270,9 +328,10 @@ func (a *Adapter) regenerateAndReload(parent context.Context) error {
 	reloadTimeout := a.cfg.ReloadTimeout
 	run := a.cfg.runCmd
 	procExists := a.proc != nil
+	sock := a.cfg.AdminSocket
 	a.mu.Unlock()
 
-	blob, err := renderCaddyfile(inbound, users)
+	blob, err := renderCaddyfile(inbound, users, sock)
 	if err != nil {
 		return fmt.Errorf("render Caddyfile: %w", err)
 	}
@@ -289,7 +348,12 @@ func (a *Adapter) regenerateAndReload(parent context.Context) error {
 	}
 
 	if !procExists {
-		// Cold start: spawn caddy.
+		// Cold start: spawn caddy, its admin socket in a directory nobody
+		// else may enter, and no socket file left by a caddy that died
+		// without removing it.
+		if err := prepareAdminSocket(sock); err != nil {
+			return err
+		}
 		proc := subprocess.New(subprocess.Config{
 			Name:           Name,
 			Binary:         bin,
@@ -324,8 +388,7 @@ func (a *Adapter) regenerateAndReload(parent context.Context) error {
 
 	ctx, cancel := context.WithTimeout(parent, reloadTimeout)
 	defer cancel()
-	out, err := run(ctx, bin,
-		"reload", "--config", cfgPath, "--adapter", "caddyfile")
+	out, err := run(ctx, bin, reloadArgs(cfgPath, sock)...)
 	if err != nil {
 		return fmt.Errorf("caddy reload: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
@@ -336,10 +399,51 @@ func (a *Adapter) regenerateAndReload(parent context.Context) error {
 	return nil
 }
 
+// reloadArgs: `caddy reload` to the admin socket the Caddyfile names (A-118).
+func reloadArgs(cfgPath, sock string) []string {
+	return []string{"reload", "--config", cfgPath, "--adapter", "caddyfile", "--address", "unix/" + sock}
+}
+
+// prepareAdminSocket makes the socket's directory 0700 (also when it already
+// existed with wider rights) and removes a stale socket file.
+func prepareAdminSocket(sock string) error {
+	dir := filepath.Dir(sock)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("caddy admin socket dir: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("caddy admin socket dir: %w", err)
+	}
+	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("caddy admin socket: %w", err)
+	}
+	return nil
+}
+
 func usersSlice(in map[string]User) []User {
 	out := make([]User, 0, len(in))
 	for _, u := range in {
 		out = append(out, u)
 	}
 	return out
+}
+
+// Installed reports whether the caddy-naive binary is on this machine. The fork
+// is required for multi-user naive, so a plain caddy at this path is not the
+// same thing; the path is the one the installer writes.
+func (a *Adapter) Installed() bool { return core.BinaryPresent(a.cfg.CaddyBin) }
+
+// ReservedPorts: none. caddy-naive serves its inbound, and its admin API is on
+// a unix socket (DefaultAdminSocket), not on TCP 2019 (A-118).
+//
+// Empty rather than absent, for the reason in the interface doc: saying "I hold
+// nothing" is an answer, and it is what lets the panel be certain about a node
+// running only this core.
+func (a *Adapter) ReservedPorts() []core.ReservedPort { return nil }
+
+// CoreVersion implements core.Versioner from `caddy-naive version` (the Caddy fork answers with its Caddy version), re-asked only when
+// the binary on disk changes, so an upgrade shows without an agent restart.
+// Empty when the binary is absent or does not answer.
+func (a *Adapter) CoreVersion() string {
+	return a.versions.Version(a.cfg.CaddyBin, []string{"version"}, nil)
 }

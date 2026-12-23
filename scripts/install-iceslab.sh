@@ -12,15 +12,15 @@
 # Idempotent, safe to rerun. Won't overwrite an existing .env.production.
 #
 # Usage (as root):
-#   bash <(curl -fsSL https://raw.githubusercontent.com/icecompany-tech/iceslab/main/scripts/install-iceslab.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/KOSATKA-Tech/iceslab/main/scripts/install-iceslab.sh)
 #
 # Or with a specific tag/branch:
-#   ICESLAB_REF=v0.1.8 bash <(curl ...)
+#   ICESLAB_REF=v0.3.1 bash <(curl ...)
 #
 # Customisation via env:
 #   ICESLAB_DIR        Install dir (default /opt/iceslab)
-#   ICESLAB_REPO       Git URL (default https://github.com/icecompany-tech/iceslab.git)
-#   ICESLAB_REF        Branch/tag/sha (default v0.1.8, pinned for alpha)
+#   ICESLAB_REPO       Git URL (default https://github.com/KOSATKA-Tech/iceslab.git)
+#   ICESLAB_REF        Branch/tag/sha (default v0.3.1, pinned for alpha)
 #   ICESLAB_REF_SHA    Optional commit SHA to verify after checkout. Defeats
 #                      upstream tag re-pointing. Recommended for prod.
 #   FRONTEND_PORT        Host port the SPA listens on (default 8080)
@@ -126,11 +126,67 @@ banner() {
   printf ' |___\\___|___|___/|____/_/ \\_\\___/\033[0m\n'
   printf '\n'
   printf '  Self-hosted multi-core proxy panel\n'
-  printf '  v0.1.8  ·  github.com/icecompany-tech/iceslab\n'
+  printf '  v0.3.1  ·  github.com/KOSATKA-Tech/iceslab\n'
   printf '\n'
 }
 
 [[ $EUID -eq 0 ]] || fail "Must run as root (sudo bash $0)"
+
+ICESLAB_REPO=${ICESLAB_REPO:-https://github.com/KOSATKA-Tech/iceslab.git}
+ICESLAB_REF=${ICESLAB_REF:-v0.3.1}
+# Exported, so the installer handed over to installs exactly the ref it was
+# fetched for, whatever its own default is.
+export ICESLAB_REF
+
+# ───── The installer of the version being installed ─────
+# This script is fetched from main, and main moves on: on 27.10 main carried
+# the v0.3.0-rc.1 installer while the default checkout was still v0.2.1, so
+# the README's command ran one version's steps over another version's tree
+# (and the node installer refused the e-mail the v0.2.1 panel prints). When
+# ICESLAB_REF names another version than this script's own, the script of
+# THAT ref runs instead, before anything is touched here.
+#
+# A ref that is not a tag (main, develop, a commit) is handed over as well:
+# the script of that branch or commit installs that branch or commit. Its
+# own check (ICESLAB_REF_SHA, ICESLAB_NODE_REF_SHA) runs there, on the
+# environment it inherits. $0 is /dev/fd/N under `bash <(curl ...)`, so the
+# script is always fetched, never read back from itself.
+#
+# ICESLAB_SCRIPT_REF is the tag this script is released with, not the
+# default ref above: it moves with every tag (RELEASING §4b), the default
+# moves only with a final. The same function is in install-iceslab-node.sh
+# (apps/node/installer_handover_test.go holds the two together).
+ICESLAB_SCRIPT_REF="v0.3.1"
+
+# handover_to_ref <ref> <repo url> <path in repo> [args...]: exec that ref's
+# copy of <path> with the same arguments and environment, once
+# (ICESLAB_HANDOVER marks the second run). Stdin stays the terminal: exec
+# keeps every descriptor. A copy that cannot be fetched stops the install
+# here, in words: running this version over that tree is what this prevents.
+handover_to_ref() {
+  local ref="$1" repo="$2" path="$3" owner_name url tmp
+  shift 3
+  [[ -n "${ICESLAB_HANDOVER:-}" || "$ref" == "$ICESLAB_SCRIPT_REF" ]] && return 0
+  owner_name="${repo%/}"
+  owner_name="${owner_name%.git}"
+  if [[ ! "$owner_name" =~ ^https://github\.com/([^/]+/[^/]+)$ ]]; then
+    fail "This installer is $ICESLAB_SCRIPT_REF and you asked for $ref from $repo, which is not a GitHub repository it can fetch $path from. Run $path from $ref of that repository, or set ICESLAB_HANDOVER=off to run this one over it."
+  fi
+  url="https://raw.githubusercontent.com/${BASH_REMATCH[1]}/${ref}/${path}"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/iceslab-installer.XXXXXX")" || fail "cannot create a temp file for the $ref installer"
+  if ! curl -fsSL --proto '=https' --retry 3 -o "$tmp" "$url"; then
+    rm -f "$tmp"
+    fail "This installer is $ICESLAB_SCRIPT_REF and you asked for $ref, but its installer could not be fetched from $url. Check the ref, or run that installer yourself. Nothing was changed."
+  fi
+  if [[ "$(head -c 2 "$tmp")" != '#!' ]]; then
+    rm -f "$tmp"
+    fail "$url is not an installer script. Nothing was changed."
+  fi
+  log "Handing over to the installer of $ref ($url)"
+  export ICESLAB_HANDOVER="$ref"
+  exec bash "$tmp" "$@"
+}
+handover_to_ref "$ICESLAB_REF" "$ICESLAB_REPO" scripts/install-iceslab.sh "$@"
 
 banner
 
@@ -144,9 +200,11 @@ banner
 # 2. APT_OPTS sets DPkg::Lock::Timeout=300, so apt waits up to 5 min for the
 #    lock instead of failing instantly. Covers the boot-time case where
 #    Ubuntu's `unattended-upgrades` is running.
-# 3. Stale-lock cleanup: if a previous apt-get died and left the lock file
-#    behind with no process holding it, remove it and run
-#    `dpkg --configure -a` to finish any half-applied state.
+# 3. A wait for a running apt before the first call, and NO lock deletion:
+#    apt locks with fcntl on files that always exist, a crashed apt leaves
+#    nothing locked, and deleting a held file lets two package managers write
+#    at once. Same code and reasons as install-iceslab-node.sh (wait_for_apt,
+#    26.09); then `dpkg --configure -a` finishes any half-applied state.
 exec 9>/var/run/iceslab-install.lock || fail "cannot open install lockfile"
 if ! flock -n 9; then
   fail "another install-iceslab.sh is already running (lock held). Wait for it, or 'rm /var/run/iceslab-install.lock' if you're sure it crashed."
@@ -155,25 +213,60 @@ fi
 APT_OPTS=(-o "DPkg::Lock::Timeout=300" -o "Dpkg::Options::=--force-confold" -o "Dpkg::Options::=--force-confdef")
 APT_ENV=(env DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none)
 
-cleanup_stale_apt_locks() {
-  local lock_holder
-  # A lock file that exists but has no process holding it (fuser empty) is stale.
-  for lockfile in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock; do
-    [[ -e "$lockfile" ]] || continue
-    lock_holder=$(fuser "$lockfile" 2>/dev/null || true)
-    if [[ -z "$lock_holder" ]]; then
-      log "stale apt lock detected at $lockfile (no process holds it), removing"
-      rm -f "$lockfile"
+APT_LOCKS="/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock"
+APT_WAIT_SECONDS="${APT_WAIT_SECONDS:-300}"
+
+# apt_busy / wait_for_apt: the same as in install-iceslab-node.sh, where the
+# reasons are written out (unattended-upgrades by its command line, so the
+# idle unattended-upgrade-shutdown does not count).
+apt_busy() {
+  local p locks f holders
+  for p in apt apt-get aptitude dpkg; do
+    if pgrep -x "$p" >/dev/null 2>&1; then
+      printf '%s is running' "$p"
+      return 0
     fi
   done
-  # Finish any packages an interrupted apt left half-configured. No-op when clean.
+  if pgrep -f '(^|[/ ])unattended-upgrade( |$)' >/dev/null 2>&1; then
+    printf 'unattended-upgrade is running'
+    return 0
+  fi
+  locks="$(lslocks -n -o PATH 2>/dev/null || true)"
+  for f in $APT_LOCKS; do
+    if grep -qxF "$f" <<<"$locks"; then
+      printf '%s is locked' "$f"
+      return 0
+    fi
+    if command -v fuser >/dev/null 2>&1 && [[ -e "$f" ]]; then
+      holders="$(fuser "$f" 2>/dev/null || true)"
+      if [[ -n "${holders// /}" ]]; then
+        printf '%s is held by pid%s' "$f" "$holders"
+        return 0
+      fi
+    fi
+  done
+  return 0
+}
+
+wait_for_apt() {
+  local why waited=0
+  why="$(apt_busy)"
+  [[ -z "$why" ]] && { dpkg --configure -a >/dev/null 2>&1 || true; return 0; }
+  log "apt is busy ($why), waiting up to ${APT_WAIT_SECONDS}s"
+  while [[ -n "$why" ]]; do
+    if (( waited >= APT_WAIT_SECONDS )); then
+      fail "apt busy ($why) for ${APT_WAIT_SECONDS}s; retry later, once it has finished (the lock files are left alone on purpose)"
+    fi
+    sleep 5
+    waited=$((waited + 5))
+    why="$(apt_busy)"
+  done
   dpkg --configure -a >/dev/null 2>&1 || true
 }
-cleanup_stale_apt_locks
+wait_for_apt
 
 ICESLAB_DIR=${ICESLAB_DIR:-/opt/iceslab}
-ICESLAB_REPO=${ICESLAB_REPO:-https://github.com/icecompany-tech/iceslab.git}
-ICESLAB_REF=${ICESLAB_REF:-v0.1.8}
+# ICESLAB_REPO and ICESLAB_REF are set above, before the handover.
 FRONTEND_PORT=${FRONTEND_PORT:-8080}
 PANEL_DOMAIN=${PANEL_DOMAIN:-}
 ACME_DEFAULT_EMAIL=${ACME_DEFAULT_EMAIL:-}
@@ -224,33 +317,41 @@ fi
 # Caught live 2026-05-12: with this empty, the panel's install-node emitter
 # fell back to `--hysteria-email admin@example.com`, which Let's Encrypt
 # rejects as a forbidden test domain. The operator only finds out 15 min later
-# when the fresh Hysteria node crashloops on cert obtain. Ask up front; this
-# also seeds Caddy's contact field for renewal warnings on the panel's cert.
+# when the fresh Hysteria node crashloops on cert obtain. Since A-276 the panel
+# leaves the flag out when this is empty and the agent asks without one, so the
+# address is optional; it is the ACME contact for Caddy and the Hysteria nodes.
 if [[ -z "$ACME_DEFAULT_EMAIL" && -r /dev/tty ]]; then
-  printf 'Контактный email для Let'\''s Encrypt (получит уведомления о renewal'\''ах):\n'
-  printf '  Используется и для Caddy панели, и автоматом подставляется в команду\n'
+  printf 'Контактный email для Let'\''s Encrypt (необязательно):\n'
+  printf '  Контакт ACME-аккаунта для Caddy панели, и автоматом подставляется в команду\n'
   printf '  установки Hysteria-нод как --hysteria-email.\n'
   printf '\n'
-  printf 'Оставь пустым: придётся передавать email вручную при создании каждой ноды.\n'
+  printf 'Оставь пустым: сертификаты выпускаются и без него.\n'
   printf '\n'
   printf '\033[1;33mEmail:\033[0m '
   read -r ACME_DEFAULT_EMAIL </dev/tty || ACME_DEFAULT_EMAIL=""
 
   if [[ -n "$ACME_DEFAULT_EMAIL" ]]; then
-    # Loose email check: must contain `@` and a `.` after it. Catches typos /
-    # pasted strings with no dot in the TLD. LE itself rejects @example.com /
-    # @example.net / @example.org as forbidden test domains.
-    if [[ ! "$ACME_DEFAULT_EMAIL" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]]; then
+    # ASCII-only on purpose, and this has to stay in step with what the panel
+    # accepts. The old check was `[^@[:space:]]+@...`, which happily took a
+    # Cyrillic character: caught live 2026-08-10, an operator whose keyboard
+    # layout had not switched yet typed one Russian letter into the address.
+    # The installer accepted it, wrote it to .env.production, and the panel then
+    # refused to boot on it eleven minutes later, at step 9 of 9, reported as
+    # "container is unhealthy". Reject it here, where the operator can just
+    # retype it.
+    if [[ ! "$ACME_DEFAULT_EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
       printf '\033[1;31m"%s" не похож на email. Установка прервана.\033[0m\n' "$ACME_DEFAULT_EMAIL" >&2
+      printf '\033[1;33mПроверь раскладку: одна русская буква в адресе выглядит\n' >&2
+      printf 'как латинская, но панель такой адрес не примет.\033[0m\n' >&2
       exit 1
     fi
-    if [[ "$ACME_DEFAULT_EMAIL" =~ @(example\.com|example\.net|example\.org)$ ]]; then
+    if [[ "${ACME_DEFAULT_EMAIL,,}" =~ @(example\.com|example\.net|example\.org)$ ]]; then
       printf '\033[1;31m"%s": LE отвергает example.* как forbidden test domain. Введи реальный.\033[0m\n' "$ACME_DEFAULT_EMAIL" >&2
       exit 1
     fi
     log "Email для ACME: ${ACME_DEFAULT_EMAIL}"
   else
-    log "Email не указан: install-команды для Hysteria/Naive-нод будут с placeholder, заполнишь вручную"
+    log "Email не указан: Hysteria-ноды получат сертификат без контакта (A-276)"
   fi
   printf '\n'
 fi
@@ -333,8 +434,11 @@ if [[ "${SKIP_FIREWALL:-0}" != "1" ]]; then
   # 80+443 always open: needed for Caddy TLS + ACME HTTP-01 challenges
   ufw allow 80/tcp                       >/dev/null 2>&1 || true
   ufw allow 443/tcp                      >/dev/null 2>&1 || true
-  # In domain mode, the SPA port stays internal (Caddy proxies 127.0.0.1:$FRONTEND_PORT).
-  # In bare-IP / testing mode, expose it directly so the browser can hit it.
+  # In domain mode the SPA port stays internal - but note that what keeps it
+  # internal is FRONTEND_BIND=127.0.0.1 (set further below), NOT this firewall:
+  # ufw has no say over a docker-published port. Not opening it here only keeps
+  # `ufw status` honest about what the firewall is actually doing.
+  # In bare-IP / testing mode the browser hits the port directly, so allow it.
   if [[ -z "$PANEL_DOMAIN" ]]; then
     ufw allow "${FRONTEND_PORT}/tcp"     >/dev/null 2>&1 || true
   fi
@@ -457,6 +561,37 @@ else
     CORS_ORIGIN_VAL=${CORS_ORIGIN:-http://${PUBLIC_IP}:${FRONTEND_PORT}}
     PUBLIC_URL_VAL=${PUBLIC_URL:-http://${PUBLIC_IP}:${FRONTEND_PORT}}
   fi
+  # Where the SPA port gets published. In domain mode Caddy proxies it from this
+  # same machine, so loopback is enough - and loopback is the ONLY way to keep
+  # it off the internet: docker publishes ports via DNAT in nat/PREROUTING,
+  # which runs before ufw's filter chains, so the firewall cannot close them.
+  # Until 2026-08-10 this was always 0.0.0.0, and the ufw step below told the
+  # admin "default deny incoming" while the panel answered plain HTTP to the
+  # whole internet on :8080.
+  if [[ -z "${FRONTEND_BIND:-}" ]]; then
+    if [[ -n "$PANEL_DOMAIN" ]]; then FRONTEND_BIND=127.0.0.1; else FRONTEND_BIND=0.0.0.0; fi
+  fi
+  # How many proxies in front of the backend add to X-Forwarded-For: the
+  # frontend's nginx always; in domain mode the host Caddy too, and a
+  # Cloudflare in front of it. One more than there are lets a client name any
+  # address in that header and have the panel take it as theirs, so every
+  # per-address limit (the sign-in one included) can be dodged with a new
+  # value per request. Until A-008 this was 2 everywhere, which a bare-IP
+  # panel did not have.
+  # Domain mode is 3 with or without Cloudflare (A-009). Caddy keeps the
+  # header only from Cloudflare's addresses (trusted_proxies, write_caddyfile)
+  # and replaces it with the address it got the request from otherwise. So
+  # behind Cloudflare the third hop is Cloudflare and the panel sees the
+  # client; straight to the origin there are two, and the count past the end
+  # of the chain stops at the address Caddy wrote. Either way a client cannot
+  # choose what the panel takes as their address (checked live, 31.10).
+  # An operator's own extra proxy sets TRUST_PROXY_HOPS for the install.
+  if [[ -z "${TRUST_PROXY_HOPS:-}" ]]; then
+    if [[ -n "$PANEL_DOMAIN" ]]; then TRUST_PROXY_HOPS=3; else TRUST_PROXY_HOPS=1; fi
+  fi
+  # The backend refuses to start on anything outside 0..8 (config.ts); say so
+  # here, before the panel is half up.
+  [[ "$TRUST_PROXY_HOPS" =~ ^[0-8]$ ]] || fail "TRUST_PROXY_HOPS must be a number from 0 to 8, got '$TRUST_PROXY_HOPS'"
   cat > "$ENV_FILE" <<EOF
 # Generated by install-iceslab.sh on $(date -u +%Y-%m-%dT%H:%M:%SZ)
 POSTGRES_USER=iceslab
@@ -473,11 +608,17 @@ LOG_LEVEL=info
 CORS_ORIGIN=${CORS_ORIGIN_VAL}
 PUBLIC_URL=${PUBLIC_URL_VAL}
 FRONTEND_PORT=${FRONTEND_PORT}
+# Host address the SPA port is published on. Loopback behind a reverse proxy,
+# 0.0.0.0 only when the browser must reach this port directly. The firewall
+# cannot undo a wrong value here - see .env.production.example.
+FRONTEND_BIND=${FRONTEND_BIND}
 
 # ───── security & alerts ─────
-# TRUST_PROXY_HOPS: 2 = Cloudflare + Caddy (default deploy). Lower if
-# you don't run CF in front. Higher = attackers can spoof X-Forwarded-For.
-TRUST_PROXY_HOPS=2
+# TRUST_PROXY_HOPS: proxies that add to X-Forwarded-For in front of the
+# backend. 1 = the frontend's nginx alone (no domain). 3 = domain: nginx, the
+# host Caddy and a Cloudflare if there is one (Caddy keeps the header only
+# from Cloudflare's addresses). Higher = clients can spoof their address.
+TRUST_PROXY_HOPS=${TRUST_PROXY_HOPS}
 
 # Per-route rate limits + login lockout (defaults are fine for small panel).
 RATE_LIMIT_SUB_PER_MIN=30
@@ -539,19 +680,165 @@ step "Database migrations"
 docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" run --rm migrate
 
 step "Launch stack + health check"
-docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" up -d
+# Show the backend's own log when the stack refuses to come up. Without this the
+# operator gets "container is unhealthy" plus a tail of THIS script's output,
+# which says nothing about the cause: the reason is inside the container, and it
+# is usually one line. Caught live 2026-08-10, where a single mistyped character
+# in the ACME email failed config validation and the install ended in eleven
+# minutes of build followed by a message naming nothing.
+if ! docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" up -d; then
+  printf '\n\033[1;31mThe stack did not come up. The backend says:\033[0m\n' >&2
+  docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" logs --tail 30 backend >&2 || true
+  printf '\n' >&2
+  fail "docker compose up failed, see the backend log above"
+fi
 for i in $(seq 1 60); do
-  if docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" exec -T backend \
-       wget -qO- http://127.0.0.1:3000/health 2>/dev/null | grep -q '"status":"ok"'; then
+  # The answer into a variable first, never `| grep -q` (E33): under pipefail
+  # grep leaving at the first match can kill the writer with SIGPIPE, and a
+  # healthy backend then reads as "not yet".
+  health=$(docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" exec -T backend \
+       wget -qO- http://127.0.0.1:3000/health 2>/dev/null || true)
+  if grep -q '"status":"ok"' <<<"$health"; then
     ok "backend healthy in ${i}s"
     break
   fi
   sleep 1
   if [[ $i -eq 60 ]]; then
-    warn "Backend didn't reach /health within 60s, check logs:"
-    warn "  docker compose -f $ICESLAB_DIR/docker-compose.prod.yml logs backend"
+    warn "Backend didn't reach /health within 60s. Its log:"
+    docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" logs --tail 30 backend >&2 || true
+    warn "Full log: docker compose -f $ICESLAB_DIR/docker-compose.prod.yml logs backend"
   fi
 done
+
+# write_caddyfile <path>: the host Caddy in front of the panel, for
+# PANEL_DOMAIN, proxying to FRONTEND_PORT.
+#
+# Two access logs (A-267). The default one, /var/log/caddy/access.log, is what
+# fail2ban reads (iceslab-auth-bf: /api/auth/login, iceslab-probe-bf: scanner
+# paths), so it keeps every field as it is. The paths that carry a secret in
+# the URL, the subscription (SUB_PREFIX, default /sub), the node bootstrap
+# (/api/internal/bootstrap/<token>) and the two admin routes that take a
+# subscription token in the path (/api/users/by-subscription-token/<token>,
+# /api/settings/subscription/preview/<token>), go to their own log (log_name),
+# where the token is replaced by <token> and the client's address is cut to
+# its /24 (IPv6: /48). Neither jail matches those paths, so fail2ban loses
+# nothing. Both loggers are named and every request is sent to one of them by
+# path: with an unnamed `log` beside a named one, Caddy 2.11's adapter makes
+# the LAST block the site's default logger, and the named one written last
+# took every request, the login and the probes too (seen 26.10 in a local
+# run: access.log stayed empty). The plain one is still last, so anything
+# that skips routing lands there, not in the masked file.
+# A prefix changed in .env.production later is followed by the next deploy.sh,
+# which re-renders this file (refresh_host_caddyfile in scripts/ops/_lib.sh).
+#
+# ⚠ The same function, byte for byte, is in scripts/ops/_lib.sh: this
+# installer runs curl-piped, without the rest of scripts/, so it cannot source
+# it. bootstrap_checks_test.go holds the two copies to each other.
+#
+# Rotation is Caddy's own for `output file`: 100MiB per file, 10 files, 90
+# days (https://caddyserver.com/docs/caddyfile/directives/log, roll_size /
+# roll_keep / roll_keep_for). The masked log is smaller and keeps 7 days.
+# The error logger is the global `log` option, include / exclude by namespace
+# (https://caddyserver.com/docs/caddyfile/options#log); it stays on stderr,
+# that is journald, where it was.
+write_caddyfile() {
+  local prefix="${SUB_PREFIX:-/sub}"
+  # The backend's own rule for the prefix (config.ts): anything else and the
+  # backend refuses to start, so falling back cannot hide a working setup.
+  [[ "$prefix" =~ ^/[A-Za-z0-9_-]+$ ]] || prefix=/sub
+  cat > "$1" <<EOF
+# Caddy's error log (http.log.error, a failed upstream and the like) carries
+# the request, uri and address included, into journald. Not silenced, the
+# upstream's diagnostics are needed: taken out of the default logger and
+# written by its own, with the same mask as the access log below.
+{
+  log default {
+    exclude http.log.error
+  }
+  log iceslab_errors {
+    include http.log.error
+    format filter {
+      wrap json
+      request>uri regexp "^(${prefix}/|/api/internal/bootstrap/|/api/users/by-subscription-token/|/api/settings/subscription/preview/)[^/?]+" "\${1}<token>"
+      request>client_ip ip_mask 24 48
+      request>remote_ip ip_mask 24 48
+    }
+  }
+  # Cloudflare's addresses (A-009), from https://www.cloudflare.com/ips-v4 and
+  # /ips-v6 as of 2026-10-31. A request from one of them keeps the
+  # X-Forwarded-For Cloudflare sends, so the panel sees the client behind it;
+  # from anywhere else Caddy replaces the header with the address it got the
+  # request from. The list changes with this file: a deploy re-renders it.
+  # trusted_proxies_strict (Caddy 2.8+) reads that header from the right, so
+  # client_ip in the access log is the address Cloudflare appended, not the
+  # leftmost one the client may have written itself. Without it Caddy took the
+  # first untrusted address from the left, and fail2ban, which bans client_ip,
+  # banned whatever a client put in the header (seen live 31.10).
+  servers {
+    trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+    trusted_proxies_strict
+  }
+}
+
+${PANEL_DOMAIN} {
+  log iceslab_secret_paths {
+    output file /var/log/caddy/access-masked.log {
+      roll_size 10MiB
+      roll_keep 5
+      roll_keep_for 168h
+    }
+    format filter {
+      wrap json
+      request>uri regexp "^(${prefix}/|/api/internal/bootstrap/|/api/users/by-subscription-token/|/api/settings/subscription/preview/)[^/?]+" "\${1}<token>"
+      request>client_ip ip_mask 24 48
+      request>remote_ip ip_mask 24 48
+    }
+  }
+  log iceslab_access {
+    output file /var/log/caddy/access.log
+    format json
+  }
+  @secret_paths path ${prefix}/* /api/internal/bootstrap/* /api/users/by-subscription-token/* /api/settings/subscription/preview/*
+  @other_paths not path ${prefix}/* /api/internal/bootstrap/* /api/users/by-subscription-token/* /api/settings/subscription/preview/*
+  log_name @secret_paths iceslab_secret_paths
+  log_name @other_paths iceslab_access
+  reverse_proxy 127.0.0.1:${FRONTEND_PORT}
+}
+
+# Anti-probing: bare-IP / unknown hostname requests on :443 get a silent 204
+# so scanners can't fingerprint Iceslab.
+:443 {
+  tls internal
+  respond 204
+}
+EOF
+}
+
+# prepare_caddy_logs <Caddyfile>: every `output file` the Caddyfile names is
+# there and belongs to the user the caddy service runs as (User= of its unit,
+# caddy by default), before Caddy loads the file. A log Caddy cannot open fails
+# the whole reload. 26.10 on the stand: `caddy validate`, run as root, opened
+# the new access-masked.log and left it root:root 0600, and the reload, running
+# as caddy, got permission denied. The directory is made writable for that user
+# too, because rotation (roll_size) renames files in it. Same text in
+# scripts/ops/_lib.sh; apps/node/caddyfile_test.go holds the two together.
+prepare_caddy_logs() {
+  local u g f d
+  u="$(systemctl show -p User --value caddy 2>/dev/null || true)"
+  u="${u:-caddy}"
+  id -u "$u" >/dev/null 2>&1 || return 0
+  g="$(id -gn "$u")"
+  while read -r f; do
+    [[ -n "$f" ]] || continue
+    d="$(dirname "$f")"
+    [[ -d "$d" ]] || install -d -o "$u" -g "$g" -m 0750 "$d"
+    if ! command -v runuser >/dev/null 2>&1 || ! runuser -u "$u" -- test -w "$d" 2>/dev/null; then
+      chown "$u:$g" "$d"
+    fi
+    [[ -e "$f" ]] || install -o "$u" -g "$g" -m 0640 /dev/null "$f"
+    chown "$u:$g" "$f"
+  done < <(sed -nE 's/^[[:space:]]*output file ([^[:space:]{]+).*/\1/p' "$1")
+}
 
 if [[ -n "$PANEL_DOMAIN" ]]; then
   step "Caddy + TLS for ${PANEL_DOMAIN}"
@@ -564,26 +851,12 @@ if [[ -n "$PANEL_DOMAIN" ]]; then
     "${APT_ENV[@]}" apt-get "${APT_OPTS[@]}" update -y
     "${APT_ENV[@]}" apt-get "${APT_OPTS[@]}" install -y caddy
   fi
-  # Access log emitted to /var/log/caddy/access.log so fail2ban can read it
-  # (next step). JSON format keeps client_ip / status / uri reliably parsable
-  # for the iceslab-auth-bf and iceslab-probe-bf jails. /var/log/caddy is
-  # created by the caddy deb package; mode 0755 is its default.
-  cat > /etc/caddy/Caddyfile <<EOF
-${PANEL_DOMAIN} {
-  log {
-    output file /var/log/caddy/access.log
-    format json
-  }
-  reverse_proxy 127.0.0.1:${FRONTEND_PORT}
-}
-
-# Anti-probing: bare-IP / unknown hostname requests on :443 get a silent 204
-# so scanners can't fingerprint Iceslab.
-:443 {
-  tls internal
-  respond 204
-}
-EOF
+  SUB_PREFIX="$(sed -n 's/^SUBSCRIPTION_PATH_PREFIX=//p' "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
+  write_caddyfile /etc/caddy/Caddyfile
+  # What we wrote, so deploy.sh can tell this file from one the operator has
+  # edited since, and rewrite only the former.
+  sha256sum /etc/caddy/Caddyfile | cut -d' ' -f1 > /etc/caddy/.iceslab-caddyfile.sha256
+  prepare_caddy_logs /etc/caddy/Caddyfile
   systemctl enable --now caddy >/dev/null 2>&1 || true
   systemctl reload caddy || systemctl restart caddy
   ok "TLS will be issued by Let's Encrypt on first request"
@@ -592,19 +865,23 @@ EOF
   # per-(IP+username) lockout handle the request-level cases; fail2ban kicks in
   # earlier (drops packets at iptables/nft) so sustained bot traffic doesn't
   # cost us CPU/IO. Caveat: an iptables-level ban only works for direct
-  # connections. If Cloudflare or another reverse proxy fronts Caddy, fail2ban
-  # sees CF IPs in the log (or client_ip via the upstream-restored field) and
-  # can't block CF at the firewall. For CF deploys, add a CF WAF rule instead
-  # (docs/SECURITY.md, TODO).
+  # connections. Behind Cloudflare the log's client_ip is the client
+  # (trusted_proxies + trusted_proxies_strict in write_caddyfile), so the ban
+  # names the right address, but that client's requests reach this host from
+  # Cloudflare's addresses, which the ban does not drop: it stops the same
+  # client only when it comes straight to the origin. For CF deploys, add a CF
+  # WAF rule as well (docs/SECURITY.md, TODO).
   step "fail2ban (auth brute-force + probe scanner jails)"
   "${APT_ENV[@]}" apt-get "${APT_OPTS[@]}" install -y fail2ban
   install -d -m 0755 /etc/fail2ban/filter.d /etc/fail2ban/jail.d
   cat > /etc/fail2ban/filter.d/iceslab-auth-bf.conf <<'EOF'
 # Match 401/429 responses on /api/auth/login in Caddy's JSON access log.
-# <HOST> binds to client_ip so banned addr is the real upstream IP when
-# trusted_proxies is set; with direct (no proxy) traffic it's the same as
-# remote_ip. Order of "uri" vs "status" in JSON is stable inside one Caddy
-# release; .* between them tolerates field reordering across versions.
+# <HOST> binds to client_ip: behind Cloudflare the address Cloudflare
+# appended to X-Forwarded-For (read from the right, trusted_proxies_strict),
+# never one the client wrote; straight to the origin the header is not
+# trusted and it is remote_ip. Order of "uri" vs "status" in JSON is stable
+# inside one Caddy release; .* between them tolerates field reordering across
+# versions.
 [Definition]
 failregex = "client_ip":"<HOST>".*"uri":"/api/auth/login".*"status":(401|429)
 ignoreregex =

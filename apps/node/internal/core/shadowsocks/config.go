@@ -5,7 +5,7 @@
 // supports SS2022 multi-user out of the box (`protocol: "shadowsocks"`
 // inbound + `clients: [{password, email}]`). Running a SECOND xray
 // process with just SS config is wasteful but architecturally simpler
-// than refactoring XrayAdapter to manage multiple inbound types — and
+// than refactoring XrayAdapter to manage multiple inbound types, and
 // Single-Protocol-Per-Node deployment (recommended in ROADMAP) means
 // most installs only run one of these adapters anyway.
 package shadowsocks
@@ -16,11 +16,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/icecompany-tech/iceslab/apps/node/internal/atomicfile"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/core"
 )
 
-// InboundConfig is the static part of the SS inbound — generated once
+// nodeHasIPv6 is read at every render. A variable so tests can pin the answer:
+// the goldens would otherwise depend on the machine that runs them.
+var nodeHasIPv6 = core.HostHasGlobalIPv6
+
+// InboundConfig is the static part of the SS inbound, generated once
 // from admin settings and kept constant across user mutations.
 type InboundConfig struct {
 	// Tag uniquely identifies the inbound inside Xray. Default: "ss-in".
@@ -30,17 +36,17 @@ type InboundConfig struct {
 	ListenHost string
 
 	// ListenPort is the public TCP port the SS server listens on.
-	// SS doesn't have a "canonical" port — admins pick whatever doesn't
+	// SS doesn't have a "canonical" port, admins pick whatever doesn't
 	// collide with their other inbounds.
 	ListenPort int
 
 	// Method is the SS cipher. SS2022 (`2022-blake3-*`) recommended for
-	// new deployments — legacy AEAD kept for compat with old clients.
+	// new deployments, legacy AEAD kept for compat with old clients.
 	Method string
 
 	// ServerPSK is xray-core's SS2022 server-level password (the `password`
 	// at the `settings.` level, distinct from per-user `clients[].password`).
-	// Required for multi-user SS2022 — verified against XTLS/Xray-examples
+	// Required for multi-user SS2022, verified against XTLS/Xray-examples
 	// on 2026-05-07. An earlier iteration of this file omitted it.
 	ServerPSK string
 
@@ -91,11 +97,11 @@ func (c *InboundConfig) validate() error {
 	return nil
 }
 
-// ssClient mirrors xray's `clients` element for protocol=shadowsocks.
-// Per upstream xray-core, SS2022 multi-user requires `password` + `email`
-// per client (legacy SS uses inbound-level password, no per-user). We
-// always emit the SS2022 shape — clients on legacy ciphers tolerate the
-// extra `email` field.
+// ssClient is one user as the adapter holds it. On the wire (see
+// buildUserInboundSettings) every client carries `password` + `email`, and a
+// client on a legacy cipher also its `method`: with `clients` present xray
+// ignores the inbound-level password on a legacy cipher and knows each user by
+// their own password and method.
 type ssClient struct {
 	Password string `json:"password"`
 	Email    string `json:"email"`
@@ -108,19 +114,44 @@ type ssClient struct {
 // (password / email) can never drift between the two paths. Mirrors xray's
 // buildUserInboundSettings reuse.
 func buildUserInboundSettings(cfg InboundConfig, users []ssClient) map[string]any {
+	// Each client's stored Password is the user's raw xray UUID; derive the
+	// real SS2022 uPSK (valid base64 key) from it at render time so the key is
+	// method-aware (16 vs 32 bytes). The panel's subscription URI derives the
+	// same value (core.DeriveSsPassword), keeping client and server in sync.
+	// Pre-fix this emitted the raw UUID, which xray-core/sing-box reject as an
+	// invalid PSK length - SS2022 never actually authenticated.
+	//
+	// Legacy AEAD (not 2022-blake3) needs the cipher on EVERY client: for such
+	// a cipher xray-core builds each user from its own `method` and refuses an
+	// empty one ("unsupported cipher method: ", infra/conf/shadowsocks.go,
+	// Build, checked on the pinned 26.3.27). The inbound-level method is not
+	// inherited. SS2022 clients carry no method: the inbound's is theirs.
+	// Field bug E19: without this a legacy profile never started.
+	legacy := !strings.HasPrefix(cfg.Method, "2022-")
+	clients := make([]map[string]any, 0, len(users))
+	for _, u := range users {
+		c := map[string]any{
+			"password": core.DeriveSsPassword(u.Password, cfg.Method),
+			"email":    u.Email,
+		}
+		if legacy {
+			c["method"] = cfg.Method
+		}
+		clients = append(clients, c)
+	}
 	return map[string]any{
 		"method": cfg.Method,
 		// Server-level PSK (slice 24d, fix 2026-05-07). xray-core requires this
 		// at settings.password for SS2022 multi-user inbounds; clients combine
 		// it with per-user PSK as `ServerPSK:UserPSK` in the URI.
 		"password": cfg.ServerPSK,
-		"clients":  users,
+		"clients":  clients,
 		"network":  "tcp,udp", // SS2022 supports UDP relay
 	}
 }
 
 // renderConfig produces an Xray config.json for an SS-only deployment.
-// Stats wiring mirrors the xray adapter (see ../xray/config.go) — same
+// Stats wiring mirrors the xray adapter (see ../xray/config.go), same
 // `stats:{}` + `policy.levels.0.statsUserUplink/Downlink` + `api-in`
 // dokodemo-door so `xray api statsquery` works.
 func renderConfig(inbound InboundConfig, users []ssClient) ([]byte, error) {
@@ -129,8 +160,30 @@ func renderConfig(inbound InboundConfig, users []ssClient) ([]byte, error) {
 	}
 	cfg := inbound.withDefaults()
 
+	// E37: this is a second xray process, and it had the same hole the vless
+	// side closed in b5a1b91. With no `dns` section and freedom on AsIs every
+	// name went to the host's resolver, the stub that died on nl-01. Same
+	// servers and the same family choice as the xray adapter, from one place
+	// (core.DefaultResolvers, core.ResolveStrategy). The panel names no
+	// resolver for this adapter, so the default is the only section it gets.
+	strategy := core.ResolveStrategy(nodeHasIPv6())
+	servers := make([]any, 0, len(core.DefaultResolvers))
+	for _, s := range core.DefaultResolvers {
+		servers = append(servers, s)
+	}
+
 	doc := map[string]any{
-		"log":   map[string]any{"loglevel": "info"},
+		"dns": map[string]any{
+			"servers":       servers,
+			"queryStrategy": strategy,
+		},
+		// The same as the vless side of this binary (xray/config.go): the error
+		// log at `warning`, and the ACCESS log, which `loglevel` does not touch
+		// and which goes to stdout (journald) unless set, at `none`: a line per
+		// connection with the client's IP, the destination and the user. This
+		// is a second xray process on the same box, so it was filling the same
+		// journal from the other end.
+		"log":   map[string]any{"loglevel": "warning", "access": "none", "dnsLog": false},
 		"stats": map[string]any{},
 		"api": map[string]any{
 			"tag":      "api",
@@ -172,6 +225,8 @@ func renderConfig(inbound InboundConfig, users []ssClient) ([]byte, error) {
 			{
 				"protocol": "freedom",
 				"tag":      "direct",
+				// Names through the section above, not the host (E37).
+				"settings": map[string]any{"domainStrategy": strategy},
 				"streamSettings": map[string]any{
 					"sockopt": map[string]any{
 						"tcpCongestion": "bbr",
@@ -197,7 +252,7 @@ func renderConfig(inbound InboundConfig, users []ssClient) ([]byte, error) {
 
 // writeConfig atomically writes the config to disk via the shared
 // atomicfile helper (fsync(file) + fsync(dir) for power-loss durability).
-// Mode 0o600 — file contains all SS user passwords. Wave-14 #10: pre-wave
+// Mode 0o600, file contains all SS user passwords. Wave-14 #10: pre-wave
 // used a hand-rolled WriteFile+Rename with no fsync, contradicting every
 // other adapter's pattern and the atomicfile package's own docstring;
 // power-loss after rename could leave a torn config and dark SS users on

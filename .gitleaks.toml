@@ -1,0 +1,162 @@
+# gitleaks configuration.
+#
+# The first scan found thirteen "secrets", all of them test fixtures and CI
+# placeholders. That is the normal starting state: the scanner judges a string
+# by its entropy and cannot know whether it guards anything.
+#
+# The temptation is to silence it broadly. Resist that - a scanner that ignores
+# whole directories will also ignore the real key someone pastes into one of
+# them. Every entry below names WHAT is being allowed and WHY, so an addition is
+# a decision rather than a side effect.
+#
+# A fixture lives NEXT TO its test. To the author that is one thing; to the
+# scanner it is two, because an allowlist by path covers the test and not its
+# data. That is the third time this has cost a red run: when a fixture trips the
+# scanner, allow the VALUE, not the directory it happens to sit in.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fixtures and placeholders that guard nothing"
+
+paths = [
+  # Test files. Credentials here exist so an assertion has something to compare
+  # against; they are generated for the test and never reach a running system.
+  '''.*\.test\.ts$''',
+  '''.*_test\.go$''',
+  # The test environment file, committed on purpose so the suite runs without
+  # setup. Its values only ever address a throwaway local database.
+  '''^\.env\.test$''',
+]
+
+regexes = [
+  # CI placeholders. They are deliberately long enough to satisfy the config
+  # validator's minimum length, which is exactly what makes them look like keys.
+  '''ci-jwt-secret-must-be-at-least-32-chars-long''',
+  '''ci-smoke-secret-must-be-at-least-32-chars''',
+  # The literal name of the variable, matched where a workflow or example file
+  # assigns an obvious dummy. Real values never live in the repository: they are
+  # supplied through the environment on the host.
+  '''JWT_SECRET:\s*ci-''',
+  # The .env.test fixture value. Its whole purpose is to be recognised: the
+  # panel refuses to boot outside NODE_ENV=test when JWT_SECRET equals it, so
+  # nobody can ship the public fixture by accident. The scanner flagged the very
+  # constant that exists to prevent the leak.
+  #
+  # Matched by VALUE rather than by file, so it stays silent wherever it appears
+  # while a genuine key added to the same file is still caught. It also sits in
+  # git history, where a fix cannot remove it.
+  '''test_secret_at_least_32_characters_long_for_zod_validation''',
+  # The fake REALITY key the cascade golden fixtures carry. Base64 of the
+  # literal "hello-world-this-is-a-fake-key00", 43 characters: a real x25519 key
+  # is exactly that long, and the fixture has to be key-shaped or it does not
+  # exercise the code path it exists for.
+  #
+  # It ALREADY passes inside cascade_golden_test.go, which `paths` covers, and
+  # fails one directory away in testdata/. Allowed by VALUE rather than by
+  # adding testdata/ to `paths`: a cascade golden is precisely where somebody
+  # will one day paste a real key, because the easiest way to capture a
+  # reference config is to copy a live one, and an allowed directory would
+  # swallow that without a word.
+  '''aGVsbG8td29ybGQtdGhpcy1pcy1hLWZha2Uta2V5MDA''',
+  # The chain goldens (chain-entry/transit/exit.json), same story one phase
+  # later: a socks password and an SS2022 key, both of which have to be
+  # credential-shaped to render a config the engine will accept, and both of
+  # which turned CI red from inside a golden that `paths` does not cover.
+  #
+  # Written to be recognised rather than allowed by directory: the socks one
+  # says what it is outright, the SS2022 one is base64 of
+  # "iceslab-chain-fixture-psk-000000" because the cipher takes exactly 32
+  # bytes. A real key pasted into the same file is still caught.
+  '''chain-socks-fixture-password-0000''',
+  '''aWNlc2xhYi1jaGFpbi1maXh0dXJlLXBzay0wMDAwMDA''',
+  # The two values those replaced, as 21bcd89 committed them and 0923c4e took
+  # them out. The scan reads the whole HISTORY (ci.yml passes fetch-depth 0,
+  # because a secret committed and removed three commits later is still there),
+  # so replacing a fixture does not retire its old value: both spellings have to
+  # be allowed, or every future run trips over a commit nobody will touch again.
+  #
+  # Rewriting develop to erase a fixture password is the expensive way to fix
+  # two lines of allowlist, and neither value ever guarded anything.
+  '''chain-secret-0123456789''',
+  '''1GPU7kQeM6IuQXEDMSlfBdFSrLP4nJFgIQO2TAuMrXk''',
+  # The fixture TLS pair the phase-5 chain goldens carry, allowed by the first
+  # line of its own key body.
+  #
+  # A QUIC leg cannot be configured without a certificate, so a golden of one
+  # contains a private key by construction: not an accident to be cleaned up,
+  # the thing under test. It is minted once, it guards nothing, and it says so
+  # in its own subject: `CN=iceslab-fixture-not-a-secret`. Regenerating it means
+  # retaking the goldens and changing the line below, which is the intended
+  # amount of friction.
+  #
+  # By VALUE and not by directory, for the reason at the top of this file: a
+  # golden is exactly where somebody will one day paste a real key, because the
+  # easiest way to capture a reference config is to copy a live one, and an
+  # allowed directory would swallow that without a word. A test in
+  # chain.legs.test.ts keeps these bytes from appearing outside __testdata__.
+  '''MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ''',
+  # The Shadowsocks goldens (apps/node/internal/core/shadowsocks/testdata/
+  # render-ss-*.json, field bug E19), same story as the chain ones. The server
+  # keys say what they are: base64 of "iceslab-ss-fixture-psk-legacy-00" and
+  # "iceslab-ss-fix16". The client keys cannot: they are core.DeriveSsPassword
+  # of the fixture UUIDs 11111111-1111-4111-8111-111111111111 and
+  # 22222222-2222-4222-8222-222222222222, a sha256 by construction, so they are
+  # allowed by their first 21 characters, which the 16- and 32-byte keys of
+  # each UUID share. A real key pasted into the same file is still caught.
+  '''aWNlc2xhYi1zcy1maXh0dXJlLXBzay1sZWdhY3ktMDA''',
+  '''aWNlc2xhYi1zcy1maXgxNg''',
+  '''516QKhKOpDWSBfCyLZ2XH''',
+  '''7KsmJ\+rK\+b2uqf9K4gZOD''',
+  # The phase-8 leg tunnel goldens (cascades/__testdata__/tunnel8-*.conf,
+  # chain.tunnel.test.ts): four WireGuard-shaped keys that say what they are,
+  # base64 of "iceslab-tunnel-fixture-priv-from" and its three siblings. One
+  # prefix covers them, and only them: a real key pasted beside them does not
+  # start with it.
+  '''aWNlc2xhYi10dW5uZWwtZml4dHVyZS1''',
+  # The actions/cache key of the pinned geo lists in ci.yml ("Cache the pinned
+  # geo lists"): the sha256 of two public release files, v2fly dlc.dat and
+  # sing-geosite geosite.db. The same digests sit in the open in
+  # packages/shared/src/geo.ts (GEO_BUILTIN) and geo-dat.test.ts; the key
+  # guards nothing. Allowed by its exact shape, two digests between fixed
+  # words, so a real secret pasted into ci.yml is still caught. The scan reads
+  # history, where df28c4c holds it, so this line stays for good.
+  '''geo-dlc-[0-9a-f]{64}-sing-[0-9a-f]{64}''',
+  # The AmneziaWG 3.1 fixtures (amneziawg/testdata/geometry3-minted.json, the
+  # panel's __testdata__/vpnlink-awg3*.json and wgconf-awg3.conf, t07-6): each
+  # geometry carries a HeaderProtectionKey, 32 bytes base64, key-shaped because
+  # the agent's table refuses anything else. They say what they are: base64 of
+  # "iceslab-awg3-fixture-hpk-<nn>-0000". One prefix covers them, and only
+  # them: base64 of "iceslab-awg3-fixture-hpk", which a real key does not start
+  # with.
+  '''aWNlc2xhYi1hd2czLWZpeHR1cmUtaHBr''',
+  # The WARP key of the exit-policy chain golden (E53, chain-exit-policy.json):
+  # a WireGuard private key, 32 bytes, that says what it is, base64 of
+  # "iceslab-warp-fixture-key-0000000". Allowed by that value and nothing
+  # wider, so a real WARP account pasted into a golden is still caught.
+  '''aWNlc2xhYi13YXJwLWZpeHR1cmUta2V5LTAwMDAwMDA''',
+  # History, guarding nothing: the eight keys the minter drew for that fixture
+  # before it was taught to say what it is (92b471a, the goldens of a4ad8bc
+  # carry #0). The scan reads history, so they stay allowed for good.
+  '''CzpTkdFCW89NLCYwz9m1dvdo77wiWYFfNgcIsbPOshM=''',
+  '''rY91yPmHlEevgxF4zICWgc3SbcIRgWkSQE6qAv1dmvM=''',
+  '''WTMFZA1a3LOWeHArLn9F41xeh3TaS7O6k2\+KEIzd1nQ=''',
+  '''/iplKlhQ4o/F\+y2Lrt7oBPynSuFyk1wPfgnvhUfE0Qg=''',
+  '''FTGBajpdYYgVuJnlrrFW0xkCrgwuOz9R7u31tXpEdek=''',
+  '''HTmCZ5CiQzsSYyxTi4E5\+\+iyaBf7fiUYZZ\+eL7FrH2c=''',
+  '''mRiVJ/GPtJW3K7gDFf\+WDwvgLcQHQPzZ8e6/mnTr5zY=''',
+  '''3ueLgucjhP\+q4AuhvRGy7iWu/3IHYN25HcwBgHhVqYM=''',
+  # The REALITY public key of the synthetic nodes the template dry run fills
+  # (subscription-templates/templates.dryrun.ts, A-236) and of the
+  # core-loading own-preset test: key-shaped, 32 bytes base64url, so xray
+  # and sing-box load the node. It says what it is: base64 of
+  # "iceslab-dryrun-reality-fixture-0". Allowed by the prefix of that phrase,
+  # base64 of "iceslab-dryrun-reality-fixture", which a real key does not
+  # start with.
+  '''aWNlc2xhYi1kcnlydW4tcmVhbGl0eS1maXh0dXJl''',
+  # History, guarding nothing: the random key-shaped value the same fixtures
+  # carried before (09326d9a and the A-229 part 4 test). The scan reads
+  # history, so it stays allowed for good.
+  '''Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBLjyFlw''',
+]

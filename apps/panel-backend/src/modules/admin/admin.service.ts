@@ -2,7 +2,7 @@ import bcrypt from 'bcrypt';
 import { prisma } from '../../prisma.js';
 import type { CreateAdminInput } from './admin.schemas.js';
 import { mapAdminToPublic, type PublicAdminDto } from './admin.mapper.js';
-import { notifyTelegramAsync, escapeMarkdown } from '../../lib/telegram-notify.js';
+import { notifyTelegramAsync, escapeMarkdown } from '../../lib/notify/telegram-notify.js';
 
 const BCRYPT_COST = 12;
 
@@ -27,7 +27,7 @@ export class RegistrationDisabledError extends Error {
   }
 }
 
-// Postgres advisory-lock key for the bootstrap path. Arbitrary constant —
+// Postgres advisory-lock key for the bootstrap path. Arbitrary constant,
 // only matters that every bootstrap attempt picks the same value so the
 // lock actually serializes them. int4 range (signed 32-bit).
 const BOOTSTRAP_LOCK_KEY = 91_823_746;
@@ -63,7 +63,7 @@ export async function createAdmin(input: CreateAdminInput): Promise<PublicAdminD
 
 // bootstrapFirstAdmin is the only path that creates the very first admin
 // (no auth required). Two concurrent POSTs to /api/auth/register would
-// otherwise both see count===0 and both succeed — bypassing the "only one
+// otherwise both see count===0 and both succeed, bypassing the "only one
 // bootstrap" invariant. We serialize via a Postgres transaction-scoped
 // advisory lock: every concurrent attempt waits for the lock, then re-checks
 // the count under the lock. Lock is auto-released at transaction end.
@@ -103,13 +103,22 @@ export async function findAdminByUsername(username: string) {
 }
 
 export async function findAdminById(id: string) {
-  return prisma.adminUser.findFirst({
-    where: { id, deletedAt: null },
-  });
+  // By key, not findFirst: findFirst drops a filter whose value is undefined,
+  // and `{ id: undefined, deletedAt: null }` is the first live admin there is
+  // (A-290). findUnique refuses a missing key instead of matching anything.
+  if (!id) return null;
+  const admin = await prisma.adminUser.findUnique({ where: { id } });
+  return admin && admin.deletedAt === null ? admin : null;
 }
 
 export async function verifyPassword(plaintext: string, hash: string): Promise<boolean> {
   return bcrypt.compare(plaintext, hash);
+}
+
+/** A-039: the admin's new password, hashed at the cost every other one is. */
+export async function setAdminPassword(adminId: string, plaintext: string): Promise<void> {
+  const passwordHash = await bcrypt.hash(plaintext, BCRYPT_COST);
+  await prisma.adminUser.update({ where: { id: adminId }, data: { passwordHash } });
 }
 
 /**

@@ -42,6 +42,29 @@ const ssEp: SubscriptionEndpoint = {
   uri: 'ss://...',
 };
 
+const shadowtlsEp: SubscriptionEndpoint = {
+  protocol: 'shadowtls',
+  nodeName: 'eu-1',
+  host: 'n1.example.com',
+  port: 443,
+  shadowtlsPassword: 'stls-user-pw',
+  handshake: 'www.microsoft.com',
+  ssMethod: '2022-blake3-aes-128-gcm',
+  ssPassword: 'inner-ss-key',
+  uri: '',
+};
+
+const mieruEp: SubscriptionEndpoint = {
+  protocol: 'mieru',
+  nodeName: 'eu-1',
+  host: 'n1.example.com',
+  port: 2012,
+  username: 'alice',
+  password: 'cabc78ae-94e3-4a16-936a-133d059acfac',
+  mtu: 1400,
+  uri: 'mieru://...',
+};
+
 describe('buildClashYaml', () => {
   it('emits a hysteria2 proxy entry with mandatory fields', () => {
     const out = buildClashYaml([hysteriaEp]);
@@ -51,6 +74,18 @@ describe('buildClashYaml', () => {
     expect(out).toContain('server: n1.example.com');
     expect(out).toContain('port: 443');
     expect(out).toContain('password: hy-secret');
+  });
+
+  it('emits shadowtls as an ss proxy with the shadow-tls plugin', () => {
+    const out = buildClashYaml([shadowtlsEp]);
+    expect(out).toContain('- name: eu-1-shadowtls');
+    expect(out).toContain('type: ss');
+    expect(out).toContain('2022-blake3-aes-128-gcm'); // inner cipher
+    expect(out).toContain('inner-ss-key'); // inner ss key (cipher password)
+    expect(out).toContain('plugin: shadow-tls');
+    expect(out).toContain('www.microsoft.com'); // handshake host in plugin-opts
+    expect(out).toContain('stls-user-pw'); // per-user shadowtls password
+    expect(out).toContain('version: 3');
   });
 
   it('emits a vless reality proxy entry with reality-opts block', () => {
@@ -63,7 +98,7 @@ describe('buildClashYaml', () => {
     expect(out).toContain('reality-opts:');
     expect(out).toContain('public-key: pubkey-base64url');
     expect(out).toContain('short-id: abc123');
-    // SNI must be quoted because of the dots — but bare alnum + dots is allowed
+    // SNI must be quoted because of the dots, but bare alnum + dots is allowed
     // by our yamlString, so no quotes needed.
     expect(out).toContain('servername: www.cloudflare.com');
   });
@@ -79,7 +114,7 @@ describe('buildClashYaml', () => {
     const out = buildClashYaml([]);
     expect(out).toContain('- MATCH,DIRECT');
     expect(out).not.toContain('- MATCH,Auto');
-    // Empty proxies/groups must be valid YAML — `[]` is the safe form.
+    // Empty proxies/groups must be valid YAML, `[]` is the safe form.
     expect(out).toMatch(/proxies:\s*\n\s+\[\]/);
     expect(out).toMatch(/proxy-groups:\s*\n\s+\[\]/);
   });
@@ -104,7 +139,7 @@ describe('buildClashYaml', () => {
     expect(buildClashYaml([hysteriaEp]).endsWith('\n')).toBe(true);
   });
 
-  // ───── Slice 24c part 3a — Trojan subprotocol ─────
+  // ───── Slice 24c part 3a: Trojan subprotocol ─────
 
   it('emits a trojan proxy entry when subprotocol=trojan', () => {
     const out = buildClashYaml([trojanEp]);
@@ -142,7 +177,7 @@ describe('buildClashYaml', () => {
     expect(out).not.toContain('reality-opts');
   });
 
-  // ───── Slice 24d — Shadowsocks ─────
+  // ───── Slice 24d: Shadowsocks ─────
 
   it('emits a shadowsocks (ss) proxy entry with cipher + password + udp', () => {
     const out = buildClashYaml([ssEp]);
@@ -165,7 +200,33 @@ describe('buildClashYaml', () => {
     expect(out).toMatch(/- eu-1-shadowsocks/);
   });
 
-  // ───── Slice 24c part 2 — transports ─────
+  // ───── Mieru (issue #29) ─────
+
+  it('emits a mieru proxy entry with the TCP transport and user credentials', () => {
+    const out = buildClashYaml([mieruEp]);
+    expect(out).toContain('- name: eu-1-mieru');
+    expect(out).toContain('type: mieru');
+    expect(out).toContain('server: n1.example.com');
+    expect(out).toContain('port: 2012');
+    expect(out).toContain('transport: TCP');
+    expect(out).toContain('username: alice');
+    expect(out).toContain('password: cabc78ae-94e3-4a16-936a-133d059acfac');
+    // mihomo has no key for either, so emitting them would be inventing config.
+    expect(out).not.toContain('mtu');
+    expect(out).not.toContain('multiplexing');
+  });
+
+  it('puts mieru in the proxy group instead of dropping the node silently', () => {
+    // The gap this closes: a user whose only endpoint was mieru got a valid
+    // profile with no proxies at all, and a MATCH,DIRECT catch-all, so their
+    // traffic went straight out unproxied while the import looked successful.
+    const out = buildClashYaml([mieruEp]);
+    expect(out).toMatch(/proxies:\n {2}- name: eu-1-mieru/);
+    expect(out).toContain('      - eu-1-mieru');
+    expect(out.trimEnd().endsWith('- MATCH,Auto')).toBe(true);
+  });
+
+  // ───── Slice 24c part 2: transports ─────
 
   it('emits ws-opts with path + Host header for ws network', () => {
     const out = buildClashYaml([
@@ -177,14 +238,46 @@ describe('buildClashYaml', () => {
     expect(out).toContain('Host: cdn.example.com');
   });
 
-  it('emits httpupgrade-opts for httpupgrade network', () => {
+  it('writes httpupgrade as ws with v2ray-http-upgrade, the only form mihomo knows (A-133)', () => {
     const out = buildClashYaml([
       { ...xrayEp, network: 'httpupgrade' as const, path: '/u', hostHeader: 'cdn.example.com' },
     ]);
-    expect(out).toContain('network: httpupgrade');
-    expect(out).toContain('httpupgrade-opts:');
+    expect(out).toContain('network: ws');
+    expect(out).not.toContain('network: httpupgrade');
+    expect(out).not.toContain('httpupgrade-opts');
+    expect(out).toContain('ws-opts:');
     expect(out).toContain('path: /u');
-    expect(out).toContain('host: cdn.example.com');
+    expect(out).toContain('Host: cdn.example.com');
+    expect(out).toContain('v2ray-http-upgrade: true');
+  });
+
+  it('carries a non-auto XHTTP mode, and no mode key for auto (A-133)', () => {
+    const one = buildClashYaml([{ ...xrayEp, network: 'xhttp' as const, xhttpMode: 'stream-one' as const }]);
+    expect(one).toContain('mode: stream-one');
+    for (const mode of ['auto', undefined] as const) {
+      const out = buildClashYaml([{ ...xrayEp, network: 'xhttp' as const, path: '/xh', xhttpMode: mode }]);
+      expect(out, String(mode)).not.toMatch(/^\s+mode:/m);
+    }
+  });
+
+  // A-133: a network mihomo does not know is read as TCP there, so it is left out.
+  it('writes xhttp for vless with xhttp-opts, and leaves out what mihomo would dial as TCP', () => {
+    const xhttp = buildClashYaml([{ ...xrayEp, network: 'xhttp' as const, path: '/xh', hostHeader: 'cdn.example.com' }]);
+    expect(xhttp).toContain('network: xhttp');
+    expect(xhttp).toContain('xhttp-opts:');
+    expect(xhttp).toContain('path: /xh');
+    expect(xhttp).toContain('host: cdn.example.com');
+
+    const unspoken: SubscriptionEndpoint[] = [
+      { ...xrayEp, nodeName: 'kcp-vless', network: 'kcp' as const },
+      { ...xrayEp, nodeName: 'kcp-vmess', network: 'kcp' as const, subprotocol: 'vmess' as const },
+      { ...xrayEp, nodeName: 'kcp-trojan', network: 'kcp' as const, subprotocol: 'trojan' as const },
+      { ...xrayEp, nodeName: 'xhttp-vmess', network: 'xhttp' as const, subprotocol: 'vmess' as const },
+      { ...xrayEp, nodeName: 'xhttp-trojan', network: 'xhttp' as const, subprotocol: 'trojan' as const },
+    ];
+    const out = buildClashYaml(unspoken);
+    for (const e of unspoken) expect(out, e.nodeName).not.toContain(e.nodeName);
+    expect(out).not.toContain('network: kcp');
   });
 
   it('emits grpc-opts with grpc-service-name for grpc network', () => {
@@ -205,14 +298,47 @@ describe('buildClashYaml', () => {
   // ───── Routing Templates (R1c) ─────
 
   describe('routingPreset', () => {
-    it('default proxy-all output is byte-identical to pre-R1 (no geo block, no preset rules)', () => {
+    it('proxy-all carries no routing rules and no geo databases', () => {
       expect(buildClashYaml([xrayEp], { routingPreset: 'proxy-all' })).toBe(
         buildClashYaml([xrayEp]),
       );
       const out = buildClashYaml([xrayEp]);
       expect(out).not.toContain('GEOSITE');
+      // Nothing in this preset resolves a geo category, so fetching the
+      // databases would be download for its own sake.
       expect(out).not.toContain('geox-url');
-      expect(out.startsWith('proxies:')).toBe(true);
+    });
+
+    it('proxy-all emits a loop-safe DNS block so TUN clients can resolve', () => {
+      // Without this the profile imports cleanly and then resolves nothing in
+      // TUN mode, which users report as a broken client rather than a broken
+      // config. See PROXY_ALL_DNS_LINES for why this replaced the old
+      // byte-identical-to-pre-R1 guarantee.
+      const out = buildClashYaml([xrayEp]);
+      expect(out).toContain('dns:');
+      expect(out).toContain('  enable: true');
+      expect(out).toContain('  enhanced-mode: fake-ip');
+
+      // The bootstrap resolvers must be plain IPs: they are what resolves the
+      // DoH hostnames and the node's own address, neither of which can travel
+      // through a tunnel that is not up yet.
+      const bootstrap = out.slice(
+        out.indexOf('  default-nameserver:'),
+        out.indexOf('  nameserver:'),
+      );
+      expect(bootstrap).toContain('    - 1.1.1.1');
+      expect(bootstrap).not.toContain('https://');
+      expect(out).toContain('  proxy-server-nameserver:');
+
+      // Everything else is DoH, so the queries this preset does make are not
+      // readable by the local network.
+      expect(out).toContain('    - https://1.1.1.1/dns-query');
+
+      // No geo policy here: proxy-all has no domain that should stay local.
+      expect(out).not.toContain('nameserver-policy');
+
+      // DNS precedes the proxies, as in the split presets.
+      expect(out.indexOf('dns:')).toBeLessThan(out.indexOf('proxies:'));
     });
 
     it('ru-split emits geo block with jsdelivr mirrors and auto-update', () => {
@@ -250,9 +376,7 @@ describe('buildClashYaml', () => {
       expect(out.trimEnd().endsWith('- MATCH,DIRECT')).toBe(true);
     });
 
-    it('ru-split emits split-DNS block (R2); proxy-all does not', () => {
-      expect(buildClashYaml([xrayEp])).not.toContain('dns:');
-
+    it('ru-split emits split-DNS block (R2) with the RU nameserver policy', () => {
       const out = buildClashYaml([xrayEp], { routingPreset: 'ru-split' });
       expect(out).toContain('dns:');
       expect(out).toContain('  enable: true');

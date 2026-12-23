@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/subprocess"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
 )
 
 const Name = "xray"
@@ -26,7 +29,7 @@ const apiCallTimeout = 5 * time.Second
 // Config is the per-instance settings for an XrayAdapter.
 type Config struct {
 	// BinaryPath to the `xray` executable. If empty, the adapter runs in
-	// "config-only" mode (writes config.json but doesn't spawn xray) — useful
+	// "config-only" mode (writes config.json but doesn't spawn xray), useful
 	// for tests and dev environments without xray installed.
 	BinaryPath string
 
@@ -43,6 +46,16 @@ type Config struct {
 	// Defaults to os/exec; tests inject a fake to assert behaviour without
 	// shelling out.
 	RunCmd RunCmdFunc
+
+	// MemoryLimitBytes arms the subprocess memory watchdog for xray when > 0
+	// (0 = off, the pre-2026-08 behaviour). main.go derives it from a percent
+	// of host RAM. See subprocess.Config.MemoryLimitBytes for the trade-off:
+	// a restart drops live connections, so this ceiling is meant to sit high.
+	//
+	// xray specifically because that is where the memory problem showed up in
+	// the field (XHTTP inbounds); the mechanism itself is protocol-agnostic
+	// and can be armed for other cores by passing a limit the same way.
+	MemoryLimitBytes uint64
 }
 
 // RunCmdFunc executes an external command synchronously and returns its
@@ -62,11 +75,33 @@ type Adapter struct {
 	users   map[string]xrayClient // key: userId
 	started bool                  // set true after first successful regenerateAndRestart
 
+	// versions remembers `xray version` until the binary on disk changes: the
+	// installer replaces xray under a running agent, and a once-per-process
+	// answer kept reporting the old version after exactly that.
+	versions core.VersionProbe
+
 	// cascade holds the optional C3 chaining fragments (link-in inbound,
 	// link-out outbound, routing rules) for THIS node's hop, pushed by the
 	// panel via ApplyInbound. nil = node is not part of any cascade, in which
 	// case rendering is byte-identical to a plain node.
 	cascade *CascadeFragments
+
+	// cascadeFromNode says the cascade in THIS push came from the node-level
+	// block, so the transitional copy still riding on the inbound is not ours to
+	// read (see ApplyCascade).
+	//
+	// Per push, not latched once and for all. An agent that outlives a rollback
+	// of the panel to a version that only sends the inbound copy would otherwise
+	// go on ignoring it and sit without a cascade, silently and for good. It is
+	// therefore written on EVERY ApplyCascade, including the one that carries
+	// nothing, which is why the server calls it even when there is nothing to
+	// deliver.
+	cascadeFromNode bool
+
+	// chainHolds: the chain process holds this node's cascade in this push
+	// (core.ChainAware, E47). Then the legs are the chain's, a nil
+	// ApplyCascade clears the cascade, and the copy on the inbound is not read.
+	chainHolds bool
 
 	// selfSteal is the K9-B local TLS fallback, running only while the inbound
 	// is REALITY self-steal mode. nil otherwise. Lifecycle is managed in
@@ -75,9 +110,383 @@ type Adapter struct {
 
 	proc *subprocess.Subprocess
 
+	// Restart tally (under mu). Lives on the ADAPTER, not on Subprocess, on
+	// purpose: every config push builds a fresh Subprocess, so per-process
+	// counters would reset to zero at the worst possible moment. Fed by
+	// recordRestart via subprocess.Config.OnRestart, read by RestartStats.
+	restartsCrash     int
+	restartsMemory    int
+	lastRestartAt     time.Time
+	lastRestartReason string
+	// countingSince: when this adapter started tallying (agent start). Sent
+	// alongside the counters so a bare "3 restarts" has a time window.
+	countingSince time.Time
+
+	// inbounds holds every inbound the panel has pushed, keyed by its panel id.
+	// cfg.Inbound remains the install-time/legacy single inbound and is used
+	// when the panel is older and sends no id.
+	//
+	// A map rather than a slice: a push REPLACES one inbound by identity, and
+	// the panel sends them one call at a time. Order is restored on render by
+	// sorting on the key, so a config regenerated from the same state is
+	// byte-identical - otherwise every push would look like a change and
+	// restart the core for nothing.
+	inbounds map[string]InboundConfig
+
+	// policy is the node-level routing policy (dto.NodePolicy.Rules), which
+	// belongs to the NODE and not to any one inbound: it is pushed once per
+	// applyInbounds and rendered into the single routing block every inbound
+	// shares. nil = no policy, which renders exactly as before it existed.
+	policy []dto.NodePolicyRule
+
+	// dns is the resolver the node's users get (dto.DnsCfg), pushed once per
+	// applyInbounds alongside the policy. It belongs to the NODE for a hard
+	// reason: the core keeps ONE dns section per process, and this process is
+	// the node's. nil = no section at all, the state every node is in today.
+	dns *dto.DnsCfg
+
+	// geo is the fingerprint of the geo files xray reads, as the last push
+	// named them; geoRunning is the one the running process started with.
+	// They differ when a push replaced a `.dat` under an unchanged config,
+	// and FlushGeo is what closes the gap (core.GeoReceiver).
+	geo        string
+	geoRunning string
+
+	// policyDrawn (A-232): the policy report of the last render in force.
+	policyDrawn *dto.PolicyDrawn
+
 	// restartMu serializes regenerateAndRestart so concurrent config changes
 	// can't race the subprocess swap. Never held together with mu across IO.
 	restartMu sync.Mutex
+}
+
+// PolicyDrawn implements core.PolicyDrawnReporter (A-232): what the last render
+// in force did with the node policy; nil until one is.
+func (a *Adapter) PolicyDrawn() *dto.PolicyDrawn {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.policyDrawn
+}
+
+// ApplyPolicy implements core.PolicyReceiver: store the node-level policy and
+// re-render if it actually changed.
+//
+// Compared by its rendered form rather than by struct equality: the rules carry
+// slices, and a push that repeats the same policy has to be a no-op. Without
+// that, every applyInbounds would look like a change and restart the core,
+// dropping every live connection on the node for nothing.
+//
+// An empty or absent policy is a legitimate state and not "leave what you had":
+// it is how a policy gets REMOVED, and treating it as no news would leave the
+// last one running forever.
+func (a *Adapter) ApplyPolicy(raw json.RawMessage) error {
+	var parsed dto.NodePolicy
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			return fmt.Errorf("xray ApplyPolicy: %w", err)
+		}
+	}
+
+	// Reject an action this core cannot render BEFORE storing it, so a bad
+	// policy cannot wedge every later render.
+	if _, err := buildPolicyRules(parsed.Rules); err != nil {
+		return fmt.Errorf("xray ApplyPolicy: %w", err)
+	}
+
+	a.mu.Lock()
+	unchanged := policyEqual(a.policy, parsed.Rules)
+	if unchanged {
+		a.mu.Unlock()
+		return nil
+	}
+	prev := a.policy
+	a.policy = parsed.Rules
+	count := len(parsed.Rules)
+	a.mu.Unlock()
+
+	a.logger.Info("xray ApplyPolicy: policy changed, regenerating", "rules", count)
+	err := a.regenerateAndRestart(context.Background())
+	if isRefused(err) {
+		// Same rule as ApplyInbound (A-130): what the core refused is not kept.
+		a.mu.Lock()
+		if policyEqual(a.policy, parsed.Rules) {
+			a.policy = prev
+		}
+		a.mu.Unlock()
+	}
+	return err
+}
+
+// ApplyDns implements core.DnsReceiver: store the node's resolver and re-render
+// if it actually changed.
+//
+// Separate from ApplyPolicy rather than bundled with it, although both arrive in
+// the same request: they are independent settings, and a policy this core cannot
+// render must not also cost the operator the resolver change they made in the
+// same save. The price is that changing BOTH in one push restarts the core
+// twice, which is the shape applyInbounds already has for policy and inbounds.
+//
+// Compared by its rendered form, like the policy: the struct carries slices, and
+// a push repeating the same resolver has to be a no-op or every applyInbounds
+// would restart the core and drop every live connection on the node.
+//
+// An absent resolver is a legitimate state and not "leave what you had": it is
+// how one gets REMOVED, and reading it as no news would leave the node
+// answering through a resolver the operator has taken off it.
+func (a *Adapter) ApplyDns(raw json.RawMessage) error {
+	var parsed *dto.DnsCfg
+	if len(raw) > 0 && string(raw) != "null" {
+		var decoded dto.DnsCfg
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			return fmt.Errorf("xray ApplyDns: %w", err)
+		}
+		// A section with no servers is not a resolver, and rendering it would
+		// hand xray an empty `servers` array, which it refuses - taking the
+		// node's inbounds down with it.
+		if len(decoded.Servers) == 0 {
+			return errors.New("xray ApplyDns: a dns section with no servers")
+		}
+		parsed = &decoded
+	}
+
+	a.mu.Lock()
+	if dnsEqual(a.dns, parsed) {
+		a.mu.Unlock()
+		return nil
+	}
+	prev := a.dns
+	a.dns = parsed
+	a.mu.Unlock()
+
+	a.logger.Info("xray ApplyDns: resolver changed, regenerating", "named", parsed != nil)
+	err := a.regenerateAndRestart(context.Background())
+	if isRefused(err) {
+		// Same rule as ApplyInbound (A-130): what the core refused is not kept.
+		a.mu.Lock()
+		if a.dns == parsed {
+			a.dns = prev
+		}
+		a.mu.Unlock()
+	}
+	return err
+}
+
+// ApplyCascade implements core.CascadeReceiver: take this node's hop in a
+// cascade from the node-level block and re-render if it changed.
+//
+// nil means the push carried no node-level cascade. That is a legitimate and,
+// for one release, the NORMAL state: the panel sends the block and the old
+// inbound copy from the same object, and an agent that understands both prefers
+// the block. So nil here does not clear anything, it hands the decision back to
+// ApplyInbound, which is where the transitional copy is read.
+//
+// Compared by its rendered form, like the policy and the resolver: a push that
+// repeats the same chain has to be a no-op, or every applyInbounds would restart
+// the core and drop every live connection on the node.
+func (a *Adapter) ApplyCascade(fragments json.RawMessage) error {
+	var parsed *CascadeFragments
+	if len(fragments) > 0 && string(fragments) != "null" {
+		var decoded CascadeFragments
+		if err := json.Unmarshal(fragments, &decoded); err != nil {
+			return fmt.Errorf("xray ApplyCascade: %w", err)
+		}
+		parsed = &decoded
+	}
+
+	a.mu.Lock()
+	// Written on every call: the flag means "in this push", see its declaration.
+	// While the chain holds the cascade, nothing on the inbound is ours to read
+	// either (E47).
+	a.cascadeFromNode = parsed != nil || a.chainHolds
+	if parsed == nil && a.chainHolds {
+		// The legs are the chain's: whatever this core drew of the cascade before
+		// (a transit's link-in from the inbound copy, bound to the port the chain
+		// now needs) goes, in one restart, and only if there was something.
+		if a.cascade == nil {
+			a.mu.Unlock()
+			return nil
+		}
+		prev := a.cascade
+		a.cascade = nil
+		a.mu.Unlock()
+		a.logger.Info("xray ApplyCascade: the chain process holds the cascade, dropping the legs from xray")
+		return a.revertRefusedCascade(a.regenerateAndRestart(context.Background()), nil, prev)
+	}
+	if parsed == nil || cascadeEqual(a.cascade, parsed) {
+		a.mu.Unlock()
+		return nil
+	}
+	prev := a.cascade
+	a.cascade = parsed
+	a.mu.Unlock()
+
+	a.logger.Info("xray ApplyCascade: cascade changed, regenerating")
+	return a.revertRefusedCascade(a.regenerateAndRestart(context.Background()), parsed, prev)
+}
+
+// revertRefusedCascade: same rule as ApplyInbound (A-130), what the core
+// refused is not kept. `stored` is what the call put in a.cascade; a newer
+// value there is not ours to undo.
+func (a *Adapter) revertRefusedCascade(err error, stored, prev *CascadeFragments) error {
+	if !isRefused(err) {
+		return err
+	}
+	a.mu.Lock()
+	if a.cascade == stored {
+		a.cascade = prev
+	}
+	a.mu.Unlock()
+	return err
+}
+
+// SetChainHolds implements core.ChainAware; the server calls it before
+// ApplyCascade on every push.
+func (a *Adapter) SetChainHolds(held bool) {
+	a.mu.Lock()
+	a.chainHolds = held
+	a.mu.Unlock()
+}
+
+// NoteGeo implements core.GeoReceiver: remember what the files are now. No
+// restart here; see FlushGeo.
+func (a *Adapter) NoteGeo(fingerprint string) {
+	a.mu.Lock()
+	a.geo = fingerprint
+	a.mu.Unlock()
+}
+
+// FlushGeo implements core.GeoReceiver: restart a running xray whose process
+// started before the files it reads were replaced. A push that restarted it
+// anyway already closed the gap, and an xray that runs nothing has nothing to
+// reload; its next start reads what is there.
+func (a *Adapter) FlushGeo(ctx context.Context) error {
+	a.mu.Lock()
+	stale := a.proc != nil && a.geo != a.geoRunning
+	a.mu.Unlock()
+	if !stale {
+		return nil
+	}
+	a.logger.Info("xray: geo files changed under a running config, restarting")
+	return a.regenerateAndRestart(ctx)
+}
+
+func policyEqual(a, b []dto.NodePolicyRule) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	ja, errA := json.Marshal(a)
+	jb, errB := json.Marshal(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return string(ja) == string(jb)
+}
+
+// RetainInbounds implements core.InboundReconciler: forget every inbound the
+// panel no longer sends, then re-render if anything was dropped.
+//
+// This is what makes deletion work at all. The push arrives inbound by inbound,
+// so an adapter that only ever adds keeps serving a deleted one indefinitely -
+// a listener the operator believes is gone, still accepting its old users.
+//
+// A push carrying NO xray inbounds is meaningful, not a no-op to ignore: it
+// means the last one was removed. Note the deliberate exception below for the
+// legacy single inbound.
+func (a *Adapter) RetainInbounds(keep []string) error {
+	keepSet := make(map[string]struct{}, len(keep))
+	for _, id := range keep {
+		keepSet[id] = struct{}{}
+	}
+
+	a.mu.Lock()
+	dropped := make([]string, 0)
+	for id := range a.inbounds {
+		if _, ok := keepSet[id]; !ok {
+			delete(a.inbounds, id)
+			dropped = append(dropped, id)
+		}
+	}
+	remaining := len(a.inbounds)
+	// The install-time inbound has no panel id and is not managed here; it only
+	// applies while the panel has pushed nothing identified, and only when it is
+	// usable at all. On a node installed empty it carries no REALITY key, so
+	// with the last inbound gone there is nothing to fall back TO - the node
+	// then serves nobody, which is a legitimate state and not an error.
+	legacyOnly := remaining == 0 && a.cfg.Inbound.RealityPrivateKey != ""
+	servesNobody := remaining == 0 && !legacyOnly
+	a.mu.Unlock()
+
+	if len(dropped) == 0 {
+		return nil
+	}
+	a.logger.Info("xray: inbounds removed by the panel, regenerating",
+		"dropped", dropped, "remaining", remaining,
+		"fallingBackToInstallTime", legacyOnly, "servesNobody", servesNobody)
+	return a.regenerateAndRestart(context.Background())
+}
+
+// inboundTagFor derives a per-inbound xray tag from the panel's inbound id.
+//
+// Unique because xray refuses a config with two identically tagged inbounds -
+// and refuses the WHOLE config, so a clash would take every inbound down, not
+// just the offender. Stable because traffic counters are tagged with it: a tag
+// that changed between pushes would read as a new inbound and zero the
+// accounting on this node.
+//
+// Derived from the id rather than random for that same reason, and prefixed
+// with the base tag so a human reading the config still sees what it is.
+//
+// The WHOLE id (A-131, 22.10): the first 8 characters were taken, and two
+// bindings whose ids share them (1 in about 4 billion per pair with random
+// uuids, every pair of fixtures like ...0001 and ...0002 that differ at the
+// end) got one tag, and xray refused the node's whole config. The tags of a
+// running core change once with this, which costs nothing extra: the agent's
+// update restarts xray, and its counters start over then anyway.
+func inboundTagFor(inboundID, baseTag string) string {
+	if baseTag == "" {
+		baseTag = "vless-in"
+	}
+	return baseTag + "-" + inboundID
+}
+
+// recordRestart accumulates what the supervisor did. Called from the
+// subprocess watcher goroutine with no subprocess lock held, so taking a.mu
+// here keeps the existing a.mu -> subprocess.mu ordering intact.
+func (a *Adapter) recordRestart(ev subprocess.RestartEvent) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ev.Reason == subprocess.RestartReasonMemory {
+		a.restartsMemory++
+	} else {
+		a.restartsCrash++
+	}
+	a.lastRestartAt = ev.At
+	a.lastRestartReason = string(ev.Reason)
+}
+
+// RestartStats implements the optional core.RestartReporter interface so
+// /healthz can surface the tally (and the panel can put it on the node card).
+func (a *Adapter) RestartStats() core.RestartStats {
+	a.mu.Lock()
+	st := core.RestartStats{
+		Crash:            a.restartsCrash,
+		Memory:           a.restartsMemory,
+		LastAt:           a.lastRestartAt,
+		LastReason:       a.lastRestartReason,
+		SinceAt:          a.countingSince,
+		MemoryLimitBytes: a.cfg.MemoryLimitBytes,
+	}
+	proc := a.proc
+	a.mu.Unlock()
+	// Sampled outside a.mu: RSSBytes takes the subprocess lock, and there is no
+	// reason to hold both.
+	if proc != nil {
+		st.RSSBytes = proc.RSSBytes()
+	}
+	return st
 }
 
 // New builds an adapter; nothing is spawned until Start is called.
@@ -86,9 +495,11 @@ func New(cfg Config, logger *slog.Logger) *Adapter {
 		cfg.RunCmd = defaultRunCmd
 	}
 	return &Adapter{
-		cfg:    cfg,
-		logger: logger,
-		users:  make(map[string]xrayClient),
+		cfg:           cfg,
+		logger:        logger,
+		users:         make(map[string]xrayClient),
+		inbounds:      make(map[string]InboundConfig),
+		countingSince: time.Now(),
 	}
 }
 
@@ -98,15 +509,50 @@ func defaultRunCmd(ctx context.Context, name string, args ...string) ([]byte, er
 
 func (a *Adapter) Name() string { return Name }
 
+// Engine reports the native proxy core (xray-core).
+func (a *Adapter) Engine() string { return "xray" }
+
+// CoreVersion returns the xray-core version (e.g. "26.3.27") from `xray version`,
+// asked again only when the binary changes, the same rule as every other core.
+// Returns "" in config-only mode (no binary) or if the query fails. The panel
+// gates cascade exit selection (vlessRoute) on >= 25.9.5.
+func (a *Adapter) CoreVersion() string {
+	a.mu.Lock()
+	bin := a.cfg.BinaryPath
+	run := a.cfg.RunCmd
+	a.mu.Unlock()
+	return a.versions.Version(bin, []string{"version"}, core.RunForOutput(run))
+}
+
+// Provisioned implements core.Provisionable: xray can run once it has either a
+// pushed inbound or install-time REALITY keys. Shares the condition with Start
+// so "deferred" and "not provisioned" cannot drift apart.
+func (a *Adapter) Provisioned() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.inbounds) > 0 || a.cfg.Inbound.RealityPrivateKey != ""
+}
+
 // Start writes the initial config to disk and spawns xray.
 // If REALITY keys are not yet configured (deferred via ApplyInbound), Start
-// is a no-op — the adapter will activate on the first ApplyInbound call.
+// is a no-op, the adapter will activate on the first ApplyInbound call.
 func (a *Adapter) Start(ctx context.Context) error {
+	if !a.Provisioned() {
+		a.logger.Info("xray adapter: no REALITY key yet, waiting for ApplyInbound from panel")
+		return nil
+	}
+	return a.regenerateAndRestart(ctx)
+}
+
+// Idle implements core.Idler. By the time the server calls it, RetainInbounds
+// of the same push has already dropped every inbound this core held, so the
+// render finds nothing to serve and stops the process (regenerateAndRestart).
+// A no-op when nothing runs.
+func (a *Adapter) Idle(ctx context.Context) error {
 	a.mu.Lock()
-	noKey := a.cfg.Inbound.RealityPrivateKey == ""
+	running := a.proc != nil
 	a.mu.Unlock()
-	if noKey {
-		a.logger.Info("xray adapter: no REALITY key yet — waiting for ApplyInbound from panel")
+	if !running {
 		return nil
 	}
 	return a.regenerateAndRestart(ctx)
@@ -142,32 +588,92 @@ func (a *Adapter) Stop(ctx context.Context) error {
 //
 // Idempotent: re-adding the same user with the same UUID is a no-op.
 func (a *Adapter) AddUser(user core.User) error {
+	return a.addUser(user, "")
+}
+
+// AddUserOn implements core.ScopedUserAdder (A-022): the user goes onto these
+// inbounds of the node only, and off the others. The panel's squad decides
+// which; before this every user was on every inbound of every node, so a
+// squad limited what the subscription showed, not what a client could use.
+func (a *Adapter) AddUserOn(user core.User, inboundIDs []string) error {
+	ids := append([]string(nil), inboundIDs...)
+	sort.Strings(ids)
+	scope := strings.Join(ids, ",")
+	if scope == "" {
+		// Named on none of this core's inbounds: the server says so with
+		// RemoveUser, and an empty scope here would read as "every inbound".
+		return a.RemoveUser(user.UserID)
+	}
+	return a.addUser(user, scope)
+}
+
+func (a *Adapter) addUser(user core.User, scope string) error {
 	if user.XrayUUID == "" {
-		// User has no Xray credentials — nothing to do.
+		// User has no Xray credentials, nothing to do.
 		return nil
 	}
 	a.mu.Lock()
 	existing, exists := a.users[user.UserID]
-	// Empty flow is intentional for xhttp/ws/grpc/kcp/httpupgrade — Vision
-	// only works with raw (TCP). Earlier versions silently coerced empty to
-	// "xtls-rprx-vision" as a defensive default; that breaks non-raw
-	// transports because xray rejects clients with mismatched flow vs the
-	// inbound's transport. Trust the panel-side flow value as-is.
+	// Identity only. `flow` used to be stamped here from a.cfg.Inbound, the
+	// inbound this agent BOOTED with, which on a panel-provisioned node is
+	// empty - so an operator could turn Vision on, watch the inbound apply, and
+	// still serve every user without it, with no error anywhere. It also cannot
+	// be one value per user: the same user is added to every inbound the node
+	// serves, and Vision is only legal on raw. The inbound owns it now, see
+	// buildUserInboundSettings.
 	desired := xrayClient{
-		ID:    user.XrayUUID,
-		Email: user.UserID,
-		Flow:  a.cfg.Inbound.Flow,
+		ID:       user.XrayUUID,
+		Email:    user.UserID,
+		Login:    user.Username,
+		Inbounds: scope,
 	}
 	if exists && existing == desired {
 		a.mu.Unlock()
 		return nil
 	}
 	a.users[user.UserID] = desired
+	dormant := a.dormantLocked()
 	a.mu.Unlock()
-	if a.liveUpdateUser(context.Background(), liveAdd, desired) {
+	// Nothing to render onto yet: the user is cached and the first ApplyInbound
+	// flushes them. See dormantLocked.
+	if dormant {
+		return nil
+	}
+	change := userChange{next: &desired}
+	if exists {
+		// A rename changes only the socks/http login: the user stays on the
+		// vless/trojan/vmess inbounds they are on with the same id, and
+		// re-adding them there would fail as a duplicate and fall back to a
+		// restart. liveUpdateUser works that out from the pair.
+		change.prev = &existing
+	}
+	if a.liveUpdateUser(context.Background(), change) {
 		return nil
 	}
 	return a.regenerateAndRestart(context.Background())
+}
+
+/*
+Is there anything for a user to be added TO?
+
+A node that the panel has pushed no inbound to, and that was installed without
+a REALITY key of its own, has no door for anyone to come through. Rendering for
+it produces the management inbound and nothing else, so every AddUser spent a
+config render, a `xray -test` and a restart to arrive at a config serving
+nobody, and printed a warning doing it. On a node between install and first push
+the panel re-sends its whole roster on every poll, so that is a warning per user
+per poll, forever, about a state that is not an error.
+
+⚠ THE CONDITION IS NOT "the install-time key is empty". That is the NORMAL
+state of every panel-provisioned node: it is installed bare and gets its
+inbounds pushed, and skipping the render there would mean users never reach the
+config at all. What makes a node dormant is having neither source: no pushed
+inbound AND no usable install-time one.
+
+Caller must hold a.mu.
+*/
+func (a *Adapter) dormantLocked() bool {
+	return len(a.inbounds) == 0 && a.cfg.Inbound.RealityPrivateKey == ""
 }
 
 // RemoveUser drops the user. N1: tries a live remove (`xray api rmu`) first,
@@ -180,8 +686,14 @@ func (a *Adapter) RemoveUser(userID string) error {
 		return nil
 	}
 	delete(a.users, userID)
+	dormant := a.dormantLocked()
 	a.mu.Unlock()
-	if a.liveUpdateUser(context.Background(), liveRemove, removed) {
+	// Same as AddUser: with no inbound to serve, the removal is already done by
+	// dropping them from the cache.
+	if dormant {
+		return nil
+	}
+	if a.liveUpdateUser(context.Background(), userChange{prev: &removed}) {
 		return nil
 	}
 	return a.regenerateAndRestart(context.Background())
@@ -194,6 +706,44 @@ const (
 	liveRemove
 )
 
+// userChange is one AddUser/RemoveUser as the live path needs to see it: the
+// user as the running core carries them (prev, nil when new) and as they are
+// to be (next, nil when removed). Membership per inbound, identity and the
+// socks/http login all follow from the two.
+type userChange struct {
+	prev, next *xrayClient
+}
+
+// clientsBefore is the user list as the running core carries it, from the
+// list after the change: next taken out, prev put back.
+func clientsBefore(after []xrayClient, prev, next *xrayClient) []xrayClient {
+	out := make([]xrayClient, 0, len(after)+1)
+	for _, c := range after {
+		if next != nil && c.Email == next.Email {
+			continue
+		}
+		out = append(out, c)
+	}
+	if prev != nil {
+		out = append(out, *prev)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
+	return out
+}
+
+// sameAccounts: two socks/http account lists that render the same.
+func sameAccounts(a, b []xrayClient) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Login != b[i].Login || a[i].ID != b[i].ID {
+			return false
+		}
+	}
+	return true
+}
+
 // buildAduInbound renders the JSON that `xray api adu` consumes. It MUST be a
 // full config with a top-level "inbounds" array: adu parses the file via
 // serial.DecodeJSONConfig and reads conf.InboundConfigs (the "inbounds" key). A
@@ -203,31 +753,89 @@ const (
 // just the one user; buildUserInboundSettings keeps the client shape identical
 // to the full config (vless -> clients[{id,email,flow}], trojan -> clients[
 // {password,email}], etc).
-func buildAduInbound(inbound InboundConfig, target xrayClient) ([]byte, error) {
+// servedInboundsLocked returns the inbounds this adapter currently serves, in a
+// deterministic order. a.mu MUST be held.
+//
+// The map is keyed by id, so the keys are sorted: without that the rendered
+// config would differ between identical states and every push would look like a
+// change. The install-time inbound is the answer only while the panel has pushed
+// nothing identified - once it has, those are the truth.
+func (a *Adapter) servedInboundsLocked() []InboundConfig {
+	ids := make([]string, 0, len(a.inbounds))
+	for id := range a.inbounds {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]InboundConfig, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, a.inbounds[id])
+	}
+	if len(out) == 0 {
+		return []InboundConfig{a.cfg.Inbound}
+	}
+	return out
+}
+
+// buildAduPayload builds the `xray api adu` document that adds one user to EVERY
+// inbound the adapter serves.
+//
+// One entry per inbound, not one for the install-time inbound: a user has to
+// exist on all of them, and the tags of the running config come from the pushed
+// inbound ids (see inboundTagFor). Naming a tag that isn't in the running config
+// makes adu add nobody, which sends AddUser down the restart path - and a restart
+// drops every live connection on the node. That is exactly what happened on the
+// field fleet the day multi-inbound landed: every single user added restarted the
+// core, and long-lived sessions (a cascade, an SSH session through it) died with
+// it.
+func buildAduPayload(inbounds []InboundConfig, target xrayClient) ([]byte, error) {
+	entries := make([]any, 0, len(inbounds))
+	for _, in := range inbounds {
+		entries = append(entries, buildAduInboundEntry(in, target))
+	}
+	return json.Marshal(map[string]any{"inbounds": entries})
+}
+
+func buildAduInboundEntry(inbound InboundConfig, target xrayClient) map[string]any {
 	c := inbound.withDefaults()
-	return json.Marshal(map[string]any{
-		"inbounds": []any{
-			map[string]any{
-				"tag":      c.Tag,
-				"protocol": userInboundProtocol(c),
-				"settings": buildUserInboundSettings(c, []xrayClient{target}),
-			},
-		},
-	})
+	// listen+port must be present. adu re-validates this inbound through the
+	// same conf.InboundDetour path as a full config, which rejects an AnyIP
+	// listener with no port ("Listen on AnyIP but no Port(s) set in
+	// InboundDetour"). Without them adu exits 0 having added 0 users, so every
+	// live add silently no-ops into a full xray restart (dropping all live
+	// connections; on a cascade entry that tears down the whole chain).
+	// withDefaults() guarantees both (the real pushed port, else 443); adu never
+	// binds the socket, the port only has to satisfy config validation. Mirrors
+	// the full render in config.go.
+	return map[string]any{
+		// Whatever tag the renderer used for this inbound - ApplyInbound already
+		// derived it from the panel's inbound id, so this is the tag the running
+		// config actually carries.
+		"tag":      c.Tag,
+		"listen":   c.ListenHost,
+		"port":     c.ListenPort,
+		"protocol": userInboundProtocol(c),
+		"settings": buildUserInboundSettings(c, []xrayClient{target}),
+	}
 }
 
 // liveUpdateUser performs a single add/remove against the RUNNING xray via the
 // HandlerService and keeps the on-disk config in sync. Returns true on success;
 // false tells the caller to fall back to a full restart. restartMu-guarded so
 // it can't race a regenerateAndRestart; a.mu only for the fast snapshot.
-func (a *Adapter) liveUpdateUser(ctx context.Context, op liveOp, target xrayClient) bool {
+func (a *Adapter) liveUpdateUser(ctx context.Context, change userChange) bool {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
 
 	a.mu.Lock()
 	clients := sortedClients(a.users)
-	inbound := a.cfg.Inbound
+	// EVERY inbound this node serves, not just the install-time one. A user
+	// belongs on all of them, and the tags of the running config come from the
+	// pushed inbound ids - so a live op aimed at the install-time inbound names
+	// a tag that is not there, adds nobody, and sends the caller into a restart.
+	inbounds := a.servedInboundsLocked()
 	cascade := a.cascade
+	policy := a.policy
+	dns := a.dns
 	cfgPath := a.cfg.ConfigPath
 	binPath := a.cfg.BinaryPath
 	run := a.cfg.RunCmd
@@ -241,26 +849,171 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, op liveOp, target xrayClie
 		return false
 	}
 
-	// Keep the on-disk config current so a later restart has the same user set
-	// (and the same cascade fragments).
-	blob, err := renderConfigWithCascade(inbound, clients, cascade)
+	// The on-disk config follows the change so a later restart has the same user
+	// set (and the same cascade fragments). Rendered from the full inbound set,
+	// the same way regenerateAndRestart does it: rendering the single
+	// install-time inbound here would overwrite a multi-inbound config on disk
+	// with one that serves a fraction of it. Written at the end, see there.
+	blob, err := renderMultiConfig(inbounds, clients, cascade, inbounds[0].withDefaults().ApiPort, policy, dns)
 	if err != nil {
 		return false
 	}
-	if cfgPath != "" {
-		if err := writeConfig(cfgPath, blob); err != nil {
-			return false
-		}
-	}
 
-	cfg := inbound.withDefaults()
+	// The api port is install-time identity and identical across inbounds; the
+	// renderer emits one management inbound for the whole core.
+	cfg := inbounds[0].withDefaults()
 	cctx, cancel := context.WithTimeout(ctx, apiCallTimeout)
 	defer cancel()
 	server := fmt.Sprintf("--server=127.0.0.1:%d", cfg.ApiPort)
 
+	// Two kinds of inbound, two ways to change who is on them. vless, trojan
+	// and vmess are user managers and take adu/rmu. socks and http are not
+	// (Xray-core v26.3.27 proxy/proxy.go:77), so they are replaced whole. Asking
+	// adu to cover them would come back short of "Added N" and send every user
+	// change on the node into a restart, dropping every vless session on it.
+	managed, plain := splitInbounds(inbounds)
+	prev, next := change.prev, change.next
+	// Per inbound, since a user may be on some of them only (A-022): off the
+	// ones they leave, onto the ones they join. A changed id on an inbound they
+	// stay on is the same pair, rmu of the old then adu of the new: adu alone
+	// answers "already exists" for the email and falls into a restart.
+	same := prev != nil && next != nil && prev.ID == next.ID && prev.Email == next.Email
+	var leave, join []InboundConfig
+	for _, in := range managed {
+		was := prev != nil && prev.servesOn(in)
+		is := next != nil && next.servesOn(in)
+		if was && (!is || !same) {
+			leave = append(leave, in)
+		}
+		if is && (!was || !same) {
+			join = append(join, in)
+		}
+	}
+	if len(leave) > 0 && !a.liveManaged(cctx, run, binPath, server, liveRemove, leave, *prev) {
+		return false
+	}
+	if len(join) > 0 && !a.liveManaged(cctx, run, binPath, server, liveAdd, join, *next) {
+		return false
+	}
+	// socks/http, each replaced whole only when its own accounts changed.
+	before := clientsBefore(clients, prev, next)
+	for _, in := range plain {
+		was := plainAccounts(usersFor(in, before))
+		is := plainAccounts(usersFor(in, clients))
+		if sameAccounts(was, is) {
+			continue
+		}
+		if !a.refreshPlainInbounds(cctx, run, binPath, server, []InboundConfig{in}, usersFor(in, clients), len(was) > 0, len(is) > 0) {
+			return false
+		}
+	}
+	// Only now, with the running core holding exactly this state. This blob is
+	// never put through `xray -test`, and written ahead of the live call it went
+	// to disk even when the call then failed: the next supervisor restart (a
+	// crash, the memory watchdog) loaded it, and a config the core refuses took
+	// the node dark (A-130, 22.10). Written after, it is what the core already
+	// runs. A failed write falls back to the restart, which validates and writes.
+	if cfgPath != "" {
+		if err := writeConfig(cfgPath, blob); err != nil {
+			a.logger.Warn("xray: user changed live, config write failed; falling back to restart", "err", err)
+			return false
+		}
+	}
+	return true
+}
+
+// splitInbounds separates the inbounds adu/rmu can change from the ones that
+// have to be replaced.
+func splitInbounds(inbounds []InboundConfig) (managed, plain []InboundConfig) {
+	for _, in := range inbounds {
+		if in.isPlain() {
+			plain = append(plain, in)
+		} else {
+			managed = append(managed, in)
+		}
+	}
+	return managed, plain
+}
+
+// refreshPlainInbounds replaces each socks/http inbound in the running core
+// with its new accounts: `api rmi <tag>`, then `api adi` with the same object
+// the file on disk carries (userInboundEntry). No process restart, so no other
+// inbound notices.
+//
+// The order is rmi first: adi of a tag that still listens would fail on the
+// busy port. The gap between the two is a moment with the port closed, and
+// Telegram reconnects through it; that is the whole cost, and it falls on the
+// socks/http users of this node, not on its vless users.
+//
+// wasLive / isLive: whether the inbound exists in the running core before and
+// after this change. An inbound with no accounts is not rendered (an http
+// inbound without accounts is an open proxy), so the first account arrives as
+// adi alone and the last one leaves as rmi alone.
+//
+// Any failure answers false, and the caller restarts the core from the file
+// already on disk, which is the state this was trying to reach.
+func (a *Adapter) refreshPlainInbounds(
+	ctx context.Context,
+	run RunCmdFunc,
+	binPath, server string,
+	plain []InboundConfig,
+	clients []xrayClient,
+	wasLive, isLive bool,
+) bool {
+	for _, in := range plain {
+		cfg := in.withDefaults()
+		if wasLive {
+			out, err := runLiveOp(ctx, run, binPath, "api", "rmi", server, cfg.Tag)
+			if err != nil {
+				a.logger.Warn("xray api rmi failed; falling back to restart",
+					"tag", cfg.Tag, "err", err, "out", strings.TrimSpace(string(out)))
+				return false
+			}
+		}
+		if !isLive {
+			continue
+		}
+		data, err := json.Marshal(map[string]any{"inbounds": []any{userInboundEntry(cfg, clients)}})
+		if err != nil {
+			return false
+		}
+		tmp, err := os.CreateTemp("", "ice-xray-adi-*.json")
+		if err != nil {
+			return false
+		}
+		tmpPath := tmp.Name()
+		_, werr := tmp.Write(data)
+		cerr := tmp.Close()
+		if werr != nil || cerr != nil {
+			_ = os.Remove(tmpPath)
+			return false
+		}
+		out, err := runLiveOp(ctx, run, binPath, "api", "adi", server, tmpPath)
+		_ = os.Remove(tmpPath)
+		if err != nil {
+			a.logger.Warn("xray api adi failed; falling back to restart",
+				"tag", cfg.Tag, "err", err, "out", strings.TrimSpace(string(out)))
+			return false
+		}
+	}
+	a.logger.Info("xray socks/http accounts replaced live (no restart)",
+		"inbounds", len(plain), "accounts", len(plainAccounts(clients)))
+	return true
+}
+
+// liveManaged is the adu/rmu half: every vless/trojan/vmess inbound, which xray
+// can change in place.
+func (a *Adapter) liveManaged(
+	cctx context.Context,
+	run RunCmdFunc,
+	binPath, server string,
+	op liveOp,
+	inbounds []InboundConfig,
+	target xrayClient,
+) bool {
 	switch op {
 	case liveAdd:
-		data, err := buildAduInbound(inbound, target)
+		data, err := buildAduPayload(inbounds, target)
 		if err != nil {
 			return false
 		}
@@ -286,28 +1039,42 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, op liveOp, target xrayClie
 		// adu exits 0 even when it adds nobody (bad payload, per-user gRPC error).
 		// Trust the "Added N user(s)" count, not the exit code, or a silent no-op
 		// would skip the restart fallback and the user would never go live.
-		if !liveOpSucceeded(out, "Added") {
-			a.logger.Warn("xray api adu added no user (exit 0); falling back to restart",
-				"email", target.Email, "out", strings.TrimSpace(string(out)))
+		//
+		// The count must reach the number of inbounds: adding the user to two of
+		// three would pass a >=1 check while leaving them unable to connect on the
+		// third, and nothing would ever say so.
+		if !liveOpSucceeded(out, "Added", len(inbounds)) {
+			a.logger.Warn("xray api adu did not add the user on every inbound; falling back to restart",
+				"email", target.Email, "inbounds", len(inbounds),
+				"out", strings.TrimSpace(string(out)))
 			return false
 		}
-		a.logger.Info("xray user added live (no restart)", "email", target.Email)
+		a.logger.Info("xray user added live (no restart)",
+			"email", target.Email, "inbounds", len(inbounds))
 		return true
 	case liveRemove:
-		out, err := runLiveOp(cctx, run, binPath, "api", "rmu", server, "-tag="+cfg.Tag, target.Email)
-		if err != nil {
-			a.logger.Warn("xray api rmu failed; falling back to restart",
-				"email", target.Email, "err", err, "out", strings.TrimSpace(string(out)))
-			return false
+		// rmu takes ONE tag per call, so walk the inbounds. A user we failed to
+		// remove anywhere is still connectable there, which is the whole point of
+		// removing them - so any miss falls back to the restart.
+		for _, in := range inbounds {
+			tag := in.withDefaults().Tag
+			out, err := runLiveOp(cctx, run, binPath, "api", "rmu", server, "-tag="+tag, target.Email)
+			if err != nil {
+				a.logger.Warn("xray api rmu failed; falling back to restart",
+					"email", target.Email, "tag", tag, "err", err,
+					"out", strings.TrimSpace(string(out)))
+				return false
+			}
+			// Same as adu: rmu exits 0 even on a per-user failure (e.g. the inbound
+			// isn't a live UserManager). A restart actually applies the removal.
+			if !liveOpSucceeded(out, "Removed", 1) {
+				a.logger.Warn("xray api rmu removed no user (exit 0); falling back to restart",
+					"email", target.Email, "tag", tag, "out", strings.TrimSpace(string(out)))
+				return false
+			}
 		}
-		// Same as adu: rmu exits 0 even on a per-user failure (e.g. the inbound
-		// isn't a live UserManager). A restart actually applies the removal.
-		if !liveOpSucceeded(out, "Removed") {
-			a.logger.Warn("xray api rmu removed no user (exit 0); falling back to restart",
-				"email", target.Email, "out", strings.TrimSpace(string(out)))
-			return false
-		}
-		a.logger.Info("xray user removed live (no restart)", "email", target.Email)
+		a.logger.Info("xray user removed live (no restart)",
+			"email", target.Email, "inbounds", len(inbounds))
 		return true
 	default:
 		return false
@@ -337,10 +1104,17 @@ func runLiveOp(ctx context.Context, run RunCmdFunc, binary string, args ...strin
 }
 
 // liveOpSucceeded parses xray's "<verb> N user(s) in total." summary line and
-// reports whether N >= 1. `xray api adu`/`rmu` print per-user errors but still
-// exit 0, so the process exit code is not a success signal; the count is. verb
-// is "Added" (adu) or "Removed" (rmu).
-func liveOpSucceeded(out []byte, verb string) bool {
+// reports whether N reached `want`. `xray api adu`/`rmu` print per-user errors
+// but still exit 0, so the process exit code is not a success signal; the count
+// is. verb is "Added" (adu) or "Removed" (rmu).
+//
+// `want` is the number of inbounds the operation covered: one adu call carries
+// an entry per inbound, and a partial success there means the user is live on
+// some of them and missing on the rest, silently.
+func liveOpSucceeded(out []byte, verb string, want int) bool {
+	if want < 1 {
+		want = 1
+	}
 	s := string(out)
 	idx := strings.Index(s, verb+" ")
 	if idx < 0 {
@@ -352,7 +1126,7 @@ func liveOpSucceeded(out []byte, verb string) bool {
 		n = n*10 + int(rest[i]-'0')
 		seen = true
 	}
-	return seen && n >= 1
+	return seen && n >= want
 }
 
 // GetStats reports two things from xray's StatsService, read non-destructively
@@ -377,14 +1151,34 @@ func (a *Adapter) GetStats() (*core.Stats, error) {
 		apiPort = 8080 // mirror withDefaults
 	}
 	users := make([]core.UserStats, 0, len(a.users))
-	for id := range a.users {
+	// socks/http counters are keyed by the login, not the id (see
+	// xrayClient.Login); this is how they find their way back to the user.
+	loginOf := make(map[string]string, len(a.users))
+	for id, c := range a.users {
 		users = append(users, core.UserStats{UserID: id})
+		if c.Login != "" && c.Login != id {
+			loginOf[id] = c.Login
+		}
 	}
 	run := a.cfg.RunCmd
+	proc := a.proc
 	a.mu.Unlock()
 
 	if binary == "" || run == nil {
 		// Config-only mode: report tracked users with zero counters.
+		return &core.Stats{Users: users}, nil
+	}
+
+	// No core running: there is nothing to ask, and asking anyway used to write
+	// two WARN lines every 30 seconds, for as long as the core stayed down. On a
+	// node waiting for its first config that is a permanent stream of warnings
+	// about a state that is entirely normal, and on a node whose core really did
+	// die it buries the one line that says why under thousands that do not.
+	//
+	// The counters are cumulative and read non-destructively, so skipping a poll
+	// loses nothing: the next successful one reports the same totals.
+	if proc == nil || !proc.Running() {
+		a.logger.Debug("xray GetStats: core not running, skipping the query", "users", len(users))
 		return &core.Stats{Users: users}, nil
 	}
 
@@ -398,18 +1192,26 @@ func (a *Adapter) GetStats() (*core.Stats, error) {
 	if len(users) > 0 {
 		counters, err := queryUserStats(ctx, run, binary, apiPort)
 		if err != nil {
-			// Soft-fail: emit NO per-user rows this poll, not zero-counter rows.
-			// Zero-counter rows would read as a cumulative drop to 0 and re-baseline
-			// the panel's per-user snapshots, spiking each user's quota on recovery.
-			// The node total below still reports via the inbound query.
-			a.logger.Warn("xray GetStats: user statsquery failed, skipping per-user this poll", "err", err)
-		} else {
-			for _, u := range users {
-				c := counters[u.UserID]
-				out = append(out, core.UserStats{UserID: u.UserID, BytesIn: c.UplinkBytes, BytesOut: c.DownlinkBytes})
-				userIn += c.UplinkBytes
-				userOut += c.DownlinkBytes
+			// No per-user rows this poll, not zero-counter rows: those would
+			// read as a cumulative drop to 0 and re-baseline the panel's
+			// per-user snapshots, spiking each user's quota on recovery. And
+			// said as NoData (A-163), so the panel leaves this core's snapshots
+			// alone instead of reading the missing rows as nothing.
+			a.logger.Warn("xray GetStats: user statsquery failed, no data this poll", "err", err)
+			return &core.Stats{NoData: true, Cumulative: true}, nil
+		}
+		for _, u := range users {
+			c := counters[u.UserID]
+			// The same person through a socks/http door: a second counter
+			// under their login, added to the first.
+			if login, ok := loginOf[u.UserID]; ok {
+				viaLogin := counters[login]
+				c.UplinkBytes += viaLogin.UplinkBytes
+				c.DownlinkBytes += viaLogin.DownlinkBytes
 			}
+			out = append(out, core.UserStats{UserID: u.UserID, BytesIn: c.UplinkBytes, BytesOut: c.DownlinkBytes})
+			userIn += c.UplinkBytes
+			userOut += c.DownlinkBytes
 		}
 	}
 
@@ -431,7 +1233,43 @@ func (a *Adapter) GetStats() (*core.Stats, error) {
 		// Non-destructive read (no -reset): Users[] and the inbound total are
 		// cumulative, so the panel computes deltas against its snapshots.
 		Cumulative: true,
+		Lingering:  a.lingering(ctx, run, binary, apiPort, users, loginOf),
 	}, nil
+}
+
+// lingering (A-218): the emails with open connections that this core no
+// longer holds, by id or by socks/http login. rmu takes a user off an inbound
+// and leaves their open connections running (xray 26.3.27, checked live
+// 22.10), and restarting the core for them would cut everybody (P6), so the
+// panel is told instead. Nil when the query fails: not known, not "nobody".
+func (a *Adapter) lingering(ctx context.Context, run RunCmdFunc, binary string, apiPort int, users []core.UserStats, loginOf map[string]string) []core.LingeringUser {
+	online, err := queryOnlineEmails(ctx, run, binary, apiPort)
+	if err != nil {
+		a.logger.Warn("xray GetStats: online query failed, lingering sessions not known this poll", "err", err)
+		return nil
+	}
+	held := make(map[string]bool, len(users)+len(loginOf))
+	for _, u := range users {
+		held[u.UserID] = true
+	}
+	for _, login := range loginOf {
+		held[login] = true
+	}
+	out := []core.LingeringUser{}
+	for _, email := range online {
+		if held[email] {
+			continue
+		}
+		n, err := queryOnlineSessions(ctx, run, binary, apiPort, email)
+		if err != nil {
+			a.logger.Warn("xray GetStats: online count failed, lingering sessions not known this poll", "err", err)
+			return nil
+		}
+		if n > 0 {
+			out = append(out, core.LingeringUser{Email: email, Sessions: n})
+		}
+	}
+	return out
 }
 
 // Healthy reports whether the subprocess is running. In config-only mode
@@ -452,6 +1290,18 @@ func (a *Adapter) Healthy() bool {
 // xrayInboundCfgWire mirrors `XrayInboundCfg` in packages/shared/src/transport.ts.
 // Field tags match the wire JSON the panel sends via /applyInbounds.
 type xrayInboundCfgWire struct {
+	// Which inbound this config is. The panel sends the binding id; it is
+	// stable for the life of the inbound, which matters because traffic
+	// counters end up tagged with it.
+	//
+	// Read but not yet acted on: the adapter still holds exactly one inbound
+	// (see cfg.Inbound), so a second push overwrites the first. Keying the
+	// stored inbounds on this is the next step, and it has to land in one
+	// piece - a half-done version renders a config xray rejects, which takes
+	// the whole core down rather than one inbound.
+	//
+	// Empty from a pre-multi-inbound panel; treated as "the single inbound".
+	InboundID          string   `json:"inboundId"`
 	RealityDest        string   `json:"realityDest"`
 	RealityServerNames []string `json:"realityServerNames"`
 	RealityShortIDs    []string `json:"realityShortIds"`
@@ -475,7 +1325,7 @@ type xrayInboundCfgWire struct {
 	XhttpMode                               string `json:"xhttpMode,omitempty"`
 	XhttpPaddingBytes                       string `json:"xhttpPaddingBytes,omitempty"`
 	GrpcMultiMode                           bool   `json:"grpcMultiMode,omitempty"`
-	// Slice 24c part 3 — controls inbound `protocol` (vless vs trojan) and
+	// Slice 24c part 3, controls inbound `protocol` (vless vs trojan) and
 	// `settings.clients` shape. Empty/missing → vless (back-compat).
 	Subprotocol string `json:"subprotocol,omitempty"`
 	// Stream security: "reality" (default/empty), "none" (plain transport,
@@ -497,6 +1347,10 @@ type xrayInboundCfgWire struct {
 	// link-out outbound, routing rules). Generated panel-side by
 	// buildCascadeConfigs; nil/missing for plain (non-cascade) nodes.
 	Cascade *CascadeFragments `json:"cascade,omitempty"`
+
+	// Warp is the optional Cloudflare WARP egress (per-node v1). nil/absent =
+	// direct egress. Reuses the config.go WarpConfig type (json-tagged).
+	Warp *WarpConfig `json:"warp,omitempty"`
 }
 
 // ApplyInbound parses the panel-pushed Xray config, swaps it into the live
@@ -504,7 +1358,7 @@ type xrayInboundCfgWire struct {
 // new InboundConfig is byte-identical to the current one, no restart fires.
 //
 // The wire shape is XrayInboundCfg in packages/shared/src/transport.ts. We
-// keep the parse local here so the adapter owns its protocol's contract —
+// keep the parse local here so the adapter owns its protocol's contract,
 // the dispatcher in server.go only routes raw JSON by protocol name.
 func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 	var wire xrayInboundCfgWire
@@ -557,69 +1411,160 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 		XhttpMode:                               wire.XhttpMode,
 		XhttpPaddingBytes:                       wire.XhttpPaddingBytes,
 		GrpcMultiMode:                           wire.GrpcMultiMode,
+		Warp:                                    wire.Warp,
+	}
+	// Before it is stored: an inbound the render would refuse must not sit in
+	// the map, or every later render of this core fails on it and the inbounds
+	// that are fine go down with it.
+	if err := newInbound.validateSubprotocol(); err != nil {
+		return err
+	}
+
+	// Multi-inbound: an identified inbound lives in the map under its own id, so
+	// a second one ADDS rather than replaces. Its tag has to be unique inside
+	// the core, and stable across pushes because traffic counters carry it, so
+	// it is derived from that same id.
+	//
+	// No id (older panel) keeps the legacy single-inbound behaviour untouched.
+	key := wire.InboundID
+	if key != "" {
+		newInbound.Tag = inboundTagFor(key, newInbound.Tag)
+		newInbound.ID = key
 	}
 
 	a.mu.Lock()
-	// Idempotency check — same config → noop. Compare struct fields
-	// instead of byte-marshalling for speed; slice equality via reflect.
+	// Idempotency check, same config → noop (inboundEqual, whole struct).
 	// C3: a cascade change alone (same inbound) must still trigger a restart,
 	// so factor the cascade fragments into the gate.
-	if inboundEqual(a.cfg.Inbound, newInbound) && cascadeEqual(a.cascade, wire.Cascade) {
+	//
+	// Unless this push brought the cascade at the NODE level: then the copy on
+	// the inbound is not ours to read, and comparing against it would make every
+	// push look like a change and restart the core for nothing.
+	fromNode := a.cascadeFromNode
+	unchanged := fromNode || cascadeEqual(a.cascade, wire.Cascade)
+	prev, had := a.inbounds[key]
+	prevLegacy, prevCascade := a.cfg.Inbound, a.cascade
+	// Two self-steal inbounds naming one host with different pages behind it
+	// cannot share the fallback (A-129): refused before it is stored.
+	if newInbound.RealityMode == selfStealModeValue && key != "" {
+		others := make([]InboundConfig, 0, len(a.inbounds)+1)
+		for id, in := range a.inbounds {
+			if id != key {
+				others = append(others, in)
+			}
+		}
+		if err := selfStealConflict(append(others, newInbound)); err != nil {
+			a.mu.Unlock()
+			return fmt.Errorf("xray ApplyInbound: %w", err)
+		}
+	}
+	if key == "" {
+		unchanged = unchanged && inboundEqual(a.cfg.Inbound, newInbound)
+	} else {
+		unchanged = unchanged && had && inboundEqual(prev, newInbound)
+	}
+	if unchanged {
 		a.mu.Unlock()
 		a.logger.Info("xray ApplyInbound: config unchanged, skipping restart")
 		return nil
 	}
-	a.cfg.Inbound = newInbound
-	a.cascade = wire.Cascade
+	if key == "" {
+		a.cfg.Inbound = newInbound
+	} else {
+		a.inbounds[key] = newInbound
+	}
+	// The transitional copy, read only when the node level said nothing. This is
+	// also how a cascade gets REMOVED in both worlds: the panel that dropped it
+	// sends neither, so the assignment below clears it.
+	if !fromNode {
+		a.cascade = wire.Cascade
+	}
+	count := len(a.inbounds)
 	a.mu.Unlock()
 	a.logger.Info("xray ApplyInbound: config changed, regenerating and restarting",
+		"inboundId", key, "inboundsHeld", count,
 		"sni", wire.RealityServerNames, "shortIds", len(wire.RealityShortIDs))
 
-	// Use background context for the restart — the request that triggered
+	// Use background context for the restart, the request that triggered
 	// this call may have a short deadline and we want xray to keep coming
 	// back up even if the caller times out.
-	return a.regenerateAndRestart(context.Background())
-}
-
-func inboundEqual(a, b InboundConfig) bool {
-	if a.RealityDest != b.RealityDest ||
-		a.RealityPrivateKey != b.RealityPrivateKey ||
-		a.Flow != b.Flow ||
-		a.Tag != b.Tag ||
-		a.ListenHost != b.ListenHost ||
-		a.ListenPort != b.ListenPort ||
-		a.Network != b.Network ||
-		a.Path != b.Path ||
-		a.HostHeader != b.HostHeader ||
-		a.ServiceName != b.ServiceName ||
-		a.Subprotocol != b.Subprotocol ||
-		a.Security != b.Security ||
-		a.TLSServerName != b.TLSServerName ||
-		a.TLSCert != b.TLSCert ||
-		a.TLSKey != b.TLSKey ||
-		a.RealityMode != b.RealityMode ||
-		a.RealityFallbackUpstream != b.RealityFallbackUpstream {
-		return false
+	err := a.regenerateAndRestart(context.Background())
+	if !isRefused(err) {
+		return err
 	}
-	if !stringSliceEqual(a.RealityServerNames, b.RealityServerNames) {
-		return false
-	}
-	if !stringSliceEqual(a.RealityShortIDs, b.RealityShortIDs) {
-		return false
-	}
-	return true
-}
-
-func stringSliceEqual(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
+	// The core never saw it, so memory goes back to what the core runs. Only
+	// what this call put there: a newer push for the same inbound is not ours
+	// to undo.
+	a.mu.Lock()
+	if key == "" {
+		if inboundEqual(a.cfg.Inbound, newInbound) {
+			a.cfg.Inbound = prevLegacy
+		}
+	} else if cur, ok := a.inbounds[key]; ok && inboundEqual(cur, newInbound) {
+		if had {
+			a.inbounds[key] = prev
+		} else {
+			delete(a.inbounds, key)
 		}
 	}
-	return true
+	if !fromNode && a.cascade == wire.Cascade {
+		a.cascade = prevCascade
+	}
+	a.mu.Unlock()
+	return err
+}
+
+// inboundEqual compares the whole struct, so a field added to InboundConfig is
+// in the comparison without anyone remembering to list it (A-027: eight fields
+// were left out of a hand-written list, and a change to any of them was taken
+// for "no change" and never reached the core).
+func inboundEqual(a, b InboundConfig) bool {
+	return reflect.DeepEqual(a.forCompare(), b.forCompare())
+}
+
+// inboundCompareExempt names the fields inboundEqual leaves out, with why.
+// The guard test reads it, so a field goes out of the comparison only here.
+var inboundCompareExempt = map[string]string{
+	// The node's stats port, not the inbound's: every push copies it from the
+	// install-time config, and one port serves all inbounds of the core.
+	"ApiPort": "node level",
+}
+
+// forCompare is the copy inboundEqual compares: the exempt fields zeroed, and
+// an empty list the same as an absent one, as the hand-written comparison had
+// it (the panel may send [] where the install-time config has nothing).
+func (c InboundConfig) forCompare() InboundConfig {
+	c.ApiPort = 0
+	c.RealityServerNames = nilIfEmpty(c.RealityServerNames)
+	c.RealityShortIDs = nilIfEmpty(c.RealityShortIDs)
+	if c.Warp != nil {
+		w := *c.Warp
+		w.Address = nilIfEmpty(w.Address)
+		w.Reserved = nilIfEmpty(w.Reserved)
+		c.Warp = &w
+	}
+	return c
+}
+
+func nilIfEmpty[T any](s []T) []T {
+	if len(s) == 0 {
+		return nil
+	}
+	return s
+}
+
+// dnsEqual reports whether two resolver settings are the same, so a push that
+// repeats one skips the restart. nil == nil, and comparison is on the rendered
+// form because the structs carry slices.
+func dnsEqual(a, b *dto.DnsCfg) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	same, err := sameDns(a, b)
+	if err != nil {
+		return false
+	}
+	return same
 }
 
 // cascadeEqual reports whether two cascade fragment sets are byte-identical, so
@@ -631,7 +1576,9 @@ func cascadeEqual(a, b *CascadeFragments) bool {
 	}
 	return rawSliceEqual(a.Inbounds, b.Inbounds) &&
 		rawSliceEqual(a.Outbounds, b.Outbounds) &&
-		rawSliceEqual(a.RoutingRules, b.RoutingRules)
+		rawSliceEqual(a.RoutingRules, b.RoutingRules) &&
+		bytes.Equal(a.Observatory, b.Observatory) &&
+		rawSliceEqual(a.Balancers, b.Balancers)
 }
 
 func rawSliceEqual(a, b []json.RawMessage) bool {
@@ -646,28 +1593,111 @@ func rawSliceEqual(a, b []json.RawMessage) bool {
 	return true
 }
 
+// refusedError is a regenerateAndRestart that stopped before touching anything:
+// the render or `xray -test` said no, so the disk and the running process still
+// hold the last config the core accepted. The caller that stored the change
+// takes it back on this error and only on this one; a failure after the write
+// (a process that would not start) leaves the new config on disk, and memory
+// has to keep matching it.
+//
+// A-130, 22.10: the inbound -test refused stayed in the map, and every later
+// adu/rmu named its tag, which the running core does not have.
+type refusedError struct{ err error }
+
+func (e *refusedError) Error() string { return e.err.Error() }
+func (e *refusedError) Unwrap() error { return e.err }
+
+func isRefused(err error) bool {
+	var r *refusedError
+	return errors.As(err, &r)
+}
+
 // regenerateAndRestart renders the current users-map to ConfigPath and
 // (re)starts the xray subprocess. Bug #1: it must NOT be called with a.mu
 // held. restartMu serializes restarts; a.mu is taken only for the fast
 // snapshot of state and the final proc swap, so Healthy()/GetStats never
 // block behind the multi-second Stop/Start.
-func (a *Adapter) regenerateAndRestart(ctx context.Context) error {
+func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+
+	// A-232: the policy report of THIS render, kept only once the render is in
+	// force (accepted by xray and applied); a refused one leaves the last.
+	var report *dto.PolicyDrawn
+	defer func() {
+		if retErr != nil || report == nil {
+			return
+		}
+		report.RenderedAt = time.Now().UTC().Format(time.RFC3339)
+		a.mu.Lock()
+		a.policyDrawn = report
+		a.mu.Unlock()
+	}()
 
 	// Snapshot the inputs under a.mu (fast), then do all IO with a.mu free.
 	a.mu.Lock()
 	clients := sortedClients(a.users)
 	inbound := a.cfg.Inbound
 	cascade := a.cascade
+	policy := a.policy
+	dns := a.dns
+	geo := a.geo
 	cfgPath := a.cfg.ConfigPath
 	binPath := a.cfg.BinaryPath
+	run := a.cfg.RunCmd
+	memLimit := a.cfg.MemoryLimitBytes
+	// Panel-pushed inbounds, in a deterministic order: the map is keyed by id,
+	// so sort the keys. Without this the rendered config would differ between
+	// identical states and every push would look like a change.
+	ids := make([]string, 0, len(a.inbounds))
+	for id := range a.inbounds {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	pushed := make([]InboundConfig, 0, len(ids))
+	for _, id := range ids {
+		pushed = append(pushed, a.inbounds[id])
+	}
 	a.mu.Unlock()
 
-	blob, err := renderConfigWithCascade(inbound, clients, cascade)
-	if err != nil {
-		return fmt.Errorf("render xray config: %w", err)
+	// The install-time inbound is used only while the panel has pushed nothing
+	// identified - and only if it is actually usable. A node installed empty
+	// (everything arrives from the panel, which is the normal case now) has no
+	// REALITY key there, so falling back to it renders nothing at all: the
+	// render fails, the previous config stays on disk, and the core keeps
+	// serving inbounds the operator has deleted. Seen in the field 2026-08-10
+	// when the last inbound was removed.
+	//
+	// With nothing to serve, that is what we render: no user inbounds, just the
+	// management one. "Serves nobody" is a state, not an error.
+	if len(pushed) == 0 && inbound.RealityPrivateKey != "" {
+		pushed = []InboundConfig{inbound}
 	}
+	blob, err := renderMultiConfigInto(pushed, clients, cascade, inbound.withDefaults().ApiPort, policy, dns, &report)
+	if err != nil {
+		report = nil
+		return &refusedError{fmt.Errorf("render xray config: %w", err)}
+	}
+
+	// Ask the core before replacing anything. A config it rejects is refused
+	// WHOLE, so writing one over a working config turns a serving node into a
+	// dark one, and the agent then burns its restart budget proving it. Failing
+	// here instead leaves the running core untouched and hands the reason back
+	// to the panel, which is the only place an operator will see it.
+	if err := validateConfig(ctx, run, binPath, blob); err != nil {
+		a.logger.Error("xray refused the new config, keeping the running one",
+			"err", err, "inbounds", len(pushed), "users", len(clients))
+		return &refusedError{fmt.Errorf("validate xray config: %w", err)}
+	}
+
+	// Only the routing changed (a policy rule, a cascade's entry rules): handed
+	// to the running core, no restart, open connections keep going (A-134).
+	if live, err := a.applyRoutingLive(ctx, blob, inbound.withDefaults().ApiPort, geo); err != nil {
+		return err
+	} else if live {
+		return nil
+	}
+
 	if cfgPath != "" {
 		if err := writeConfig(cfgPath, blob); err != nil {
 			return err
@@ -678,15 +1708,42 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) error {
 		// Config-only mode: nothing more to do.
 		a.mu.Lock()
 		a.started = true
+		a.geoRunning = geo
 		a.mu.Unlock()
 		a.logger.Info("xray config written (config-only mode)", "users", len(clients))
 		return nil
 	}
 
-	// K9-B: bring the self-steal local TLS fallback in line with the inbound's
+	// Nothing to serve at all, no inbound and no cascade leg: the config above
+	// is on disk (so it says what is true), and no process runs it. It used to
+	// run on the management inbound alone, so a node whose xray hosts were all
+	// removed kept an xray alive that served nobody, and a --remove of xray was
+	// refused for a core that had nothing to do. The next inbound or cascade
+	// brings it back through this same function.
+	if len(pushed) == 0 && cascade == nil {
+		a.mu.Lock()
+		old, ss := a.proc, a.selfSteal
+		a.proc, a.selfSteal, a.started = nil, nil, false
+		a.mu.Unlock()
+		if ss != nil {
+			if err := ss.stop(ctx); err != nil {
+				a.logger.Warn("xray self-steal stop failed", "err", err)
+			}
+		}
+		if old != nil {
+			if err := old.Stop(ctx); err != nil {
+				a.logger.Warn("xray stop failed", "err", err)
+			}
+			a.logger.Info("xray: nothing to serve (no inbound, no cascade), stopped")
+		}
+		return nil
+	}
+
+	// K9-B: bring the self-steal local TLS fallback in line with the inbounds'
 	// REALITY mode BEFORE the xray swap, so REALITY's loopback dest
-	// (127.0.0.1:8443) is already answering when xray comes back up.
-	a.reconcileSelfSteal(ctx, inbound)
+	// (127.0.0.1:8443) is already answering when xray comes back up. From the
+	// set just rendered, not the install-time inbound (A-129).
+	a.reconcileSelfSteal(ctx, pushed)
 
 	// Stop the existing subprocess (keep the field pointing at it so Healthy
 	// reflects "down" during the swap; xray binds a fixed port so old must
@@ -707,6 +1764,10 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) error {
 		Logger:         a.logger,
 		MaxRestarts:    subprocess.DefaultMaxRestarts,
 		RestartBackoff: subprocess.DefaultRestartBackoff,
+		// Memory ceiling + reporting. memLimit is read under a.mu above with
+		// the rest of the config snapshot; 0 leaves the watchdog disarmed.
+		MemoryLimitBytes: memLimit,
+		OnRestart:        a.recordRestart,
 	})
 	if err := proc.Start(ctx); err != nil {
 		a.mu.Lock()
@@ -717,6 +1778,7 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) error {
 	a.mu.Lock()
 	a.proc = proc
 	a.started = true
+	a.geoRunning = geo
 	a.mu.Unlock()
 	a.logger.Info("xray (re)started", "users", len(clients))
 	return nil
@@ -726,36 +1788,27 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) error {
 // matches the inbound's REALITY mode. Called from regenerateAndRestart under
 // restartMu (so it can't race itself); a.mu only guards the field read/write,
 // never held across the slow start/Shutdown.
-func (a *Adapter) reconcileSelfSteal(ctx context.Context, inbound InboundConfig) {
-	want := inbound.RealityMode == selfStealModeValue
-	domain := ""
-	if want && len(inbound.RealityServerNames) > 0 {
-		domain = inbound.RealityServerNames[0]
-	}
-	// No domain -> no cert subject -> can't run the fallback; treat as "off".
-	if domain == "" {
-		want = false
-	}
-	// G1 realistic-fallback target (only meaningful when self-steal is on).
-	upstream := ""
-	if want {
-		upstream = inbound.RealityFallbackUpstream
-	}
+func (a *Adapter) reconcileSelfSteal(ctx context.Context, inbounds []InboundConfig) {
+	// Every inbound the core is about to serve, not one: each self-steal
+	// inbound renders dest = selfStealAddr and needs its site there (A-129).
+	sites := selfStealSites(inbounds)
+	want := len(sites) > 0
+	key := selfStealKey(sites)
 
 	a.mu.Lock()
 	cur := a.selfSteal
 	a.mu.Unlock()
 
-	// Already in the desired state: off-and-nil, or on with the same domain AND
-	// upstream (a changed upstream restarts the fallback with the new target).
+	// Already in the desired state: off-and-nil, or on with the same sites (a
+	// changed name or upstream restarts the fallback with the new set).
 	if !want && cur == nil {
 		return
 	}
-	if want && cur != nil && cur.domain == domain && cur.upstream == upstream {
+	if want && cur != nil && cur.key == key {
 		return
 	}
 
-	// Stop the existing server (mode turned off, or the domain changed).
+	// Stop the existing server (mode turned off, or the sites changed).
 	if cur != nil {
 		if err := cur.stop(ctx); err != nil {
 			a.logger.Warn("xray self-steal stop failed", "err", err)
@@ -768,12 +1821,12 @@ func (a *Adapter) reconcileSelfSteal(ctx context.Context, inbound InboundConfig)
 		return
 	}
 
-	srv, err := startSelfSteal(selfStealAddr, domain, upstream, a.logger)
+	srv, err := startSelfSteal(selfStealAddr, sites, a.logger)
 	if err != nil {
 		// Non-fatal: xray still starts, but REALITY's dest (127.0.0.1:8443)
 		// won't answer until the next reconcile. Surface loudly.
 		a.logger.Error("xray self-steal start failed; REALITY dest will not answer",
-			"domain", domain, "err", err)
+			"sites", key, "err", err)
 		return
 	}
 	a.mu.Lock()
@@ -790,4 +1843,27 @@ func sortedClients(users map[string]xrayClient) []xrayClient {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
 	return out
+}
+
+// Installed reports whether the xray binary is on this machine. Empty path is
+// config-only mode, which writes a config and spawns nothing.
+func (a *Adapter) Installed() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return core.BinaryPresent(a.cfg.BinaryPath)
+}
+
+// ReservedPorts: the loopback gRPC port xray opens for per-user counters.
+//
+// The default is mirrored from withDefaults rather than left at zero: the
+// running core listens on 8080 whether or not anybody wrote it down, so a list
+// that omitted it would leave the panel promising a port that is taken.
+func (a *Adapter) ReservedPorts() []core.ReservedPort {
+	a.mu.Lock()
+	apiPort := a.cfg.Inbound.ApiPort
+	a.mu.Unlock()
+	if apiPort == 0 {
+		apiPort = 8080
+	}
+	return []core.ReservedPort{{Owner: "xray-api", Port: apiPort}}
 }

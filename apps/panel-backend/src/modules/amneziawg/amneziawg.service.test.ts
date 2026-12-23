@@ -1,8 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../../prisma.js';
-import { closeRedis } from '../../lib/redis.js';
+import { closeRedis } from '../../lib/infra/redis.js';
 import { cleanDatabase } from '../../../tests/helpers/db.js';
-import { generateUserCredentials } from '../../lib/credentials.js';
+import { generateUserCredentials } from '../../lib/auth/credentials.js';
 import {
   DEFAULT_SUBNET,
   IpExhaustedError,
@@ -13,7 +13,7 @@ import {
   releasePeer,
 } from './amneziawg.service.js';
 
-// Slice 27 — peer allocation is keyed on profileId (the logical AmneziaWG
+// Slice 27: peer allocation is keyed on profileId (the logical AmneziaWG
 // inbound), not the per-node Inbound row. Tests now seed Profile rows.
 
 async function createProfile(name = 'awg0'): Promise<string> {

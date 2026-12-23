@@ -14,28 +14,14 @@ pnpm --filter @iceslab/panel-backend dev     # backend on :3000
 pnpm --filter @iceslab/panel-frontend dev    # SPA on :5173
 ```
 
-## Demo data (screenshots / live demo)
-
-To fill a LOCAL database with a clean, screenshot-ready dataset (8 online
-nodes, ~10 users, 4 profiles, 2 squads, a cascade, and 48h of traffic history,
-all on `*.example.com` addresses in UTC):
-
-```bash
-DEMO=1 pnpm --filter @iceslab/panel-backend seed:demo
-```
-
-The script refuses to run unless `DEMO=1` and the database looks local/demo, so
-it can't clobber a production DB. It wipes only the demo content tables (nodes,
-users, profiles, groups, cascades, history), never the admin login or brand
-settings. Run the panel itself with `DEMO=1` too: that gates off the node
-health/metrics/stats pollers so the fake nodes stay online and their telemetry
-doesn't expire while you shoot. Re-run the seed any time to reset cleanly.
-
 ## Branches
 
-- `main` - what installer scripts pull. Tagged releases (`v0.1.0`, `v0.1.1`, ...).
-- `develop` - daily working branch. Most PRs land here.
-- Tagged releases happen via PR `develop` → `main` plus a new tag.
+- `main` is the release branch: what the installer scripts pull, and where the
+  tags (`v0.1.0`, `v0.1.1`, ...) are cut from. Keep it deployable.
+- `develop` is where work lands first and gets tested. It publishes rolling
+  images to GHCR under the `develop` tag, which is what test servers pull.
+- Fork, branch off `develop`, and open your PR back into `develop`. A fix for a
+  released bug can target `main` directly; say so in the PR.
 
 ## Before opening a PR
 
@@ -50,6 +36,19 @@ cd apps/node && go build ./... && go test ./...
 
 If you touched the wire format between panel and node (`packages/shared/src/transport.ts`), mirror the change in `apps/node/internal/dto/dto.go` with matching `json:` tags. The two sides have no version negotiation; mismatched fields surface as `INVALID_BODY` 400s.
 
+## How we write code
+
+The goal is code that rarely needs touching: a change lands where the requirement changed, and nowhere else.
+
+- **Extend by adding.** A new protocol, client format or check is a new adapter or package plugged into an existing registry, not another branch in a `switch` spread across the codebase.
+- **Keep a module's public surface small.** Use another module only through what it exports for others; do not reach into its internals or its tables.
+- **Public contracts only grow.** What clients and nodes already read (subscription output, API responses) can gain fields; do not rename or remove one in place. The panel-node wire format has no version negotiation yet, so change both of its sides in the same commit, as described above.
+- **Errors are values.** Handle an error or return it with context. No empty `catch`, no `_ = err`. A refusal tells the user what happened and carries a code.
+- **No new global state.** Pass dependencies in through constructors.
+- **Test through the public surface.** Output formats are covered by golden files; anything an engine accepts silently (`check` passes) is proven by a live test.
+- **Abstract on the third repetition**, not the first. A little copying is cheaper than the wrong abstraction.
+- **Make code easy to delete.** Temporary flags and compatibility branches carry a removal date.
+
 ## Commit messages
 
 Lowercase prefix + short description. Examples:
@@ -60,6 +59,14 @@ feat(panel): add Mieru protocol support
 docs: document Hysteria port-hopping caveats
 chore(deps): bump prisma to 7.8
 ```
+
+Write your own commit messages and PR descriptions, in your own words. Using an
+AI assistant to help with the code is fine, but keep its fingerprints out of the
+history: no `Co-Authored-By: <assistant>` trailers, no "Generated with ..."
+footers, and no machine-generated boilerplate in the PR body. State the problem,
+the root cause, and what you changed, concisely. A PR that carries assistant
+attribution gets sent back for a clean rewrite before it lands, so starting
+clean saves everyone a round trip.
 
 ## Reporting bugs
 

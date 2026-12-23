@@ -11,11 +11,16 @@
 # the shared package). Minor-pinning still pulls 22.22.x security patches but
 # never silently jumps a minor again. Digest-pinning (@sha256) is the
 # production-grade follow-up (I4b) once we wire Renovate.
+#
+# ⚠ ONE PLACE, TWO READERS: `.nvmrc` at the repo root holds the version, CI
+# passes it in as this build arg, and the default below is the same string so a
+# plain `docker build` still works. Changing it here alone is how the workflow
+# and the image came to run different runtimes once already.
 ARG NODE_VERSION=22.22-alpine
 
 # ───── Build stage ─────
 FROM node:${NODE_VERSION} AS builder
-# NODE_OPTIONS caps the V8 heap during build — without it pnpm + tsc can climb
+# NODE_OPTIONS caps the V8 heap during build, without it pnpm + tsc can climb
 # past 2 GB on a fresh install and OOM-kill the container on small VPS (CX22-class).
 # 1536 MB leaves headroom for native module compilers (sharp, esbuild, prisma).
 # NPM_CONFIG_FETCH_RETRIES retries silently on flaky networks instead of hanging
@@ -66,10 +71,10 @@ RUN pnpm exec tsc
 # `src/index.ts` so dev tooling (tsx / vitest / vite) reads TS source directly.
 # Production, however, runs plain `node dist/index.js`, and since Node 22.22 a
 # .ts entry's `export * from './transport.js'` no longer falls back to
-# transport.ts (ERR_MODULE_NOT_FOUND) — node:22-alpine floated into that
+# transport.ts (ERR_MODULE_NOT_FOUND), node:22-alpine floated into that
 # behaviour and crash-looped the backend on the first rebuild. Emitting the
 # compiled .js siblings makes the source entry resolve under plain node without
-# touching package.json (so dev/test/frontend stay on TS source — they never
+# touching package.json (so dev/test/frontend stay on TS source, they never
 # see these .js, which exist only inside this image). cwd here is
 # /repo/apps/panel-backend; use absolute paths to dodge cwd ambiguity.
 RUN pnpm exec tsc -p /repo/packages/shared/tsconfig.json \
@@ -104,7 +109,7 @@ COPY --from=builder /repo /app
 
 WORKDIR /app/apps/panel-backend
 
-# I5 — run the long-lived backend as the unprivileged `node` user (uid 1000,
+# I5: run the long-lived backend as the unprivileged `node` user (uid 1000,
 # ships with the image). Safe without extra setup: the app writes nothing to
 # disk at runtime (logs to stdout, state in Postgres/Redis), reads only
 # world-readable files copied in above, and binds an unprivileged port (3000).
@@ -118,4 +123,8 @@ EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/health').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"
 
-CMD ["node", "dist/index.js"]
+# A-019: V8's linear-time regexp engine, for the user-supplied patterns the
+# panel matches (the `l` flag needs it). The app turns it on itself at start
+# and refuses to start without it; the flag here is the second guard and the
+# visible trace of it in the image.
+CMD ["node", "--enable-experimental-regexp-engine", "dist/index.js"]

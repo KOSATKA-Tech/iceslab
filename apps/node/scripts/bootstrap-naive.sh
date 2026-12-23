@@ -6,7 +6,10 @@
 # `xcaddy` to compile a Caddy with the naive plugin and drop the result at
 # /usr/local/bin/caddy-naive.
 #
-# Usage:  sudo bash bootstrap-naive.sh
+# The node-agent spawns this Caddy itself, so there is no unit to write; the
+# script ends by writing the naive block of the agent's env (lib/node-env.sh).
+#
+# Usage:  sudo bash bootstrap-naive.sh [--restart-agent] [--remove]
 # Idempotent, safe to rerun (re-pulls upstream sources, re-builds binary).
 set -euo pipefail
 
@@ -14,10 +17,78 @@ log()  { printf '\033[1;34m[bootstrap]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[fail]\033[0m %s\n' "$*" >&2; exit 1; }
 
+# shellcheck source=lib/node-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/node-env.sh"
+node_env_flags "$@" || fail "usage: $0 [--restart-agent]"
+
 [[ $EUID -eq 0 ]] || fail "Must be run as root (sudo bash $0)"
 
 CADDY_NAIVE_BIN=${CADDY_NAIVE_BIN:-/usr/local/bin/caddy-naive}
-GO_VERSION=${GO_VERSION:-1.23.4}
+
+# The agent finds caddy-naive at its default path on its own; the block says
+# where it is anyway, so a CADDY_NAIVE_BIN override reaches the agent too.
+# (The installer used to write NAIVE_BINARY, which the agent never read.)
+wire_env() {
+  node_env_block naive \
+    "CADDY_NAIVE_BIN=$CADDY_NAIVE_BIN" \
+    "NAIVE_CONFIG=$(node_env_keep NAIVE_CONFIG /etc/caddy/Caddyfile)"
+}
+
+unwire_env() {
+  node_env_unblock naive CADDY_NAIVE_BIN NAIVE_CONFIG NAIVE_BINARY NAIVE_PORT
+}
+
+# --remove: the built Caddy and the Caddyfile the agent rendered. Kept: Go and
+# xcaddy (build tools other things may use), Caddy's data directory with its
+# ACME certificates, /etc/caddy itself.
+remove_core() {
+  local config
+  config="$(node_env_keep NAIVE_CONFIG /etc/caddy/Caddyfile)"
+  node_env_refuse_if_running caddy-naive "$(node_env_pids caddy-naive)"
+  rm -f "$CADDY_NAIVE_BIN" "$config"
+  unwire_env
+  log "caddy-naive removed"
+}
+
+if [[ "$NODE_ENV_REMOVE" == 1 ]]; then
+  remove_core
+  node_env_done naive
+  exit 0
+fi
+
+# verify_caddy <binary>: it runs, and the naive forward_proxy handler is linked
+# in. Fails in words otherwise.
+#
+# E33, 25.09 on nl-01: this check failed on one run and passed on the next with
+# the module in the binary all along. It read `list-modules | grep -q` under
+# `set -o pipefail`: grep -q exits at the first match and closes the pipe,
+# caddy, still writing its list, dies of SIGPIPE, and the pipeline answers
+# 141, which `!` read as "no module". Whether caddy had finished writing before
+# grep left was a race. And `2>/dev/null` threw away whatever caddy said. So
+# the output is taken whole first, stderr with it, and searched after; a line
+# is matched with surrounding blanks and a CR allowed.
+verify_caddy() {
+  local bin="$1" out
+  out=$("$bin" version 2>&1) || fail "$bin does not run: ${out:-no output}"
+  log "$bin $(printf '%s\n' "$out" | grep -v '^[[:space:]]*{' | sed -n '1p')"
+  out=$("$bin" list-modules 2>&1) || fail "$bin list-modules failed: ${out:-no output}"
+  # A here-string, not a pipe: nothing upstream to be cut off when grep -q leaves.
+  if ! grep -Eq '^[[:space:]]*http\.handlers\.forward_proxy[[:space:]]*$' <<<"${out//$'\r'/}"; then
+    fail "forward_proxy module not present in the built Caddy; the build was misconfigured"
+  fi
+}
+# The same Go the node installer puts on, pinned with go.dev's sha256 (see
+# install-iceslab-node.sh, step 3; bootstrap_checks_test.go holds both to
+# apps/node/go.mod). Another version comes only with its sum.
+GO_PINNED_VERSION=1.27.3
+declare -A GO_PINNED_SHA256=(
+  [amd64]=65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40
+  [arm64]=a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49
+)
+if [[ -n "${GO_VERSION:-}" && -z "${GO_SHA256:-}" ]] || [[ -z "${GO_VERSION:-}" && -n "${GO_SHA256:-}" ]]; then
+  fail "GO_VERSION and GO_SHA256 go together: a Go without its checksum is not installed"
+fi
+GO_VERSION=${GO_VERSION:-$GO_PINNED_VERSION}
 
 # ───── 1. Distro check ─────
 if [[ ! -r /etc/os-release ]]; then
@@ -42,8 +113,8 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y \
 NEED_GO=true
 if command -v go >/dev/null; then
   CUR=$(go version | awk '{print $3}' | sed 's/^go//')
-  if [[ "$(printf '%s\n' "1.22" "$CUR" | sort -V | head -1)" == "1.22" ]]; then
-    log "Go $CUR already meets >= 1.22"
+  if [[ "$(printf '%s\n' "$GO_VERSION" "$CUR" | sort -V | head -1)" == "$GO_VERSION" ]]; then
+    log "Go $CUR already meets >= $GO_VERSION"
     NEED_GO=false
   fi
 fi
@@ -55,20 +126,39 @@ if $NEED_GO; then
     arm64) GO_ARCH=arm64 ;;
     *) fail "Unsupported arch: $ARCH" ;;
   esac
+  GO_WANT_SHA=${GO_SHA256:-${GO_PINNED_SHA256[$GO_ARCH]}}
   TARBALL="go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
   TMPDL=$(mktemp -d)
   curl -fsSL "https://go.dev/dl/${TARBALL}" -o "${TMPDL}/${TARBALL}"
+  GO_GOT_SHA=$(sha256sum "${TMPDL}/${TARBALL}" | awk '{print $1}')
+  if [[ "$GO_GOT_SHA" != "$GO_WANT_SHA" ]]; then
+    rm -rf "$TMPDL"
+    fail "Go ${GO_VERSION} archive checksum mismatch: got ${GO_GOT_SHA}, expected ${GO_WANT_SHA}"
+  fi
   rm -rf /usr/local/go
   tar -C /usr/local -xzf "${TMPDL}/${TARBALL}"
   rm -rf "$TMPDL"
 fi
 export PATH=/usr/local/go/bin:$PATH
 
-# ───── 4. xcaddy ─────
-if ! command -v xcaddy >/dev/null; then
-  log "Installing xcaddy"
-  GOBIN=/usr/local/bin go install github.com/caddyserver/xcaddy/cmd/xcaddy@latest
-fi
+# ───── 4. xcaddy, Caddy and the naive fork, pinned as a set ─────
+#
+# A-216, 22.10: the fork's naive branch moved (e747854e7874, "Do not break
+# authenticated stream after read_body_idle") onto a Caddy API that no Caddy
+# release has yet (caddyhttp.IdleTimeoutsFromContext), and every fresh naive
+# node failed to build against the latest Caddy that xcaddy took. Nothing here
+# floats any more: the three below build together, checked on 22.10 (Go
+# 1.27.3: forward_proxy linked, the agent's admin-socket live test passes on
+# the result). CI builds the same set for that test (ci.yml, node-agent job);
+# bootstrap_checks_test.go holds the two to each other and to exact versions.
+# Moving one means moving the set, with a build behind it.
+XCADDY_VERSION=v0.4.7
+CADDY_VERSION=v2.11.7
+FORWARDPROXY_VERSION=v0.0.0-20261006113151-c096d6a00cb2
+
+# Always the pinned xcaddy, whatever an earlier run left on PATH.
+log "Installing xcaddy ${XCADDY_VERSION}"
+GOBIN=/usr/local/bin go install "github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}"
 log "xcaddy: $(xcaddy version 2>&1 | head -1 || echo present)"
 
 # ───── 5. Build caddy + forwardproxy@naive ─────
@@ -82,48 +172,53 @@ log "xcaddy: $(xcaddy version 2>&1 | head -1 || echo present)"
 # on a second xcaddy build, when the module cache resolved a different
 # inner version than the first attempt and exposed the missing suffix.
 #
-# We reference the `@naive` BRANCH (not a v2.x tag) because klzgrad's repo
-# doesn't follow the Go-modules /v2 path convention: Go semver rejects
-# tags >= v2.0 unless the module path ends in /v2. A branch reference
-# resolves to a pseudo-version that bypasses semver strict mode, which is
-# what the NaiveProxy ArchWiki and klzgrad/forwardproxy README document.
-log "Building Caddy + klzgrad/forwardproxy@naive plugin -> $CADDY_NAIVE_BIN"
+# The fork is named by a commit pseudo-version (FORWARDPROXY_VERSION), not a
+# v2.x tag: klzgrad's repo doesn't follow the Go-modules /v2 path convention,
+# and Go semver rejects tags >= v2.0 unless the module path ends in /v2. The
+# README's `@naive` branch resolves to the same kind of pseudo-version, but to
+# whatever the branch holds that day, which is how A-216 broke the build.
+log "Building Caddy ${CADDY_VERSION} + klzgrad/forwardproxy ${FORWARDPROXY_VERSION} -> $CADDY_NAIVE_BIN"
 
 # Clear stale module cache from prior failed builds; otherwise `go build`
 # can keep resolving to a half-baked older entry.
 rm -rf "${GOPATH:-$HOME/go}/pkg/mod/cache/download/github.com/klzgrad" 2>/dev/null || true
 
 WORKDIR=$(mktemp -d)
+trap 'rm -rf "$WORKDIR"' EXIT
+# Built into the work directory, checked THERE, and only then put in place:
+# a build that fails the check never replaces a caddy-naive that works.
+BUILT="$WORKDIR/caddy-naive"
 pushd "$WORKDIR" > /dev/null
-xcaddy build \
-  --with 'github.com/caddyserver/forwardproxy@caddy2=github.com/klzgrad/forwardproxy@naive' \
-  --output "$CADDY_NAIVE_BIN"
+# xcaddy splits these shell-style, so the quotes keep -s -w one -ldflags.
+XCADDY_GO_BUILD_FLAGS="-trimpath -ldflags='-s -w'" \
+  xcaddy build "$CADDY_VERSION" \
+  --with "github.com/caddyserver/forwardproxy@caddy2=github.com/klzgrad/forwardproxy@${FORWARDPROXY_VERSION}" \
+  --output "$BUILT"
 popd > /dev/null
-rm -rf "$WORKDIR"
-chmod +x "$CADDY_NAIVE_BIN"
 
 # ───── 6. Verify ─────
-if ! "$CADDY_NAIVE_BIN" version >/dev/null; then
-  fail "$CADDY_NAIVE_BIN is not executable; build failed."
-fi
-log "$CADDY_NAIVE_BIN $(${CADDY_NAIVE_BIN} version | head -1)"
-
-# Confirm the naive plugin got linked in.
-if ! "$CADDY_NAIVE_BIN" list-modules 2>/dev/null | grep -q '^http\.handlers\.forward_proxy$'; then
-  warn "forward_proxy module not present in built Caddy; build was misconfigured."
-  exit 1
-fi
+verify_caddy "$BUILT"
 log "✓ forward_proxy module is linked"
 
-# ───── 7. Summary ─────
+# install -o root, then rename over the old one: the agent may be running the
+# old binary, and a rename leaves its open file alone where writing into it
+# would not ("text file busy").
+install -m 0755 -o root -g root "$BUILT" "$CADDY_NAIVE_BIN.new"
+mv -f "$CADDY_NAIVE_BIN.new" "$CADDY_NAIVE_BIN"
+log "Installed to $CADDY_NAIVE_BIN"
+
+# ───── 7. Agent env ─────
+mkdir -p /etc/caddy
+wire_env
+node_env_done naive
+
+# ───── 8. Summary ─────
 echo
 log "✓ Caddy + NaiveProxy fork is ready."
 echo
 echo "Next steps:"
-echo "  - Open the inbound's TCP port (default :443) in the firewall."
 echo "  - Point the DNS A-record at this VPS so Caddy can auto-fetch LE certs"
 echo "    via tls-alpn-01 / http-01."
-echo "  - Start the Iceslab node-agent; it will write the Caddyfile and reload."
 echo
 warn "NaiveProxy bumps Chromium roughly every 30 days. Re-run this script"
 warn "periodically; a stale TLS fingerprint is easier to fingerprint."

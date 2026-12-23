@@ -1,14 +1,13 @@
-import { eventBus } from '../../lib/event-bus.js';
+import { eventBus } from '../../lib/infra/event-bus.js';
 import { prisma } from '../../prisma.js';
-import { inboundSyncQueue, inboundDirtyKey } from './inbounds.queue.js';
-import { redis } from '../../lib/redis.js';
+import { enqueueNodePush } from './inbounds.queue.js';
 
 /**
  * Register inbound-related event handlers.
  *
  * `inbound.{created,updated,deleted}` and `node.created` all collapse to a
  * single job: "recompute the full inbound set for this node and push it
- * through mTLS." Idempotent — re-firing for an unchanged set is a node-side
+ * through mTLS." Idempotent, re-firing for an unchanged set is a node-side
  * no-op, so we don't try to dedupe at the producer level.
  *
  * The job ID is per-node so multiple back-to-back inbound mutations on the
@@ -16,19 +15,13 @@ import { redis } from '../../lib/redis.js';
  */
 export function registerInboundEventHandlers(): void {
   const enqueue = (nodeId: string, reason: string): void => {
-    console.log(`[event] ${reason} — enqueue applyInbounds for node ${nodeId}`);
-    // Set a dirty flag BEFORE enqueuing. If a worker is already mid-push
-    // for this node, BullMQ silently rejects the duplicate jobId — the
-    // worker's end-of-job check sees this flag and re-enqueues so the
-    // intermediate edit doesn't disappear. See applyInboundsForNode.
-    void redis.set(inboundDirtyKey(nodeId), '1').catch(() => null);
-    void inboundSyncQueue.add(
-      'applyNodeInbounds',
-      { nodeId },
-      // Coalesce: if an `applyNodeInbounds` is already queued for this node,
-      // don't add another. The currently-running one will read the latest
-      // state from the DB anyway. `removeOnComplete` cleans up later.
-      { jobId: `apply-${nodeId}` },
+    console.log(`[event] ${reason}: enqueue applyInbounds for node ${nodeId}`);
+    // A-162: the node's revision grows here, and the jobId coalesces a push
+    // already queued. An edit during a running push of the same node is not
+    // lost: the job acknowledges the revision it read at its start, and the
+    // worker queues it again when it ends (enqueueNodePush, requeueIfMoved).
+    void enqueueNodePush(nodeId).catch((err) =>
+      console.error(`[event] ${reason}: enqueue for node ${nodeId} failed`, err),
     );
   };
 
@@ -46,7 +39,7 @@ export function registerInboundEventHandlers(): void {
     enqueue(nodeId, `inbound.deleted ${inboundId}`);
   });
 
-  // When a node is registered, also push its (currently empty) inbound set —
+  // When a node is registered, also push its (currently empty) inbound set,
   // sets the node-agent into a known good state (no leftover from a previous
   // re-bootstrap) and exercises the auto-push pipeline immediately.
   eventBus.on('node.created', ({ nodeId, nodeName }) => {
@@ -60,11 +53,26 @@ export function registerInboundEventHandlers(): void {
     enqueue(nodeId, `node.updated ${nodeName}`);
   });
 
-  // ───── Slice 27 — Profile + Binding events ─────
-  //
-  // binding.* is per-(profile, node) — only that node needs re-push.
-  // profile.* changed shared config — every bound node needs re-push.
+  // Э3: the node-level policy is rendered into the node's config, so an edited
+  // rule does nothing until the node takes it. Every node running the policy
+  // needs the push, including the ones that just LOST it (delete or detach):
+  // their config has to be rewritten without the rules, or the node keeps
+  // routing by a policy the operator has removed.
+  eventBus.on('policy.changed', ({ policyId, nodeIds }) => {
+    for (const nodeId of nodeIds) enqueue(nodeId, `policy.changed ${policyId}`);
+  });
 
+  // ───── Slice 27: Profile + Binding events ─────
+  //
+  // binding.* is per-(profile, node), only that node needs re-push.
+  // profile.* changed shared config, every bound node needs re-push.
+
+  // A-215: a host decides who reaches its inbound, so a change of hosts moves
+  // the node's user reach; the push hands the users out again. A reorder
+  // carries no node and changes no reach.
+  eventBus.on('host.changed', ({ nodeId }) => {
+    if (nodeId) enqueue(nodeId, 'host.changed');
+  });
   eventBus.on('binding.created', ({ bindingId, nodeId }) => {
     enqueue(nodeId, `binding.created ${bindingId}`);
   });
@@ -104,5 +112,9 @@ export function registerInboundEventHandlers(): void {
     for (const nodeId of nodeIds) {
       enqueue(nodeId, `cascade.changed`);
     }
+  });
+
+  eventBus.on('geo.rolledOut', ({ geoSetId, nodeIds }) => {
+    for (const nodeId of nodeIds) enqueue(nodeId, `geo.rolledOut ${geoSetId}`);
   });
 }

@@ -1,5 +1,5 @@
 # Production compose for the Iceslab control-plane (panel + DB + Redis).
-# Node-agents live on remote VPS hosts and are NOT part of this file —
+# Node-agents live on remote VPS hosts and are NOT part of this file,
 # provision them per the install instructions in README.md.
 #
 # Usage:
@@ -11,10 +11,25 @@
 #   docker compose -f docker-compose.prod.yml --env-file .env.production \
 #     run --rm migrate
 
+# A-267: every container's log is capped. Docker's json-file keeps a log with
+# no limit by default, and these logs carry what a panel sees (subscription
+# requests, client addresses), so the cap is both the disk and how long that
+# stays on the host. 10 MB x 3 files is up to 30 MB a container, about 150 MB
+# for the whole panel: nothing on a 2 GB box's disk, and still days of backend
+# history at LOG_LEVEL=info for whoever is debugging. The setting reaches a
+# container when it is (re)created; `up -d` does that by itself when this
+# block changes. The same block is in docker-compose.ghcr.yml.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:16-alpine
     container_name: iceslab-prod-postgres
+    logging: *default-logging
     # Memory ceilings sized for a 2 GB / 1 CPU control-plane VPS. These are caps
     # (a runaway container is killed + restarted, not the whole host), not
     # reservations, so their sum can exceed RAM; steady-state usage is far lower.
@@ -38,6 +53,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: iceslab-prod-redis
+    logging: *default-logging
     mem_limit: 384m
     # --maxmemory caps the dataset so a runaway can't OOM a small host;
     # noeviction makes Redis reject writes instead of silently dropping keys,
@@ -62,6 +78,7 @@ services:
       dockerfile: apps/panel-backend/Dockerfile
     image: iceslab-backend:latest
     container_name: iceslab-prod-migrate
+    logging: *default-logging
     mem_limit: 384m
     # The backend image runs as the unprivileged `node` user (see Dockerfile).
     # This one-shot shells out to pnpm/corepack for `prisma migrate deploy`,
@@ -81,6 +98,7 @@ services:
       dockerfile: apps/panel-backend/Dockerfile
     image: iceslab-backend:latest
     container_name: iceslab-prod-backend
+    logging: *default-logging
     # Heap is already capped at 512m via NODE_OPTIONS below; this leaves headroom
     # for non-heap RSS (native modules, buffers). If the backend is OOM-killed
     # under normal load, raise this (and consider the heap cap together).
@@ -97,7 +115,7 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN}
       PUBLIC_URL: ${PUBLIC_URL}
       HYSTERIA_PUBLIC_PORT: ${HYSTERIA_PUBLIC_PORT:-443}
-      # Slice S7 — security knobs. Without these the strict per-route
+      # Slice S7: security knobs. Without these the strict per-route
       # rate limits, X-Forwarded-For trust hops, and node-install IP
       # auto-injection don't reach the running container even when set
       # in .env.production.
@@ -110,18 +128,18 @@ services:
       LOGIN_LOCKOUT_DURATION_MIN: ${LOGIN_LOCKOUT_DURATION_MIN:-5}
       LOGIN_LOCKOUT_WINDOW_MIN: ${LOGIN_LOCKOUT_WINDOW_MIN:-10}
       # ACME contact email auto-injected into Hysteria / Naive install
-      # commands. Optional — UI emits placeholder when unset.
+      # commands. Optional, UI emits placeholder when unset.
       ACME_DEFAULT_EMAIL: ${ACME_DEFAULT_EMAIL:-}
-      # Tier-1 security — Telegram alert webhook (cycle #6). Set both to
+      # Tier-1 security: Telegram alert webhook (cycle #6). Set both to
       # enable login / lockout / node-event push notifications. Get a bot
       # token from @BotFather; chat_id from @userinfobot.
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
-      # Tier-1 security — admin geo-block + honeypot. ADMIN_ALLOWED_COUNTRIES
+      # Tier-1 security: admin geo-block + honeypot. ADMIN_ALLOWED_COUNTRIES
       # empty → geo-block disabled. Requires Cloudflare orange-cloud (CF-IPCountry).
       ADMIN_ALLOWED_COUNTRIES: ${ADMIN_ALLOWED_COUNTRIES:-}
       HONEYPOT_BLACKLIST_TTL_SEC: ${HONEYPOT_BLACKLIST_TTL_SEC:-3600}
-      # Tier-1 — honey-user tripwire tokens (CSV). Caught live during cycle #6
+      # Tier-1: honey-user tripwire tokens (CSV). Caught live during cycle #6
       # reality-check 2026-05-12: was in config.ts schema + .env.production
       # template + subscription.routes.ts check, but the passthrough line in
       # this compose file was missing. Result: backend container had empty
@@ -130,6 +148,24 @@ services:
       # and returned 404 instead of the plausible-empty 200 + IP blacklist.
       HONEY_USER_TOKENS: ${HONEY_USER_TOKENS:-}
       RATE_LIMIT_SUB_IP_PER_MIN: ${RATE_LIMIT_SUB_IP_PER_MIN:-120}
+      # K2 outbound webhook bus. Same omission as HONEY_USER_TOKENS above, found
+      # the same way: the feature existed in the schema, in the env template and
+      # in the code, but without these two lines the container saw neither, so
+      # an operator who filled them in got silence and nothing to debug with.
+      # Caught 2026-08-10 while field-testing webhooks - no delivery attempt was
+      # even logged, because to the backend the bus was simply disabled.
+      WEBHOOK_URLS: ${WEBHOOK_URLS:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      # Subscription addressing. Without these an operator cannot move /sub onto
+      # its own domain, nor change the path prefix away from the recognisable
+      # `/sub` - both are documented knobs that silently did nothing in
+      # production. The domain one also blocks the migration plan, where the
+      # incoming panel's links live at the root of a separate host.
+      SUBSCRIPTION_PUBLIC_URL: ${SUBSCRIPTION_PUBLIC_URL:-}
+      SUBSCRIPTION_PATH_PREFIX: ${SUBSCRIPTION_PATH_PREFIX:-/sub}
+      # Safety ceiling on device rows per user, and the login-alert toggle.
+      HWID_MAX_DEVICES_PER_USER: ${HWID_MAX_DEVICES_PER_USER:-1000}
+      TELEGRAM_NOTIFY_LOGIN_EVENTS: ${TELEGRAM_NOTIFY_LOGIN_EVENTS:-false}
     depends_on:
       postgres:
         condition: service_healthy
@@ -142,11 +178,11 @@ services:
     restart: unless-stopped
     healthcheck:
       # Without this the frontend's `depends_on: backend` only waits for
-      # container-start, not /health — operators see "API offline" flashes
+      # container-start, not /health, operators see "API offline" flashes
       # on first boot. Backend's own /health pings Postgres+Redis and returns
       # {"status":"ok"}. (Note: /healthz is the node-agent endpoint, not panel.)
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      # interval was 5s — that's 12 health pings/min just for liveness,
+      # interval was 5s, that's 12 health pings/min just for liveness,
       # each one pings Postgres + Redis. On small VPS the load isn't
       # worth the faster failure detection. 15s catches dead backend
       # within 30s (2 retries × 15s) which is fine for an admin panel.
@@ -165,14 +201,30 @@ services:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
     image: iceslab-frontend:latest
     container_name: iceslab-prod-frontend
+    logging: *default-logging
     mem_limit: 96m
+    environment:
+      # The same value the backend gets: nginx proxies subscriptions at this
+      # prefix and serves the SPA everywhere else (A-137).
+      SUBSCRIPTION_PATH_PREFIX: ${SUBSCRIPTION_PATH_PREFIX:-/sub}
     depends_on:
       backend:
         condition: service_healthy
     ports:
       # Front the panel with your own reverse proxy (Traefik / Caddy / nginx)
-      # to terminate TLS and bind to :443. Default exposes only :8080.
-      - "${FRONTEND_PORT:-8080}:80"
+      # to terminate TLS and bind to :443.
+      #
+      # FRONTEND_BIND defaults to loopback, and that default is load-bearing:
+      # a docker-published port is DNAT'd in nat/PREROUTING, BEFORE ufw's filter
+      # chains ever run, so `ufw deny` on it does exactly nothing. Publishing on
+      # 0.0.0.0 therefore serves the admin UI over plain HTTP to the whole
+      # internet while `ufw status` shows the port as closed - which is how it
+      # went unnoticed until a community install report (issue #33) and a probe
+      # of our own panel returned 200 on :8080 from outside.
+      #
+      # Set FRONTEND_BIND=0.0.0.0 only when there is no reverse proxy and the
+      # browser must reach this port directly (bare-IP / testing installs).
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-8080}:80"
     restart: unless-stopped
 
 volumes:

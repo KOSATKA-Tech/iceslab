@@ -1,0 +1,8 @@
+[Unit]
+PartOf=kosatka-auto-sealed@11.socket
+Description=KOSATKA Auto encrypted exit 11
+After=wg-quick@kosatka-edge.service
+
+[Service]
+ExecStart=/lib/systemd/systemd-socket-proxyd 10.76.242.2:24001
+NoNewPrivileges=yes

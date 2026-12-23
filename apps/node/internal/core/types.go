@@ -3,7 +3,7 @@
 package core
 
 // User is the normalized form of dto.AddUserRequest. The dispatcher copies
-// only the protocol-specific credentials each adapter cares about — the rest
+// only the protocol-specific credentials each adapter cares about, the rest
 // are zero-valued and ignored.
 type User struct {
 	UserID   string
@@ -15,6 +15,12 @@ type User struct {
 	NaivePassword      string
 	AmneziaWGPublicKey string
 	AmneziaWGAllowedIP string
+	// AmneziaWGAllowedIP3: the address on the 3.1 interface (t07-6).
+	AmneziaWGAllowedIP3 string
+	TuicUUID            string
+	TuicPassword        string
+	AnytlsPassword      string
+	ShadowtlsPassword   string
 }
 
 // UserStats are per-user traffic counters reported by a single core.
@@ -37,4 +43,21 @@ type Stats struct {
 	// non-destructive read; panels that don't see this flag use the legacy
 	// delta path. #5.
 	Cumulative bool
+	// NoData: the core was asked and did not answer this poll. Users and the
+	// totals are then absent, not zero (A-163, 22.10): zeros from a missed
+	// poll read as a cumulative counter dropping to 0, the panel re-baselined
+	// the user's snapshot, and the next good poll billed the whole counter at
+	// once. A core that is not running and so was not asked is not NoData.
+	NoData bool
+	// Lingering (A-218): users this core no longer holds whose connections
+	// are still open, by the email the core knows them by. Nil when the core
+	// was not asked or did not answer: "not known", never "nobody"; an empty
+	// non-nil slice is "asked, nobody".
+	Lingering []LingeringUser
+}
+
+// LingeringUser is one such user and how many connections they still hold.
+type LingeringUser struct {
+	Email    string
+	Sessions int64
 }

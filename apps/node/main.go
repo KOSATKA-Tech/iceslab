@@ -10,6 +10,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/icecompany-tech/iceslab/apps/node/internal/certstore"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/chain"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/connlog"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/amneziawg"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/hysteria"
@@ -17,8 +20,13 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/mtproto"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/naive"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/shadowsocks"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/core/singbox"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/xray"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/firewall"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/geo"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/heartbeat"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/hopguard"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/metrics"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/payload"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/server"
 )
@@ -32,10 +40,26 @@ const (
 	defaultXrayRealityDest     = "www.cloudflare.com:443"
 	defaultXrayRealitySNI      = "www.cloudflare.com"
 	defaultInboundsStorePath   = "/etc/iceslab-node/inbounds.json"
+	defaultChainConfigPath     = "/etc/iceslab-node/chain/config.json"
 	adapterStopShutdownTimeout = 10 * time.Second
+	// defaultXrayMemLimitPercent: share of host RAM above which the agent
+	// restarts xray instead of waiting for the kernel OOM killer. See
+	// xrayMemoryCeiling for why it is a percentage and why it is this high.
+	defaultXrayMemLimitPercent = 80
 )
 
+// version is the agent's release, set at build time with
+// -ldflags "-X main.version=<tag>" (release.yml does), and reported on
+// /healthz. A local build says "dev".
+var version = "dev"
+
 func main() {
+	// `iceslab-node core-env`: the installer's question, answered before the
+	// agent runs as a service. See runCoreEnv.
+	if len(os.Args) > 1 && os.Args[1] == "core-env" {
+		os.Exit(runCoreEnv(os.Stdin, os.Stdout, os.Stderr))
+	}
+
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
 	payloadEnv := os.Getenv("NODE_PAYLOAD")
@@ -50,12 +74,24 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Phase 9: xray finds its geo lists in the directory the panel lays out,
+	// and every xray this agent starts (the cores, `xray run -test`) inherits
+	// the variable from here. Always set, with or without a geo push: an empty
+	// directory makes xray look where it did before, its install directory
+	// (common/platform/others.go:16-34 of xray 26.3.27). Set before any
+	// adapter can start a process.
+	geoDir := getenv("NODE_GEO_DIR", geo.DefaultDir)
+	if err := os.Setenv("XRAY_LOCATION_ASSET", geoDir); err != nil {
+		logger.Error("set XRAY_LOCATION_ASSET", "err", err)
+		os.Exit(1)
+	}
+
 	adapters := buildAdapters(logger)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	// Start every adapter before the HTTPS server — we want auth callbacks
+	// Start every adapter before the HTTPS server, we want auth callbacks
 	// listening before any addUser request can arrive.
 	for _, a := range adapters {
 		if err := a.Start(ctx); err != nil {
@@ -65,6 +101,45 @@ func main() {
 		}
 	}
 
+	// The chain as its own process (phase 4). Registered whenever a sing-box
+	// binary is around, which is the only thing it needs: unlike a core adapter
+	// it serves no protocol, holds no users and is not chosen per inbound. A
+	// node with no chain pushed to it simply never starts the process.
+	//
+	// Same binary the sing-box cores use. One install, two jobs, and the
+	// version is pinned in bootstrap-singbox.sh for both.
+	chainMgr := chain.New(chain.Config{
+		BinaryPath: os.Getenv("SINGBOX_BINARY"),
+		ConfigPath: getenv("CHAIN_CONFIG", defaultChainConfigPath),
+		Logger:     logger,
+		// The agent's lifetime: the chain process must not die with the push
+		// request that started it (E21).
+		Lifetime: ctx,
+		// Phase 8: a leg tunnel's UDP port on its receiving end, and what
+		// arrives on the interface (the leg's link-in on the inner address).
+		OpenTunnel: func(c context.Context, iface string, listenPort int) {
+			if listenPort > 0 {
+				firewall.Allow(c, logger, listenPort, "udp")
+			}
+			firewall.AllowInOn(c, logger, iface)
+		},
+	})
+
+	// The mTLS server pair: the renewed one on disk wins over the payload's
+	// bootstrap pair (A-124).
+	certs, err := certstore.Open(certstore.Config{
+		Dir:            getenv("NODE_TLS_DIR", certstore.DefaultDir),
+		CACertPEM:      pld.CACertPem,
+		PayloadCertPEM: pld.NodeCertPem,
+		PayloadKeyPEM:  pld.NodeKeyPem,
+		Logger:         logger,
+	})
+	if err != nil {
+		logger.Error("load node certificate", "err", err)
+		stopAdapters(adapters, logger)
+		os.Exit(1)
+	}
+
 	srv, err := server.New(server.Config{
 		Host:              getenv("NODE_HOST", defaultHost),
 		Port:              getenv("NODE_PORT", defaultPort),
@@ -72,6 +147,18 @@ func main() {
 		Logger:            logger,
 		Adapters:          adapters,
 		InboundsStorePath: getenv("NODE_INBOUNDS_STORE", defaultInboundsStorePath),
+		Chain:             chainMgr,
+		Geo:               geo.NewStore(geoDir),
+		ResolverProbe:     server.SystemResolverProbe,
+		EgressProbe:       server.ProbeEgress,
+		EnvFile:           getenv("ICESLAB_NODE_ENV", "/etc/iceslab-node/env"),
+		HopGuard:          hopguard.New(logger),
+		Certs:             certs,
+		AgentVersion:      version,
+		ConnLog: connlog.New(connlog.Config{
+			Units: connlog.Units(os.Getenv("HYSTERIA_SERVICE_UNIT")),
+			Tags:  []string{"iceslab-node", "hysteria"},
+		}),
 	})
 	if err != nil {
 		logger.Error("build server", "err", err)
@@ -79,13 +166,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Slice 38 — heartbeat self-destruct. Runs in the background, polls
+	// Slice 38: heartbeat self-destruct. Runs in the background, polls
 	// the panel for "you are still wanted." On 410 Gone (3 in a row) it
 	// cancels the root context, which makes srv.Run return; the rest of
 	// shutdown happens via the existing stopAdapters path below. After
 	// stopAdapters we exit with code 42, which the systemd unit treats
 	// as "do not restart." Any other path falls through to a normal exit.
-	// Slice 38 follow-up — process-start identifier. Sent in every heartbeat
+	// Slice 38 follow-up: process-start identifier. Sent in every heartbeat
 	// so the panel can detect agent restart and re-issue applyInbounds +
 	// addUser fan-out. Unix-nano is per-host monotonic and unique enough;
 	// the panel side only byte-compares.
@@ -99,7 +186,7 @@ func main() {
 			CACertPem:      pld.CACertPem,
 			AgentStartTime: agentStartTime,
 			OnGone: func(reason string) {
-				logger.Warn("heartbeat triggered self-destruct — initiating shutdown", "reason", reason)
+				logger.Warn("heartbeat triggered self-destruct, initiating shutdown", "reason", reason)
 				selfDestruct = true
 				cancel()
 			},
@@ -115,7 +202,7 @@ func main() {
 	stopAdapters(adapters, logger)
 
 	if selfDestruct {
-		logger.Warn("self-destruct complete — exiting with code 42 (systemd will not restart)")
+		logger.Warn("self-destruct complete, exiting with code 42 (systemd will not restart)")
 		os.Exit(42)
 	}
 }
@@ -151,11 +238,12 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 			cfg.ConfigPath = getenv("XRAY_CONFIG", defaultXrayConfigPath)
 			cfg.Inbound.ApiPort = getenvInt("XRAY_API_PORT", 8080)
 		}
+		cfg.MemoryLimitBytes = xrayMemoryCeiling(logger)
 		adapters = append(adapters, xray.New(cfg, logger))
 		logger.Info("xray adapter registered")
 	}
 
-	// Slice 24d — Shadowsocks shares the xray binary. We register the SS
+	// Slice 24d: Shadowsocks shares the xray binary. We register the SS
 	// adapter whenever XRAY_BINARY is set; the panel decides whether the
 	// node actually has an SS inbound by either sending an ApplyInbound or
 	// not. Adapter starts in deferred-method mode (no Method set) until the
@@ -174,7 +262,7 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 		logger.Info("shadowsocks adapter registered")
 	}
 
-	// Slice 41 — MTProto via 9seconds/mtg. Adapter waits for the panel to
+	// Slice 41: MTProto via 9seconds/mtg. Adapter waits for the panel to
 	// push a Domain via ApplyInbound; until then it sits inert.
 	if os.Getenv("MTG_BINARY") != "" {
 		mtgCfg := mtproto.Config{
@@ -190,7 +278,7 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 		logger.Info("mtproto adapter registered")
 	}
 
-	// Slice 40 — Mieru via enfein/mieru's `mita` server.
+	// Slice 40: Mieru via enfein/mieru's `mita` server.
 	if os.Getenv("MITA_BINARY") != "" {
 		mieruCfg := mieru.Config{
 			BinaryPath: os.Getenv("MITA_BINARY"),
@@ -207,8 +295,8 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 		logger.Info("mieru adapter registered")
 	}
 
-	// Slice 19 — AmneziaWG (DPI-resistant WireGuard fork). Registered
-	// unconditionally when the `amneziawg` CLI exists on $PATH — that's
+	// Slice 19: AmneziaWG (DPI-resistant WireGuard fork). Registered
+	// unconditionally when the `amneziawg` CLI exists on $PATH, that's
 	// our "is this an AWG-capable node" probe. bootstrap-amneziawg.sh
 	// (called by install-iceslab-node.sh when --protocol amneziawg) installs the
 	// kernel module via DKMS and builds awg / awg-quick into /usr/bin.
@@ -217,7 +305,7 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 	//
 	// Caught live cycle #6 reality-check 2026-05-12: adapter code shipped
 	// with slice 19 but was never wired into the registry, so applyInbound
-	// for amneziawg landed with `no adapter for protocol — config persisted
+	// for amneziawg landed with `no adapter for protocol, config persisted
 	// but not applied live`. Hence the explicit registration here.
 	awgBinPath := getenv("AMNEZIAWG_BIN", "/usr/bin/awg")
 	awgQuickBinPath := getenv("AMNEZIAWG_QUICK_BIN", "/usr/bin/awg-quick")
@@ -226,6 +314,10 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 			AwgBin:       awgBinPath,
 			AwgQuickBin:  awgQuickBinPath,
 			SystemctlBin: getenv("SYSTEMCTL_BIN", "/usr/bin/systemctl"),
+			// Ф7.1: the module the bootstrap built, honoured only while it is
+			// the loaded one (amneziawg CoreVersion).
+			ModuleVersion:    os.Getenv("AMNEZIAWG_MODULE_VERSION"),
+			ModuleSrcVersion: os.Getenv("AMNEZIAWG_MODULE_SRCVERSION"),
 			Inbound: amneziawg.InboundConfig{
 				Interface: getenv("AMNEZIAWG_INTERFACE", "awg0"),
 			},
@@ -234,15 +326,15 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 		logger.Info("amneziawg adapter registered", "bin", awgBinPath)
 	}
 
-	// Slice 20 — NaiveProxy via Caddy + klzgrad/forwardproxy@naive plugin.
+	// Slice 20: NaiveProxy via Caddy + klzgrad/forwardproxy@naive plugin.
 	// bootstrap-naive.sh builds a custom Caddy at /usr/local/bin/caddy-naive
 	// (the upstream `caddy` package would lack the forward_proxy module).
-	// Register unconditionally when that binary exists — that's our
+	// Register unconditionally when that binary exists, that's our
 	// "naive-capable node" probe, same pattern as amneziawg.
 	//
 	// Caught live cycle #8 reality-check 2026-05-13: adapter code shipped
 	// with slice 20 but was never wired into the registry, so applyInbound
-	// for naive landed with `no adapter for protocol — config persisted
+	// for naive landed with `no adapter for protocol, config persisted
 	// but not applied live`. Hence the explicit registration here.
 	caddyBinPath := getenv("CADDY_NAIVE_BIN", "/usr/local/bin/caddy-naive")
 	if _, err := os.Stat(caddyBinPath); err == nil {
@@ -257,7 +349,161 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 		logger.Info("naive adapter registered", "bin", caddyBinPath)
 	}
 
+	// sing-box engine, first protocol TUIC (slice singbox-S1). Registered when
+	// SINGBOX_BINARY is set; bootstrap-singbox.sh installs the binary plus a
+	// self-signed TLS cert (TUIC requires TLS). Inert until the panel pushes a
+	// tuic inbound via ApplyInbound.
+	if os.Getenv("SINGBOX_BINARY") != "" {
+		singboxBin := os.Getenv("SINGBOX_BINARY")
+		// Stats client: a dedicated SINGBOX_STATS_BIN wins, else reuse XRAY_BINARY
+		// when the node also runs xray. Empty -> zero counters (graceful).
+		singboxStatsBin := getenv("SINGBOX_STATS_BIN", os.Getenv("XRAY_BINARY"))
+
+		// One sing-box engine, one adapter per protocol. On a node only the
+		// protocol whose inbound the panel pushes actually spawns sing-box;
+		// the other stays inert. Distinct config path + stats port so they
+		// never collide if both ever run on one host.
+		adapters = append(adapters, singbox.New(singbox.Config{
+			Protocol:     "tuic",
+			BinaryPath:   singboxBin,
+			ConfigPath:   getenv("SINGBOX_CONFIG", "/etc/sing-box/config.json"),
+			CertPath:     getenv("SINGBOX_CERT", "/etc/sing-box/cert.pem"),
+			KeyPath:      getenv("SINGBOX_KEY", "/etc/sing-box/key.pem"),
+			StatsListen:  getenv("SINGBOX_API_LISTEN", "127.0.0.1:8082"),
+			XrayStatsBin: singboxStatsBin,
+		}, logger))
+		logger.Info("singbox (tuic) adapter registered")
+
+		adapters = append(adapters, singbox.New(singbox.Config{
+			Protocol:     "anytls",
+			BinaryPath:   singboxBin,
+			ConfigPath:   getenv("SINGBOX_ANYTLS_CONFIG", "/etc/sing-box/anytls.json"),
+			CertPath:     getenv("SINGBOX_CERT", "/etc/sing-box/cert.pem"),
+			KeyPath:      getenv("SINGBOX_KEY", "/etc/sing-box/key.pem"),
+			StatsListen:  getenv("SINGBOX_ANYTLS_API_LISTEN", "127.0.0.1:8083"),
+			XrayStatsBin: singboxStatsBin,
+		}, logger))
+		logger.Info("singbox (anytls) adapter registered")
+
+		// Engine-choice (EC2): vless/vmess/trojan via the sing-box engine. Inert
+		// until the panel pushes an xray inbound pinned to engine=singbox. No
+		// cert/key (REALITY carries its own key); distinct config + stats port.
+		adapters = append(adapters, singbox.New(singbox.Config{
+			Protocol:     "xray",
+			BinaryPath:   singboxBin,
+			ConfigPath:   getenv("SINGBOX_XRAY_CONFIG", "/etc/sing-box/xray.json"),
+			StatsListen:  getenv("SINGBOX_XRAY_API_LISTEN", "127.0.0.1:8084"),
+			XrayStatsBin: singboxStatsBin,
+		}, logger))
+		logger.Info("singbox (xray-family) adapter registered")
+
+		// Engine-choice (EC4): hysteria2 via the sing-box engine. TLS is
+		// mandatory; reuses the self-signed cert from bootstrap-singbox.sh (like
+		// tuic). Per-user password = HysteriaPassword. Distinct config + stats port.
+		adapters = append(adapters, singbox.New(singbox.Config{
+			Protocol:     "hysteria",
+			BinaryPath:   singboxBin,
+			ConfigPath:   getenv("SINGBOX_HY2_CONFIG", "/etc/sing-box/hy2.json"),
+			CertPath:     getenv("SINGBOX_CERT", "/etc/sing-box/cert.pem"),
+			KeyPath:      getenv("SINGBOX_KEY", "/etc/sing-box/key.pem"),
+			StatsListen:  getenv("SINGBOX_HY2_API_LISTEN", "127.0.0.1:8085"),
+			XrayStatsBin: singboxStatsBin,
+		}, logger))
+		logger.Info("singbox (hysteria2) adapter registered")
+
+		// Engine-choice (EC3): shadowsocks (SS2022) via the sing-box engine. No
+		// TLS (SS has its own AEAD). Per-user uPSK is derived on the node from
+		// xrayUuid (matches the xray SS adapter + the subscription URI). Distinct
+		// config + stats port; no cert needed.
+		adapters = append(adapters, singbox.New(singbox.Config{
+			Protocol:    "shadowsocks",
+			BinaryPath:  singboxBin,
+			ConfigPath:  getenv("SINGBOX_SS_CONFIG", "/etc/sing-box/ss.json"),
+			StatsListen: getenv("SINGBOX_SS_API_LISTEN", "127.0.0.1:8086"),
+			// Users handed over the ssm-api instead of a restart, and counted
+			// there with any build of sing-box (A-119).
+			SSMListen:    getenv("SINGBOX_SS_SSM_LISTEN", "127.0.0.1:8088"),
+			XrayStatsBin: singboxStatsBin,
+		}, logger))
+		logger.Info("singbox (shadowsocks) adapter registered")
+
+		// ShadowTLS (sing-box): TLS-camouflage wrapper that detours to an inner
+		// single-key shadowsocks. No cert/key (it fronts a real handshake to the
+		// camouflage site). Distinct config + stats port.
+		adapters = append(adapters, singbox.New(singbox.Config{
+			Protocol:     "shadowtls",
+			BinaryPath:   singboxBin,
+			ConfigPath:   getenv("SINGBOX_SHADOWTLS_CONFIG", "/etc/sing-box/shadowtls.json"),
+			StatsListen:  getenv("SINGBOX_SHADOWTLS_API_LISTEN", "127.0.0.1:8087"),
+			XrayStatsBin: singboxStatsBin,
+		}, logger))
+		logger.Info("singbox (shadowtls) adapter registered")
+	}
+
+	return withAbsentEngines(adapters)
+}
+
+// knownEngines is every engine the agent can run, each under the protocol it
+// serves natively, which is the name its row carries when it is absent.
+var knownEngines = []struct{ protocol, engine string }{
+	{"xray", "xray"},
+	{"tuic", "singbox"},
+	{"hysteria", "hysteria"},
+	{"amneziawg", "amneziawg"},
+	{"naive", "naive"},
+	{"mtproto", "mtproto"},
+	{"mieru", "mieru"},
+}
+
+// withAbsentEngines adds a stand-in for every known engine nothing above
+// registered, so the node reports it as `installed: false` instead of leaving
+// it out (see core.Absent). An engine that IS registered keeps its adapters and
+// their own answer; hysteria is always registered and never needs one.
+func withAbsentEngines(adapters []core.CoreAdapter) []core.CoreAdapter {
+	have := map[string]bool{}
+	for _, a := range adapters {
+		have[a.Engine()] = true
+	}
+	for _, k := range knownEngines {
+		if !have[k.engine] {
+			adapters = append(adapters, core.NewAbsent(k.protocol, k.engine))
+		}
+	}
 	return adapters
+}
+
+// xrayMemoryCeiling turns XRAY_MEM_LIMIT_PERCENT into the byte figure the
+// subprocess watchdog compares RSS against. Returns 0 (watchdog disarmed) when
+// the percentage is 0 or host RAM can't be read.
+//
+// Percent of host RAM rather than an absolute number: the same agent build runs
+// on a 1 GB VPS and a 32 GB one, and an absolute default would be either
+// useless on the big box or a restart storm on the small one.
+//
+// Default 80: the ceiling must mean "this is about to end badly", not "more
+// than I expected". A restart drops every live connection (xray has no drain),
+// so firing early costs users more than it saves. Set 0 to disable.
+func xrayMemoryCeiling(logger *slog.Logger) uint64 {
+	pct := getenvInt("XRAY_MEM_LIMIT_PERCENT", defaultXrayMemLimitPercent)
+	if pct <= 0 {
+		logger.Info("xray memory ceiling disabled (XRAY_MEM_LIMIT_PERCENT=0)")
+		return 0
+	}
+	if pct > 100 {
+		logger.Warn("XRAY_MEM_LIMIT_PERCENT above 100, clamping", "value", pct)
+		pct = 100
+	}
+	total, err := metrics.TotalRAMBytes()
+	if err != nil {
+		// Dev box (Windows) or an unreadable /proc/meminfo. Disarm rather than
+		// guess: a wrong ceiling restarts a healthy core.
+		logger.Warn("xray memory ceiling disabled: cannot read host RAM", "err", err)
+		return 0
+	}
+	limit := total / 100 * uint64(pct)
+	logger.Info("xray memory ceiling armed",
+		"percent", pct, "limitBytes", limit, "hostRamBytes", total)
+	return limit
 }
 
 func buildXrayConfig() (xray.Config, bool) {

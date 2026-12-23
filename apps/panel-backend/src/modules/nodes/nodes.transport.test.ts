@@ -20,7 +20,7 @@ async function startMockMtlsServer(): Promise<ServerHandle> {
     commonName: 'localhost',
     sans: [{ type: 'ip', value: '127.0.0.1' }],
   });
-  // Slice S6 — panel side now presents a clientAuth-only leaf, not the
+  // Slice S6: panel side now presents a clientAuth-only leaf, not the
   // CA itself. Build that here so the test exercises the same code path
   // production uses.
   const panelClient = await generatePanelClientCert(ca);
@@ -35,10 +35,28 @@ async function startMockMtlsServer(): Promise<ServerHandle> {
     },
     (req, res) => {
       let body = '';
+      const raw: Buffer[] = [];
       req.on('data', (chunk: Buffer) => {
         body += chunk.toString('utf8');
+        raw.push(chunk);
       });
       req.on('end', () => {
+        if (req.method === 'PUT' && req.url?.startsWith('/assets/')) {
+          // Echoes what the agent would look at: the name, the sha header, and
+          // the bytes as bytes.
+          const bytes = Buffer.concat(raw);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              name: decodeURIComponent(req.url.slice('/assets/'.length)),
+              sha256: req.headers['x-content-sha256'],
+              size: bytes.length,
+              contentType: req.headers['content-type'],
+              first: [...bytes.subarray(0, 4)],
+            }),
+          );
+          return;
+        }
         switch (req.url) {
           case '/addUser':
           case '/removeUser': {
@@ -69,7 +87,7 @@ async function startMockMtlsServer(): Promise<ServerHandle> {
             return;
           }
           case '/slow': {
-            // never respond — used to trigger client timeout
+            // never respond, used to trigger client timeout
             return;
           }
           default: {
@@ -121,6 +139,13 @@ describe('NodeTransport (mTLS)', () => {
     ).resolves.toBeUndefined();
   });
 
+  // A-112: an agent older than /addUsers answers 404, and that status is what
+  // the roster sender reads as "send them one by one".
+  it('addUsers to an agent without the route rejects with the 404', async () => {
+    const transport = new NodeTransport({ address: handle.address }, handle.mtls);
+    await expect(transport.addUsers({ users: [] })).rejects.toMatchObject({ name: 'NodeRequestError', status: 404 });
+  });
+
   it('removeUser resolves on 200', async () => {
     const transport = new NodeTransport({ address: handle.address }, handle.mtls);
     await expect(
@@ -145,7 +170,7 @@ describe('NodeTransport (mTLS)', () => {
   it('throws NodeRequestError when the node returns 5xx', async () => {
     // Point the transport at a node whose `addUser` route is the mock's `/error`.
     // We expose this by giving the transport a target whose path-prefix lands on
-    // /error — easiest via URL bypass through a tiny subclass.
+    // /error, easiest via URL bypass through a tiny subclass.
     class ErrorRouteTransport extends NodeTransport {
       addUserViaError() {
         return (this as unknown as {
@@ -158,5 +183,26 @@ describe('NodeTransport (mTLS)', () => {
       handle.mtls,
     );
     await expect(transport.addUserViaError()).rejects.toBeInstanceOf(NodeRequestError);
+  });
+
+  it('putAsset sends the file as raw bytes with its sha256 in the header (phase 9.2)', async () => {
+    const transport = new NodeTransport({ address: handle.address }, handle.mtls);
+    const bytes = Uint8Array.from([0x0a, 0xff, 0x00, 0x80, 1, 2, 3]);
+    const echoed = (await transport.putAsset('iceslab-mine.dat', bytes, 'ab'.repeat(32))) as unknown as Record<string, unknown>;
+    expect(echoed).toEqual({
+      name: 'iceslab-mine.dat',
+      sha256: 'ab'.repeat(32),
+      size: 7,
+      contentType: 'application/octet-stream',
+      // Not UTF-8 mangled on the way: 0xff and 0x80 arrive as themselves.
+      first: [0x0a, 0xff, 0x00, 0x80],
+    });
+  });
+
+  it('listAssets on an agent older than geo is a 404 the caller can tell apart', async () => {
+    const transport = new NodeTransport({ address: handle.address }, handle.mtls);
+    const err = await transport.listAssets().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NodeRequestError);
+    expect((err as NodeRequestError).status).toBe(404);
   });
 });

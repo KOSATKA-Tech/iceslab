@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../app.js';
 import { prisma } from '../../prisma.js';
-import { closeRedis } from '../../lib/redis.js';
+import { closeRedis } from '../../lib/infra/redis.js';
 import { cleanDatabase } from '../../../tests/helpers/db.js';
 import { registerAndLogin } from '../../../tests/helpers/auth.js';
 
@@ -143,7 +143,7 @@ describe('Bearer icp_* auth', () => {
       headers: { authorization: `Bearer ${apiToken}` },
     });
 
-    // Update is fire-and-forget — give the event loop a tick to flush.
+    // Update is fire-and-forget, give the event loop a tick to flush.
     await new Promise((r) => setTimeout(r, 50));
 
     const reloaded = await prisma.apiToken.findUniqueOrThrow({

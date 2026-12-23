@@ -1,12 +1,15 @@
 import { prisma } from '../../prisma.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { NodeTransport, NodeRequestError } from '../nodes/nodes.transport.js';
-import { getLogger } from '../../lib/logger.js';
+import { getLogger } from '../../lib/infra/logger.js';
 import {
   computeNodeStatsWrites,
+  computeNodeTotalsFromCores,
   computeUserDeltas,
+  snapshotKey,
   type StatsUserEntry,
 } from './stats.compute.js';
+import { storeLingering } from './lingering.js';
 
 /**
  * Per-node in-memory snapshot of the last seen cumulative `totalBytesIn/Out`
@@ -16,6 +19,13 @@ import {
  * first tick after restart just records the current snapshot.
  */
 const totalSnapshot = new Map<string, { in: bigint; out: bigint }>();
+
+/**
+ * A-152: the same, per node and per ADAPTER ("protocol|engine"), for an agent
+ * that reports `cores`. In memory like the one above: the first poll after a
+ * backend restart baselines each cumulative adapter at a zero delta.
+ */
+const adapterTotalSnapshot = new Map<string, Map<string, { in: bigint; out: bigint }>>();
 
 /**
  * Per-user per-poll sanity ceiling for ingested traffic deltas. node-stats-poll
@@ -62,12 +72,11 @@ export async function pollNodeStats(): Promise<{ ok: number; failed: number }> {
       deletedAt: null,
       status: { notIn: ['disabled', 'unreachable'] },
     },
-    // protocol drives the mtproto presence-only online fallback. Single-secret
-    // protocols (mtproto via mtg) can't attribute traffic to a specific userId,
-    // so the bytes-delta loop never touches user.onlineAt for them and the UI
-    // shows OFFLINE forever. We patch around that by treating "user is tracked
-    // by the adapter" as the online signal - only for protocols that force it.
-    select: { id: true, address: true, consumptionMultiplier: true, protocol: true },
+    // A-121: an mtproto (mtg) user is not shown online. mtg has one secret and
+    // cannot attribute traffic to a user, and the adapter's listing is every
+    // active user, not who connected; taking it as the online signal marked
+    // the whole roster online on every poll (stats.compute.ts).
+    select: { id: true, address: true, consumptionMultiplierTenths: true },
   });
   if (nodes.length === 0) return { ok: 0, failed: 0 };
 
@@ -96,6 +105,10 @@ export async function pollNodeStats(): Promise<{ ok: number; failed: number }> {
       try {
         const transport = new NodeTransport(node);
         const res = await transport.getStats();
+        // A-218: before the traffic writes, so a failed write does not lose it.
+        await storeLingering(node.id, res.lingering).catch((err: unknown) =>
+          getLogger().warn({ node: node.id, err: String(err) }, '[cron] node-stats-poll: lingering not kept'),
+        );
         let userList: StatsUserEntry[] = res.users ?? [];
         const rawTotal = userList.reduce(
           (acc, u) => acc + (u.bytesIn || 0) + (u.bytesOut || 0),
@@ -107,42 +120,75 @@ export async function pollNodeStats(): Promise<{ ok: number; failed: number }> {
           );
         }
 
-        // #5 - cumulative-mode agents (xray non-destructive read) report per-user
-        // counters cumulative-since-core-start. Convert them to per-poll deltas
-        // against the stored snapshot here, then persist the new snapshot in the
-        // SAME transaction as the increments below, so a lost response or a
+        // #5 - cumulative-mode cores (xray/singbox non-destructive read) report
+        // per-user counters cumulative-since-core-start. Convert them to per-poll
+        // deltas against the stored snapshot here, then persist the new snapshot in
+        // the SAME transaction as the increments below, so a lost response or a
         // rolled-back commit never drops bytes. Legacy agents (no `cumulative`
         // flag) already send deltas and skip this path.
-        let snapshotUpserts: { userId: string; cumIn: bigint; cumOut: bigint }[] = [];
+        //
+        // Mixed-node fix: a node running BOTH a cumulative core (xray) and a delta
+        // core (shadowsocks/awg/hysteria) OR's to response-level cumulative=true,
+        // but each user now carries its own `cumulative` flag. Snapshot-delta ONLY
+        // the cumulative-tagged users; the delta-tagged ones are already per-poll
+        // deltas and must pass through untouched (else they get double-deltaed to
+        // ~zero and that traffic goes unbilled). When no user carries the flag
+        // (legacy agent) we fall back to treating the whole list as cumulative,
+        // so single-core and old-agent nodes stay byte-identical.
+        let snapshotUpserts: { userId: string; protocol: string; engine: string; cumIn: bigint; cumOut: bigint }[] = [];
+        // Users whose entries name their adapter this poll: their old summed
+        // ('', '') snapshot row on this node is dropped (A-163 transition).
+        let adapterKeyedUsers: string[] = [];
         if (res.cumulative && userList.length > 0) {
-          const prevRows = await prisma.nodeUserTrafficSnapshot.findMany({
-            where: { nodeId: node.id, userId: { in: userList.map((u) => u.userId) } },
-            select: { userId: true, cumIn: true, cumOut: true },
-          });
-          const prev = new Map(
-            prevRows.map((r) => [r.userId, { cumIn: r.cumIn, cumOut: r.cumOut }]),
-          );
-          const d = computeUserDeltas(userList, prev);
-          userList = d.deltas;
-          snapshotUpserts = d.snapshots;
+          const tagged = userList.some((u) => u.cumulative !== undefined);
+          const cumulativeUsers = tagged ? userList.filter((u) => u.cumulative) : userList;
+          const deltaUsers = tagged ? userList.filter((u) => !u.cumulative) : [];
+          if (cumulativeUsers.length > 0) {
+            const prevRows = await prisma.nodeUserTrafficSnapshot.findMany({
+              where: { nodeId: node.id, userId: { in: cumulativeUsers.map((u) => u.userId) } },
+              select: { userId: true, protocol: true, engine: true, cumIn: true, cumOut: true },
+            });
+            // A-163: one snapshot per (user, adapter).
+            const prev = new Map(
+              prevRows.map((r) => [
+                snapshotKey(r.userId, { protocol: r.protocol, engine: r.engine }),
+                { cumIn: r.cumIn, cumOut: r.cumOut },
+              ]),
+            );
+            const d = computeUserDeltas(cumulativeUsers, prev);
+            userList = [...d.deltas, ...deltaUsers];
+            snapshotUpserts = d.snapshots;
+            adapterKeyedUsers = [...new Set(cumulativeUsers.filter((u) => u.engine).map((u) => u.userId))];
+          }
         }
 
-        // All the delta math (scaling, zero-delta skip, presence-only signal,
-        // node-total delta) lives in the pure, unit-tested helper. Cumulative
+        // A-152: the node total adapter by adapter when the agent says it.
+        let nodeTotals: { upload: bigint; download: bigint } | undefined;
+        let newAdapterTotals: Map<string, { in: bigint; out: bigint }> | null = null;
+        if (res.cores && res.cores.length > 0) {
+          const t = computeNodeTotalsFromCores(res.cores, adapterTotalSnapshot.get(node.id) ?? new Map());
+          nodeTotals = { upload: t.upload, download: t.download };
+          // Kept for the adapters that did not answer: their snapshot stays.
+          newAdapterTotals = new Map([...(adapterTotalSnapshot.get(node.id) ?? new Map()), ...t.snapshots]);
+        }
+
+        // All the delta math (scaling, zero-delta skip, node-total delta) lives
+        // in the pure, unit-tested helper. Cumulative
         // agents (xray) report the node total as a cumulative inbound counter:
         // pass it through with nodeTotalIsCumulative so node-level history counts
         // ALL inbound traffic, including a cascade link-in that has no per-user
         // email, while per-user billing still comes from the deltas above. Legacy
-        // delta agents pass their totals through for the presence-only fallback.
+        // delta agents pass their totals through for the single-counter fallback.
         const w = computeNodeStatsWrites({
           users: userList,
-          multiplier: Number(node.consumptionMultiplier ?? 1) || 1,
-          isPresenceOnlyProtocol: node.protocol === 'mtproto',
+          // A-143: tenths to the multiplier; 0 is a free node and stays 0.
+          multiplier: node.consumptionMultiplierTenths / 10,
           totalBytesIn: res.totalBytesIn,
           totalBytesOut: res.totalBytesOut,
           nodeTotalIsCumulative: !!res.cumulative,
           prevSnapshot: totalSnapshot.get(node.id),
           maxUserDeltaBytes: NODE_STATS_MAX_USER_DELTA_BYTES,
+          ...(nodeTotals ? { nodeTotals } : {}),
         });
 
         // A non-empty clamp list is a misbehaving / outdated node-agent re-billing
@@ -159,8 +205,8 @@ export async function pollNodeStats(): Promise<{ ok: number; failed: number }> {
         // user_traffic: bulk upsert. used+lifetime increment by the scaled
         // delta; online_at/last_connected_node_id always refreshed;
         // first_connected_at only set on insert (absent from the SET list, so
-        // preserved on conflict). Presence-only rows carry scaled=0 - a no-op
-        // on traffic that still touches online_at. Values bound as text[] and
+        // preserved on conflict). Only users who moved bytes get a row (A-121).
+        // Values bound as text[] and
         // cast in-SQL so bigints serialize unambiguously through the pg driver.
         if (w.userTrafficRows.length > 0) {
           const ids = w.userTrafficRows.map((r) => r.userId);
@@ -236,21 +282,36 @@ export async function pollNodeStats(): Promise<{ ok: number; failed: number }> {
             a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0,
           );
           const sids = sorted.map((s) => s.userId);
+          const sprotos = sorted.map((s) => s.protocol);
+          const sengines = sorted.map((s) => s.engine);
           const sins = sorted.map((s) => s.cumIn.toString());
           const souts = sorted.map((s) => s.cumOut.toString());
           stmts.push(
             prisma.$executeRaw(Prisma.sql`
-              INSERT INTO node_user_traffic_snapshot (node_id, user_id, cum_in, cum_out, updated_at)
-              SELECT ${node.id}::uuid, u.uid, u.cin, u.cout, ${now}
+              INSERT INTO node_user_traffic_snapshot (node_id, user_id, protocol, engine, cum_in, cum_out, updated_at)
+              SELECT ${node.id}::uuid, u.uid, u.proto, u.eng, u.cin, u.cout, ${now}
               FROM unnest(
                 ARRAY[${Prisma.join(sids)}]::uuid[],
+                ARRAY[${Prisma.join(sprotos)}]::varchar[],
+                ARRAY[${Prisma.join(sengines)}]::varchar[],
                 ARRAY[${Prisma.join(sins)}]::bigint[],
                 ARRAY[${Prisma.join(souts)}]::bigint[]
-              ) AS u(uid, cin, cout)
-              ON CONFLICT (node_id, user_id) DO UPDATE SET
+              ) AS u(uid, proto, eng, cin, cout)
+              ON CONFLICT (node_id, user_id, protocol, engine) DO UPDATE SET
                 cum_in     = EXCLUDED.cum_in,
                 cum_out    = EXCLUDED.cum_out,
                 updated_at = EXCLUDED.updated_at
+            `),
+          );
+        }
+        // A-163 transition: a user now counted per adapter on this node has
+        // no use for the summed row an older agent left.
+        if (adapterKeyedUsers.length > 0) {
+          stmts.push(
+            prisma.$executeRaw(Prisma.sql`
+              DELETE FROM node_user_traffic_snapshot
+              WHERE node_id = ${node.id}::uuid AND protocol = '' AND engine = ''
+                AND user_id = ANY(ARRAY[${Prisma.join(adapterKeyedUsers)}]::uuid[])
             `),
           );
         }
@@ -262,6 +323,7 @@ export async function pollNodeStats(): Promise<{ ok: number; failed: number }> {
         // failed write doesn't drop those node-level bytes (next poll
         // re-derives the delta from the un-advanced baseline).
         if (w.newSnapshot) totalSnapshot.set(node.id, w.newSnapshot);
+        if (newAdapterTotals) adapterTotalSnapshot.set(node.id, newAdapterTotals);
         ok++;
       } catch (err) {
         failed++;

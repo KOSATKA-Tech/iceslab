@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { XRAY_PLAIN_SUBPROTOCOLS, XRAY_SUBPROTOCOLS, type AmneziawgInboundCfg } from '@iceslab/shared';
 
 const NameSchema = z
   .string()
@@ -11,6 +12,15 @@ const PortSchema = z.number().int().min(1).max(65535);
 // ───── Per-protocol config schemas ─────
 
 export const HysteriaConfigSchema = z.object({
+  /**
+   * Public FQDN hysteria issues its ACME (Let's Encrypt) certificate for. Not
+   * something an admin fills in: the sync worker derives it from the node's
+   * address, which is the name clients dial and validate. Present so a node
+   * moved to a new address re-issues its certificate instead of needing a
+   * re-install. Omitted when the address is an IP, leaving the node on its
+   * install-time hostname.
+   */
+  hostname: z.string().max(253).optional(),
   /** Optional Salamander obfuscation password. Leave empty for no obfs. */
   obfsPassword: z.string().max(128).optional(),
   /** Local URL Hysteria masquerades to for non-authenticated probers. */
@@ -25,13 +35,14 @@ export const HysteriaConfigSchema = z.object({
    * IR / CN UDP/443 throttle that targets a single fixed port. Server still
    * listens on a single port (typically :443/udp); install-iceslab-node.sh sets up
    * iptables to REDIRECT the configured range → listen port. The range in
-   * the profile MUST be a subset of the range install-iceslab-node.sh applied —
+   * the profile MUST be a subset of the range install-iceslab-node.sh applied,
    * otherwise the redirect won't catch the rotating ports.
    *
    * Both fields must be set together (or both empty) and `end > start`.
-   * Cross-field validation lives in `inbounds.service.ts` rather than as
-   * a schema-level `.refine()` so this stays a plain `ZodObject` and can
-   * participate in the InboundConfigByProtocol discriminated union.
+   * Not a schema-level `.refine()`, so this stays a plain `ZodObject` and can
+   * take part in the InboundConfigByProtocol discriminated union. The check is
+   * assertPortHoppingRange in profiles.service.ts, on create and on edit
+   * (A-284).
    */
   portHoppingStart: z.number().int().min(1024).max(65535).optional(),
   portHoppingEnd: z.number().int().min(1024).max(65535).optional(),
@@ -46,6 +57,9 @@ export const XrayConfigSchema = z.object({
    * inbound with missing keys). Kept as a plain ZodObject (no .refine) so it
    * participates in the InboundConfigByProtocol discriminated union.
    */
+  // vmess has no REALITY: its default (none) and the refusal of an explicit
+  // reality live in CreateProfileSchema and updateProfile (A-230), not here,
+  // because binding overrides read this schema through .partial().
   security: z.enum(['reality', 'none', 'tls']).default('reality'),
   /** TLS (security='tls'): SNI the node serves + operator-supplied PEM cert
    *  chain and private key (embedded inline in the xray config; no ACME). The
@@ -57,19 +71,29 @@ export const XrayConfigSchema = z.object({
    *  Hardens against probing; off by default to stay lenient for plain probes. */
   tlsRejectUnknownSni: z.boolean().default(false),
   /**
-   * REALITY target — the legitimate site Xray forwards mismatched probes to.
+   * REALITY target: the legitimate site Xray forwards mismatched probes to.
    * Format `host:port`, e.g. "www.cloudflare.com:443". May be empty when
    * security is 'none'.
    */
   realityDest: z.string().regex(/^[a-zA-Z0-9.-]+:\d{1,5}$/).or(z.literal('')).default(''),
-  realityServerNames: z.array(z.string().min(1).max(255)).max(8).default([]),
-  /** REALITY shortIds — hex strings, max 16 chars each. */
+  /**
+   * REALITY masquerade names.
+   *
+   * Cap raised 8 -> 32 on 2026-08-10. The old number was a guess at what anyone
+   * would need; a migration audit of an incoming panel found inbounds carrying
+   * 21 names, so the guess was about to cost that operator either a failed
+   * import or a silently shortened masquerade list. 32 is still a bound on
+   * accidents (a paste of a whole domain list), not on legitimate use - xray
+   * itself sets no limit here.
+   */
+  realityServerNames: z.array(z.string().min(1).max(255)).max(32).default([]),
+  /** REALITY shortIds: hex strings, max 16 chars each. */
   realityShortIds: z
     .array(z.string().regex(/^[0-9a-fA-F]{0,16}$/))
     .max(8)
     .default([]),
   realityPrivateKey: z.string().max(128).default(''),
-  /** REALITY public key paired with privateKey — emitted in client URI. */
+  /** REALITY public key paired with privateKey, emitted in client URI. */
   realityPublicKey: z.string().max(128).default(''),
   /** REALITY protocol version mirrored to the upstream TLS dest. 0 (default)
    *  is the conservative choice; 1/2 enable newer REALITY handshake variants. */
@@ -113,19 +137,47 @@ export const XrayConfigSchema = z.object({
   /**
    * Stream transport. v24.9.30 names: `raw` (was `tcp`), `xhttp` (was
    * `splithttp`). REALITY+Vision canonical is `raw`. `ws`/`grpc`/`xhttp` work
-   * but Vision is incompatible with `ws`/`grpc` — the adapter doesn't enforce
+   * but Vision is incompatible with `ws`/`grpc`, the adapter doesn't enforce
    * this at write time, the operator must align flow + network themselves.
    *
    * Slice 24c part 2 added `httpupgrade` (CDN-friendly, no WebSocket
    * handshake overhead) and `kcp` (UDP-based, useful on lossy networks).
-   * `kcp` collides with Hysteria on the same UDP port — admin must avoid
+   * `kcp` collides with Hysteria on the same UDP port, admin must avoid
    * port overlap manually (the panel doesn't cross-validate today).
    */
-  network: z.enum(['raw', 'xhttp', 'ws', 'grpc', 'httpupgrade', 'kcp']).default('raw'),
+  /**
+   * `tcp` is accepted and NORMALISED to `raw` on write.
+   *
+   * xray renamed the transport in v24.9.30, and rows written before that still
+   * carry the old word. Saved config is jsonb, so nothing rewrote them: a
+   * profile created back then loads fine and cannot be saved again, which is the
+   * worst shape a validation error takes, because the operator did not type the
+   * value they are being refused for.
+   *
+   * An alias rather than a data migration, and rather than leaving it: the alias
+   * cleans itself. Every re-save rewrites one row, including in databases we
+   * will never see, which a migration cannot reach. Same form as the cascade
+   * link-protocol dictionary: the old spelling stays legal, and only what
+   * nothing implements is refused.
+   *
+   * ⚠ `network: "tcp,udp"` in a ROUTING RULE is a different dictionary entirely:
+   * there it names the rule's transport protocol, not an xray stream transport,
+   * and `tcp` is the correct value. Do not normalise that one. The Clash and
+   * sing-box builders also translate `raw` back to `tcp`, because those formats
+   * call it that, so the two spellings coexist on purpose.
+   */
+  network: z.preprocess(
+    (v) => (v === 'tcp' ? 'raw' : v),
+    z.enum(['raw', 'xhttp', 'ws', 'grpc', 'httpupgrade', 'kcp']).default('raw'),
+  ),
   /** Path for `ws`, `xhttp`, `httpupgrade`. Default `/`. Ignored for `raw`/`grpc`/`kcp`. */
   path: z.string().max(255).optional(),
   /** Host header override for `ws`/`xhttp`/`httpupgrade`. Empty → use connect host. */
   host: z.string().max(255).optional(),
+  /** KOSATKA: include this VLESS endpoint as a member of the client-side
+   *  "Auto · Optimal" config (multiple independent outbounds, observatory +
+   *  leastPing). Off for plain single-server profiles. */
+  autoOptimal: z.boolean().optional(),
   /** gRPC serviceName. Required when network=grpc. */
   serviceName: z.string().max(64).optional(),
   /** XHTTP packet mode. 'auto' (default) lets xray pick; 'packet-up' /
@@ -138,28 +190,76 @@ export const XrayConfigSchema = z.object({
    *  several gRPC streams per connection for better throughput. */
   grpcMultiMode: z.boolean().default(false),
 
+  // Э3 F note: the resolver used to live here. It is a NODE setting now
+  // (nodes.dns, DnsSchema in nodes.schemas.ts): the core keeps one dns section
+  // per process and the process is one per node, so a per-profile switch over a
+  // process-wide value let two profiles on one node disagree about it. Nothing
+  // reads a `dns` key inside a profile config any more, and Zod strips it here.
+
   /**
    * Subprotocol carried over the same Xray binary + REALITY stack. Slice
    * 24c part 3:
-   *   - `vless`   — canonical: per-user UUID, optional Vision flow
-   *   - `trojan`  — per-user password (we reuse `user.xrayUuid` as the
-   *                 password — UUID is high-entropy random and admins are
+   *   - `vless`   - canonical: per-user UUID, optional Vision flow
+   *   - `trojan`  - per-user password (we reuse `user.xrayUuid` as the
+   *                 password, UUID is high-entropy random and admins are
    *                 already managing it). No Vision flow on Trojan.
-   * Same REALITY private/public key pair drives both — clients see the
+   * Same REALITY private/public key pair drives both, clients see the
    * difference only at the URI scheme level (`vless://` vs `trojan://`).
    *
-   * Shadowsocks (SS2022) is deferred to a follow-up — multi-user model
+   * Shadowsocks (SS2022) is deferred to a follow-up, multi-user model
    * differs (per-user keys + cipher selection) and benefits from its own
    * commit.
+   *
+   *   - `socks` / `http` (2026-09-23): the Telegram entries. Login per user
+   *                 (username / xrayUuid), security 'none', network 'raw'
+   *                 only, see the refinement below.
    */
-  subprotocol: z.enum(['vless', 'trojan', 'vmess']).default('vless'),
-});
+  subprotocol: z.enum(XRAY_SUBPROTOCOLS).default('vless'),
+})
+  // Refining this nested object is safe for the same reason as the AmneziaWG
+  // one below: the discriminated unions key off the top-level `protocol`.
+  //
+  // socks and http carry no TLS and no transport: Telegram's clients dial
+  // plain SOCKS5 / HTTP CONNECT over TCP. Saving one with REALITY or ws would
+  // be a profile no client can use, so it is refused here rather than
+  // rendered.
+  .superRefine((cfg, ctx) => {
+    if (!(XRAY_PLAIN_SUBPROTOCOLS as readonly string[]).includes(cfg.subprotocol)) return;
+    if (cfg.security !== 'none') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['security'],
+        message: `subprotocol ${cfg.subprotocol} takes security "none" only (got "${cfg.security}")`,
+      });
+    }
+    if (cfg.network !== 'raw') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['network'],
+        message: `subprotocol ${cfg.subprotocol} takes network "raw" only (got "${cfg.network}")`,
+      });
+    }
+  })
+  // ...and a socks/http config is STORED as exactly those three keys. The
+  // defaults above belong to vless (flow xtls-rprx-vision, fingerprint,
+  // realityMode and the rest), and letting them fill a socks config put them in
+  // the database and in every response: the node never read them, the screen
+  // did, and drew a SOCKS5 profile as "Xray REALITY" (FRONT, 23.09).
+  .transform((cfg) =>
+    isPlainSubprotocolName(cfg.subprotocol)
+      ? { subprotocol: cfg.subprotocol, security: 'none' as const, network: 'raw' as const }
+      : cfg,
+  );
+
+function isPlainSubprotocolName(sub: string): sub is 'socks' | 'http' {
+  return (XRAY_PLAIN_SUBPROTOCOLS as readonly string[]).includes(sub);
+}
 
 // Bounds and defaults match upstream amnezia-vpn AmneziaWG v2.0 spec
 // (docs.amnezia.org/documentation/amnezia-wg). Old TSPU presets from
 // v1.5 era (Jmin=40, S1=72) are out of v2.0's accepted ranges and
 // caused silent handshake failures with the current DKMS module
-// (1.0.20251009 — already v2.0-capable). Caught live cycle #6
+// (1.0.20251009, already v2.0-capable). Caught live cycle #6
 // 2026-05-13 after reading upstream docs.
 //   - Jc: junk-packet count before handshake init     (0..10)
 //   - Jmin/Jmax: junk-packet size range               (64..1024)
@@ -175,23 +275,30 @@ const ObfuscationSchema = z.object({
   jmax: z.number().int().min(64).max(1024).default(128),
   s1: z.number().int().min(0).max(64).default(32),
   s2: z.number().int().min(0).max(64).default(56),
-  s3: z.number().int().min(0).max(64).default(32),
-  s4: z.number().int().min(0).max(32).default(16),
+  // KOSATKA: on the v1 wire the node/apps speak, non-zero S3/S4 break the
+  // handshake framing; large, well-spread H values are what the apps accept.
+  s3: z.number().int().min(0).max(64).default(0),
+  s4: z.number().int().min(0).max(32).default(0),
   // H1-H4 replace the WG message-type marker; the node's config.go validate()
   // requires each > 4, pairwise distinct, and fitting a uint32. The cross-field
   // distinctness check lives in AmneziawgConfigSchema's superRefine below.
-  h1: z.number().int().min(5).max(4294967295).default(100),
-  h2: z.number().int().min(5).max(4294967295).default(200),
-  h3: z.number().int().min(5).max(4294967295).default(300),
-  h4: z.number().int().min(5).max(4294967295).default(400),
-  // Hex-encoded mimicry packets — optional, v2.0 feature. When empty,
-  // the kernel module skips that slot. Each up to 256 hex chars
-  // (128 bytes) per upstream guidance.
-  i1: z.string().regex(/^[0-9a-fA-F]*$/).max(256).default(''),
-  i2: z.string().regex(/^[0-9a-fA-F]*$/).max(256).default(''),
-  i3: z.string().regex(/^[0-9a-fA-F]*$/).max(256).default(''),
-  i4: z.string().regex(/^[0-9a-fA-F]*$/).max(256).default(''),
-  i5: z.string().regex(/^[0-9a-fA-F]*$/).max(256).default(''),
+  h1: z.number().int().min(5).max(4294967295).default(1216467453),
+  h2: z.number().int().min(5).max(4294967295).default(3497194271),
+  h3: z.number().int().min(5).max(4294967295).default(708109927),
+  h4: z.number().int().min(5).max(4294967295).default(2043430631),
+  // Mimicry packets: optional, v2.0 feature. When empty the kernel module skips
+  // that slot. A value is either plain hex, or a 2.0 CPS signature built from
+  // the tags `<b 0xHEX>` / `<r N>` / `<t>` (e.g. `<b 0xc00000000108><r 64><t>`,
+  // a QUIC-Initial lookalike). The character set MUST match validateIField in
+  // the node's amneziawg/config.go, otherwise a value saved here is refused on
+  // the node and the inbound silently fails to apply. The set cannot form a
+  // newline, '[', '=' or a shell metacharacter, so the INI/PostUp injection
+  // guard still holds. Up to 256 chars per upstream guidance.
+  i1: z.string().regex(/^[0-9a-fA-FxX<> rt]*$/).max(256).default(''),
+  i2: z.string().regex(/^[0-9a-fA-FxX<> rt]*$/).max(256).default(''),
+  i3: z.string().regex(/^[0-9a-fA-FxX<> rt]*$/).max(256).default(''),
+  i4: z.string().regex(/^[0-9a-fA-FxX<> rt]*$/).max(256).default(''),
+  i5: z.string().regex(/^[0-9a-fA-FxX<> rt]*$/).max(256).default(''),
 });
 
 export const AmneziawgConfigSchema = z
@@ -199,7 +306,7 @@ export const AmneziawgConfigSchema = z
     /** Subnet handed to peers, e.g. "10.0.0.0/24". */
     subnet: z.string().regex(/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/),
     serverPrivateKey: z.string().min(1).max(128),
-    /** Public key paired with privateKey — emitted in client config. */
+    /** Public key paired with privateKey, emitted in client config. */
     serverPublicKey: z.string().min(1).max(128),
     obfuscation: ObfuscationSchema,
   })
@@ -241,12 +348,25 @@ export const AmneziawgConfigSchema = z
     }
   });
 
+/** The keys the push adds to a stored AmneziaWG config (inbounds.queue.ts). */
+export const AWG_PUSH_INJECTED_KEYS = ['listenPort', 'inboundId', 'awgProtocol', 'geometry3'] as const;
+
+// A-105: the wire type is the stored config plus what the push injects. A
+// field renamed, added or dropped on either side fails `typecheck` here; a
+// test file would not, since tsc skips them.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const awgWireIsStored: Same<
+  Omit<AmneziawgInboundCfg, (typeof AWG_PUSH_INJECTED_KEYS)[number]>,
+  z.output<typeof AmneziawgConfigSchema>
+> = true;
+void awgWireIsStored;
+
 export const NaiveConfigSchema = z.object({
   hostname: z
     .string()
     .min(1)
     .max(255)
-    .regex(/^[a-zA-Z0-9.-]+$/, 'No spaces / scheme — hostname only'),
+    .regex(/^[a-zA-Z0-9.-]+$/, 'No spaces / scheme, hostname only'),
   tlsEmail: z.string().email(),
   masqueradeRoot: z.string().min(1).max(255).default('/var/www/html'),
 });
@@ -257,11 +377,11 @@ export const NaiveConfigSchema = z.object({
  * Why a curated list rather than free-text:
  *   - SS2022 ciphers (`2022-blake3-aes-...`) require Xray ≥ v1.8 and use a
  *     pre-shared key model that's incompatible with the legacy AEAD
- *     ciphers — clients fail silently if mismatched.
+ *     ciphers, clients fail silently if mismatched.
  *   - Legacy AEAD (`chacha20-ietf-poly1305`, `aes-256-gcm`) work with every
  *     SS client back to ~2018, but are increasingly fingerprintable. We
  *     keep them for compat with old client builds.
- *   - Other ciphers (AES-CFB, RC4-MD5, etc) are insecure — explicitly
+ *   - Other ciphers (AES-CFB, RC4-MD5, etc) are insecure, explicitly
  *     omitted from the enum to prevent admin misconfiguration.
  */
 export const ShadowsocksMethodSchema = z.enum([
@@ -278,7 +398,7 @@ export const ShadowsocksConfigSchema = z.object({
   method: ShadowsocksMethodSchema.default('2022-blake3-aes-256-gcm'),
 
   /**
-   * Server PSK — required by xray-core SS2022 at the `settings.password`
+   * Server PSK: required by xray-core SS2022 at the `settings.password`
    * level. SS2022 multi-user model uses ServerPSK for the inbound itself
    * plus per-user PSK (per `clients[]` entry); clients connect with
    * `base64url(method:ServerPSK:UserPSK)` joined.
@@ -288,7 +408,7 @@ export const ShadowsocksConfigSchema = z.object({
    * encoded as base64. Auto-generated on inbound create when empty.
    *
    * Verified against XTLS/Xray-examples Shadowsocks-2022/README on
-   * 2026-05-07 — server-side `clients[]` requires `settings.password`.
+   * 2026-05-07: server-side `clients[]` requires `settings.password`.
    */
   serverPsk: z.string().min(1).max(128).optional(),
 });
@@ -296,11 +416,11 @@ export const ShadowsocksConfigSchema = z.object({
 /**
  * MTProto Telegram-proxy config (slice 41). Uses `9seconds/mtg` server.
  *
- * Single tunable today: `domain` — the legitimate site mtg masquerades
+ * Single tunable today: `domain`, the legitimate site mtg masquerades
  * as during Fake-TLS handshake. Any reachable, plausible site works
  * (`www.cloudflare.com`, `www.google.com`, etc). Changing domain rotates
  * every user's secret because the domain is hex-baked into each per-user
- * secret string — UI must warn before save.
+ * secret string, UI must warn before save.
  */
 export const MtprotoConfigSchema = z.object({
   domain: z
@@ -321,6 +441,53 @@ export const MieruConfigSchema = z.object({
   mtu: z.number().int().min(576).max(1500).default(1400),
 });
 
+/**
+ * TUIC v5 config (sing-box engine, slice singbox-S2). `serverName` is the TLS
+ * SNI the node's self-signed cert is issued for; the client connects with it
+ * (+ allow-insecure for the alpha). `congestionControl` tunes the QUIC sender.
+ */
+export const TuicConfigSchema = z.object({
+  serverName: z
+    .string()
+    .min(1)
+    .max(253)
+    .regex(/^[a-zA-Z0-9.-]+$/, 'Hostname only (no scheme, no path)')
+    .default('www.bing.com'),
+  congestionControl: z.enum(['bbr', 'cubic', 'new_reno']).default('bbr'),
+});
+
+/**
+ * AnyTLS config (sing-box engine). TCP+TLS, password-only (the password lives
+ * on the user, derived from xrayUuid). serverName = TLS SNI for the node's
+ * self-signed cert; client connects with it (+ allow-insecure in the alpha).
+ */
+export const AnytlsConfigSchema = z.object({
+  serverName: z
+    .string()
+    .min(1)
+    .max(253)
+    .regex(/^[a-zA-Z0-9.-]+$/, 'Hostname only (no scheme, no path)')
+    .default('www.bing.com'),
+});
+
+/**
+ * ShadowTLS v3 config (sing-box engine). TLS-camouflage wrapper: fronts a real
+ * handshake to `handshake` (a whitelisted site) and detours to an inner single-key
+ * shadowsocks. Per-user auth is the shadowtls password (derived from xrayUuid).
+ * `ssPassword` is the inner ss server key - auto-generated on inbound create,
+ * valid base64 of the cipher's key length (like Shadowsocks serverPsk).
+ */
+export const ShadowtlsConfigSchema = z.object({
+  handshake: z
+    .string()
+    .min(1)
+    .max(253)
+    .regex(/^[a-zA-Z0-9.-]+$/, 'Hostname only (no scheme, no path)')
+    .default('www.microsoft.com'),
+  ssMethod: ShadowsocksMethodSchema.default('2022-blake3-aes-128-gcm'),
+  ssPassword: z.string().min(1).max(128).optional(),
+});
+
 // Discriminated union over `protocol`. Used for create/update body validation.
 export const InboundConfigByProtocol = z.discriminatedUnion('protocol', [
   z.object({ protocol: z.literal('hysteria'), config: HysteriaConfigSchema }),
@@ -330,10 +497,13 @@ export const InboundConfigByProtocol = z.discriminatedUnion('protocol', [
   z.object({ protocol: z.literal('shadowsocks'), config: ShadowsocksConfigSchema }),
   z.object({ protocol: z.literal('mtproto'), config: MtprotoConfigSchema }),
   z.object({ protocol: z.literal('mieru'), config: MieruConfigSchema }),
+  z.object({ protocol: z.literal('tuic'), config: TuicConfigSchema }),
+  z.object({ protocol: z.literal('anytls'), config: AnytlsConfigSchema }),
+  z.object({ protocol: z.literal('shadowtls'), config: ShadowtlsConfigSchema }),
 ]);
 
 // Public-facing host the panel emits in client URIs. Must be a hostname or
-// IP — RFC 1123 hostname or IPv4 dotted-quad. Length capped at 253 (RFC).
+// IP: RFC 1123 hostname or IPv4 dotted-quad. Length capped at 253 (RFC).
 const PublicHostSchema = z
   .string()
   .min(1)
@@ -348,7 +518,7 @@ const BaseFields = z.object({
   name: NameSchema,
   port: PortSchema,
   enabled: z.boolean().default(true),
-  // Slice 25 — separate the public-facing client-URL host from the mTLS
+  // Slice 25: separate the public-facing client-URL host from the mTLS
   // control-plane endpoint (`node.address`). Empty string is treated like
   // null on the way in, so admins can clear the field in the UI.
   publicHost: PublicHostSchema.optional()
@@ -363,7 +533,7 @@ export type CreateInboundInput = z.infer<typeof CreateInboundSchema>;
 // Update never changes `protocol` (would invalidate per-protocol creds and
 // break already-issued client URIs). To switch protocols, delete + recreate.
 // The new config (if provided) must be the right shape for the existing
-// inbound's protocol — service.ts validates that before persisting.
+// inbound's protocol, service.ts validates that before persisting.
 export const UpdateInboundSchema = z.object({
   name: NameSchema.optional(),
   port: PortSchema.optional(),
@@ -374,7 +544,7 @@ export const UpdateInboundSchema = z.object({
     .or(z.literal('').transform(() => null))
     .optional(),
   publicPort: PortSchema.nullable().optional(),
-  /** Protocol-specific config — must match the existing inbound's protocol. */
+  /** Protocol-specific config, must match the existing inbound's protocol. */
   config: z.unknown().optional(),
 });
 export type UpdateInboundInput = z.infer<typeof UpdateInboundSchema>;
@@ -387,11 +557,14 @@ export const PROTOCOL_CONFIG_SCHEMAS = {
   shadowsocks: ShadowsocksConfigSchema,
   mtproto: MtprotoConfigSchema,
   mieru: MieruConfigSchema,
+  tuic: TuicConfigSchema,
+  anytls: AnytlsConfigSchema,
+  shadowtls: ShadowtlsConfigSchema,
 } as const;
 
 export const ListInboundsQuerySchema = z.object({
   nodeId: z.uuid().optional(),
-  protocol: z.enum(['hysteria', 'xray', 'amneziawg', 'naive', 'shadowsocks', 'mtproto', 'mieru']).optional(),
+  protocol: z.enum(['hysteria', 'xray', 'amneziawg', 'naive', 'shadowsocks', 'mtproto', 'mieru', 'tuic', 'anytls', 'shadowtls']).optional(),
 });
 export type ListInboundsQuery = z.infer<typeof ListInboundsQuerySchema>;
 

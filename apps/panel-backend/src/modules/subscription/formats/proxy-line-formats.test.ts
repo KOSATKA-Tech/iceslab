@@ -86,19 +86,86 @@ describe('buildQuantumultXConf (incl REALITY, verified syntax)', () => {
   });
 });
 
-describe('buildLoonConf (best-effort, incl REALITY)', () => {
+// The lines against nsloon.app/en/docs/Node (read 2026-09-25): key=value, `sni`,
+// capitalised type names. No `key:value` survives anywhere in the output.
+describe('buildLoonConf (the grammar of the Loon docs)', () => {
   it('emits a VLESS REALITY line', () => {
-    const out = buildLoonConf([vlessReality]);
-    expect(out).toContain('eu-3 = VLESS,n3.example.com,443,"uuid-1"');
-    expect(out).toContain('over-tls:true');
-    expect(out).toContain('tls-name:www.cloudflare.com');
-    expect(out).toContain('flow:xtls-rprx-vision');
-    expect(out).toContain('public-key:PUBKEY');
-    expect(out).toContain('short-id:SHORT');
+    expect(buildLoonConf([vlessReality])).toBe(
+      'eu-3 = VLESS,n3.example.com,443,"uuid-1",transport=tcp,flow=xtls-rprx-vision,public-key="PUBKEY",short-id=SHORT,over-tls=true,sni=www.cloudflare.com\n',
+    );
+  });
+  it('emits a Hysteria2 line with Salamander, bandwidth and port hopping', () => {
+    expect(buildLoonConf([{ ...hy, portHoppingStart: 20000, portHoppingEnd: 50000 }])).toBe(
+      'eu-2 = Hysteria2,n2.example.com,443,"hy-pass",salamander-password=salt,server-ports="20000:50000",download-bandwidth=100\n',
+    );
+  });
+  it('emits a Trojan line over TLS', () => {
+    expect(buildLoonConf([trojanTls])).toBe('eu-4 = Trojan,n3.example.com,443,"uuid-1",sni=www.cloudflare.com\n');
   });
   it('emits a Shadowsocks line', () => {
-    expect(buildLoonConf([ss])).toContain(
-      'eu-1 = Shadowsocks,n.example.com,8388,2022-blake3-aes-128-gcm,"ss-pass"',
-    );
+    expect(buildLoonConf([ss])).toBe('eu-1 = Shadowsocks,n.example.com,8388,2022-blake3-aes-128-gcm,"ss-pass",udp=true\n');
+  });
+  it('writes no key:value parameter at all', () => {
+    const out = buildLoonConf([ss, hy, vlessReality, trojanTls]);
+    for (const line of out.trim().split('\n')) {
+      for (const p of line.split(' = ')[1]!.split(',')) expect(p, line).not.toMatch(/^[a-z-]+:/);
+    }
+  });
+});
+
+// A-133: the transport of an xray endpoint, in each client's grammar or not at all.
+describe('xray transports in Quantumult X, Loon and Surge', () => {
+  const vlessWsTls: SubscriptionEndpoint = {
+    ...vlessReality,
+    nodeName: 'ws-1',
+    securityLayer: 'tls',
+    network: 'ws',
+    path: '/x',
+    hostHeader: 'cdn.example.com',
+    flow: undefined,
+  };
+  const vmessWsTls: SubscriptionEndpoint = { ...vlessWsTls, nodeName: 'ws-2', subprotocol: 'vmess' };
+  const trojanWsTls: SubscriptionEndpoint = { ...vlessWsTls, nodeName: 'ws-3', subprotocol: 'trojan' };
+  const others = (['xhttp', 'grpc', 'httpupgrade', 'kcp'] as const).flatMap((network) =>
+    (['vless', 'vmess', 'trojan'] as const).map(
+      (subprotocol): SubscriptionEndpoint => ({ ...vlessWsTls, nodeName: `${network}-${subprotocol}`, network, subprotocol }),
+    ),
+  );
+  const realityXhttp: SubscriptionEndpoint = { ...vlessReality, nodeName: 'rx', network: 'xhttp' };
+
+  it('leaves out every network a client does not speak, REALITY over XHTTP included', () => {
+    for (const build of [buildQuantumultXConf, buildLoonConf, buildSurgeConf]) {
+      expect(build([...others, realityXhttp]), build.name).toBe('');
+    }
+  });
+
+  it('Quantumult X: WebSocket over TLS as obfs=wss with the path', () => {
+    const out = buildQuantumultXConf([vlessWsTls, vmessWsTls, trojanWsTls]);
+    for (const tag of ['ws-1', 'ws-2', 'ws-3']) {
+      const line = out.split('\n').find((l) => l.endsWith(`tag=${tag}`))!;
+      expect(line, tag).toContain('obfs=wss');
+      expect(line, tag).toContain('obfs-uri=/x');
+      expect(line, tag).not.toContain('obfs=over-tls');
+    }
+  });
+
+  it('Loon: transport=ws with the path and the host', () => {
+    const out = buildLoonConf([vlessWsTls, vmessWsTls, trojanWsTls]);
+    for (const name of ['ws-1', 'ws-2', 'ws-3']) {
+      const line = out.split('\n').find((l) => l.startsWith(`${name} =`))!;
+      expect(line, name).toContain('transport=ws');
+      expect(line, name).toContain('path=/x');
+      expect(line, name).toContain('host=cdn.example.com');
+    }
+  });
+
+  it('Surge: ws=true with the path and the Host header', () => {
+    const out = buildSurgeConf([vmessWsTls, trojanWsTls]);
+    for (const name of ['ws-2', 'ws-3']) {
+      const line = out.split('\n').find((l) => l.startsWith(`${name} =`))!;
+      expect(line, name).toContain('ws=true');
+      expect(line, name).toContain('ws-path=/x');
+      expect(line, name).toContain('ws-headers=Host:cdn.example.com');
+    }
   });
 });
