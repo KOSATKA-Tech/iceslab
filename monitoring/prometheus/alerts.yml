@@ -1,0 +1,75 @@
+groups:
+  - name: kosatka-infrastructure
+    rules:
+      - alert: NodeExporterDown
+        expr: up{job="node"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Node exporter down: {{ $labels.host }} ({{ $labels.instance }})"
+          description: "Prometheus cannot scrape node_exporter on {{ $labels.host }} for more than 1 minute."
+      - alert: VpnServiceDown
+        expr: kosatka_service_up == 0 and on(instance) up{job="node"} == 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "VPN service {{ $labels.service }} down on {{ $labels.host }}"
+          description: "Service {{ $labels.service }} has been inactive for 2 minutes on {{ $labels.host }}."
+      - alert: VpnCoreProcessDown
+        expr: kosatka_process_up == 0 and on(instance) up{job="node"} == 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "VPN core {{ $labels.process }} not running on {{ $labels.host }}"
+      - alert: VpnEndpointProbeFailed
+        expr: probe_success{job=~"blackbox_.*"} == 0
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: "VPN endpoint probe failed: {{ $labels.probe }}"
+          description: "Blackbox probe {{ $labels.probe }} ({{ $labels.instance }}) has failed for 3 minutes."
+      - alert: PanelHealthDown
+        expr: probe_success{job="blackbox_http", probe="panel-health"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "KOSATKA panel is unreachable"
+      - alert: BotContainerDown
+        expr: kosatka_bot_container_up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "KOSATKA Telegram bot container is down"
+  - name: kosatka-host-resources
+    rules:
+      - alert: HighCpuSteal
+        expr: avg by(instance, host) (rate(node_cpu_seconds_total{mode="steal"}[5m])) * 100 > 25
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "High CPU steal on {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+          description: "Hypervisor CPU steal stayed above 25% for 10 minutes on {{ $labels.host }}."
+      - alert: HighCpuUsage
+        expr: (1 - avg by(instance, host) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 90
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "High CPU usage on {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+      - alert: HighLoadAverage
+        expr: node_load1 / on(instance) count by(instance) (node_cpu_seconds_total{mode="idle"}) > 2
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "High load average on {{ $labels.host }}"
+      - alert: LowMemoryAvailable
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes * 100 < 10
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Low available memory on {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
+      - alert: DiskAlmostFull
+        expr: (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) * 100 > 85
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Disk almost full on {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"

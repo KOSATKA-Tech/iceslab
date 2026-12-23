@@ -1,0 +1,80 @@
+# KOSATKA VPN monitoring stack, deployed on the management host.
+# Prometheus/Alertmanager/Blackbox bind loopback; Grafana binds the
+# management WireGuard address and is exposed only through the authenticated
+# Iceslab panel proxy (/api/monitoring/grafana/).
+services:
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: kosatka-prometheus
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=90d
+      - --web.listen-address=127.0.0.1:9090
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: kosatka-alertmanager
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro
+      - alertmanager_data:/alertmanager
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=127.0.0.1:9093
+      - --cluster.listen-address=
+  blackbox:
+    image: prom/blackbox-exporter:v0.25.0
+    container_name: kosatka-blackbox
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./blackbox:/etc/blackbox_exporter:ro
+    command:
+      - --config.file=/etc/blackbox_exporter/blackbox.yml
+      - --web.listen-address=127.0.0.1:9115
+  grafana:
+    image: grafana/grafana-oss:11.2.0
+    container_name: kosatka-grafana
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      GF_SERVER_HTTP_ADDR: 10.78.0.2
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_SERVER_ROOT_URL: https://panel.kosatka.tech/api/monitoring/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+  telegram-bridge:
+    image: python:3.12-alpine
+    container_name: kosatka-telegram-bridge
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?set TELEGRAM_CHAT_ID}
+      LISTEN_ADDR: 127.0.0.1:9099
+    volumes:
+      - ./telegram-bridge/bridge.py:/app/bridge.py:ro
+    command: ["python3", "/app/bridge.py"]
+
+volumes:
+  prometheus_data:
+  alertmanager_data:
+  grafana_data:

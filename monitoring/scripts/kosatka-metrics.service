@@ -1,0 +1,6 @@
+[Unit]
+Description=KOSATKA VPN metrics refresh
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kosatka-vpn-metrics.sh

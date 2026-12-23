@@ -39,6 +39,7 @@ import { subscriptionTemplatesRoutes } from './modules/subscription-templates/te
 import { auditRoutes } from './modules/audit/audit.routes.js';
 import { writeAuditOnSend } from './modules/audit/audit.hook.js';
 import { registerSecurityGate } from './lib/auth/security-gate.js';
+import { monitoringRoutes } from './modules/monitoring/monitoring.routes.js';
 import { registry as metricsRegistry, httpRequestDuration, routeLabel } from './lib/infra/metrics.js';
 import { requireAuth } from './modules/auth/auth.hook.js';
 import { enforceScopes } from './modules/auth/scope.hook.js';
@@ -334,6 +335,7 @@ export async function buildApp(opts: { log?: { level: string; stream: { write(li
   await app.register(routingPresetsRoutes);
   await app.register(subscriptionTemplatesRoutes);
   await app.register(auditRoutes);
+  await app.register(monitoringRoutes);
 
   return app;
 }

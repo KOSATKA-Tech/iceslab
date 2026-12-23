@@ -35,4 +35,10 @@ export default {
   ...subscription,
   ...settings,
   ...audit,
+
+  monitoring: {
+    title: 'Monitoring',
+    subtitle: 'Server health, VPN availability, traffic and connection quality (Prometheus + Grafana, management network only).',
+    directHint: 'Open Grafana directly (still requires a panel session):',
+  },
 };

@@ -39,4 +39,10 @@ export default {
   ...subscription,
   ...settings,
   ...audit,
+
+  monitoring: {
+    title: 'Мониторинг',
+    subtitle: 'Здоровье серверов, доступность VPN, трафик и качество соединений (Prometheus + Grafana, только management-сеть).',
+    directHint: 'Открыть Grafana напрямую (всё ещё требует сессию панели):',
+  },
 };
