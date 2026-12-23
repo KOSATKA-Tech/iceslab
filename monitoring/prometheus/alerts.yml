@@ -91,7 +91,7 @@ groups:
           impact: "возможны задержки VPN"
           description: "CPU загружен больше 90% на {{ $labels.host }} дольше 10 минут."
       - alert: HighLoadAverage
-        expr: node_load1 / on(instance) count by(instance) (node_cpu_seconds_total{mode="idle"}) > 2
+        expr: avg by(host) (node_load1) / count by(host) (node_cpu_seconds_total{mode="idle"}) > 2
         for: 10m
         labels: {severity: warning}
         annotations:
