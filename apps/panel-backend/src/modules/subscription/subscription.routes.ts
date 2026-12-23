@@ -27,6 +27,7 @@ import { subscriptionUrl } from './subscription.link.js';
 import { linkWithDescription } from './subscription.description.js';
 import { endpointsForFormat, isPlainXray, withoutDescription, type SubscriptionEndpoint } from './subscription.formats.js';
 import { autoRelayCandidates } from './relay-candidates.js';
+import { publicAppCatalog } from './app-catalog.js';
 import { endpointId, pickServer } from './endpoint-identity.js';
 import { matchRuleForUserAgent } from '../srr/srr.service.js';
 import type { ResolvedPreset } from '../routing-presets/routing-presets.resolve.js';
@@ -478,6 +479,12 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       });
     }
   }
+
+  // Unified app/instruction catalog (public, no credentials).
+  app.get('/api/public/app-catalog', async (_request, reply) => {
+    reply.header('Cache-Control', 'public, max-age=300');
+    return reply.send(publicAppCatalog());
+  });
 
   // GET /sub/:token - public (the token IS the credential).
   // Two-bucket rate-limit:
