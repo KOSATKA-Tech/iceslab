@@ -32,6 +32,7 @@ import { getSubscriptionSettings } from '../settings/settings.service.js';
 import { entriesSwitchedOff } from '../users/user-reach.js';
 import { getCachedBindings, bindingsCacheKey } from './subscription.bindings-cache.js';
 import { buildNaiveUri } from '../../core-adapters/naive/index.js';
+import { buildAmneziawgLink } from '../../core-adapters/amneziawg/index.js';
 import { deriveTuicPassword, deriveAnytlsPassword, deriveShadowtlsPassword, deriveSsPassword } from '../../lib/auth/credentials.js';
 import {
   buildAnytlsUri,
@@ -1399,8 +1400,22 @@ export async function generateSubscription(
         i4: obf.i4 ?? '',
         i5: obf.i5 ?? '',
         ...(geometry3 ? { geometry3 } : {}),
-        // No standardised URI format for AmneziaWG; clients fetch ?format=wgconf.
-        uri: '',
+        // KOSATKA: documented INCY/AmneziaWG line format. The plain/raw
+        // route only hands it to clients known to parse it (INCY >= 2.4) or
+        // when ?awg=1 is asked explicitly; wgconf/amneziavpn stay available.
+        uri: buildAmneziawgLink({
+          privateKey: user.amneziawgPrivateKey,
+          allowedIp: `${peer.ip}/32`,
+          serverPublicKey: cfg.serverPublicKey ?? '',
+          host,
+          port,
+          jc: obf.jc, jmin: obf.jmin, jmax: obf.jmax,
+          s1: obf.s1, s2: obf.s2, s3: obf.s3, s4: obf.s4,
+          h1: obf.h1, h2: obf.h2, h3: obf.h3, h4: obf.h4,
+          i1: obf.i1 ?? '', i2: obf.i2 ?? '', i3: obf.i3 ?? '', i4: obf.i4 ?? '', i5: obf.i5 ?? '',
+          ...(geometry3 ? { geometry3 } : {}),
+          dns: ['1.1.1.1', '8.8.8.8'],
+        }, is3 ? `${nodeName} · 3.1` : nodeName),
       });
     } else if (ib.protocol === 'mtproto') {
       // Slice 41: Telegram MTProto via 9seconds/mtg. Architectural note:
