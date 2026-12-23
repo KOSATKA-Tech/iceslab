@@ -28,7 +28,7 @@ export const DEFAULT_TEMPLATE_NAME = 'Default';
 
 /** When the bodies below last changed: what a code Default answers as its
  *  updatedAt, since it has no row. */
-export const DEFAULT_TEMPLATES_REVISION = '2026-10-23T00:00:00.000Z';
+export const DEFAULT_TEMPLATES_REVISION = '2026-12-23T00:00:00.000Z';
 
 export const DEFAULT_TEMPLATE_IDS: Record<TemplateType, string> = {
   mihomo: '5a3c0236-0000-4000-8000-000000000001',
@@ -83,7 +83,8 @@ const SOCKS_IN = `{
       "port": 10808,
       "listen": "127.0.0.1",
       "protocol": "socks",
-      "settings": { "auth": "noauth", "udp": true }
+      "settings": { "auth": "noauth", "udp": true },
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": false }
     }`;
 
 // xray-json-array: the body is ONE config, the frame of each element. The
@@ -101,7 +102,7 @@ const XRAY_JSON_ARRAY = `{
   ],
   "routing": {
     "rules": [
-      { "type": "field", "protocol": ["bittorrent"], "outboundTag": "direct" }
+      { "type": "field", "protocol": ["bittorrent"], "outboundTag": "block" }
     ]
   }
 }
