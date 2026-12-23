@@ -952,6 +952,7 @@ function AppLayoutInner() {
                 something looks wrong, not things they configure. */}
             <GroupHeader label={t('sidebar.toolsGroup')} tick={AMBER} />
             <Stack gap={2} px={8}>
+              <NavItem to="/monitoring" label={t('sidebar.monitoring')} icon={<NavInsightsIcon />} />
               <NavItem to="/insights" label={t('sidebar.insights')} icon={<NavInsightsIcon />} />
               <NavItem to="/audit" label={t('sidebar.auditLog')} icon={<NavTemplateIcon />} />
               <NavItem

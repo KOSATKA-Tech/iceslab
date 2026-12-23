@@ -47,6 +47,7 @@ export const app = {
     notWiredTag: 'нет экрана',
     systemGroup: 'Система',
     insights: 'Аналитика',
+    monitoring: 'Мониторинг',
     auditLog: 'Журнал действий',
     updateAvailable: 'Доступно обновление: {{version}}',
   },

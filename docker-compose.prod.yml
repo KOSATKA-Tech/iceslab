@@ -98,6 +98,11 @@ services:
       dockerfile: apps/panel-backend/Dockerfile
     image: iceslab-backend:latest
     container_name: iceslab-prod-backend
+    extra_hosts:
+      # KOSATKA node control relays on Frankfurt for nodes whose hosters drop
+      # Russian source addresses; node TLS certs still match these hostnames.
+      - "exit12.kosatka.tech:132.243.160.174"
+      - "exit6.kosatka.tech:132.243.160.174"
     logging: *default-logging
     # Heap is already capped at 512m via NODE_OPTIONS below; this leaves headroom
     # for non-heap RSS (native modules, buffers). If the backend is OOM-killed
@@ -163,6 +168,10 @@ services:
       # incoming panel's links live at the root of a separate host.
       SUBSCRIPTION_PUBLIC_URL: ${SUBSCRIPTION_PUBLIC_URL:-}
       SUBSCRIPTION_PATH_PREFIX: ${SUBSCRIPTION_PATH_PREFIX:-/sub}
+      # KOSATKA monitoring: Grafana on the management WireGuard network,
+      # reached only through the authenticated panel proxy.
+      GRAFANA_URL: ${GRAFANA_URL:-http://10.78.0.2:3000/api/monitoring/grafana}
+      GRAFANA_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
       # Safety ceiling on device rows per user, and the login-alert toggle.
       HWID_MAX_DEVICES_PER_USER: ${HWID_MAX_DEVICES_PER_USER:-1000}
       TELEGRAM_NOTIFY_LOGIN_EVENTS: ${TELEGRAM_NOTIFY_LOGIN_EVENTS:-false}

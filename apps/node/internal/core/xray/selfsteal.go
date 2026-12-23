@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -44,8 +45,17 @@ import (
 
 // selfStealAddr is where the local TLS fallback listens. Loopback only - it's
 // reachable solely by the node's own xray process (REALITY's dest dial), never
-// exposed externally.
-const selfStealAddr = "127.0.0.1:8443"
+// exposed externally. KOSATKA: two agents on one host (primary + dedicated
+// XHTTP) each need their own fallback port, so XRAY_SELFSTEAL_LISTEN overrides
+// the default for the secondary agent.
+const defaultSelfStealAddr = "127.0.0.1:8443"
+
+var selfStealAddr = func() string {
+	if v := strings.TrimSpace(os.Getenv("XRAY_SELFSTEAL_LISTEN")); v != "" {
+		return v
+	}
+	return defaultSelfStealAddr
+}()
 
 // selfStealModeValue is the RealityMode wire value that turns this on.
 const selfStealModeValue = "self-steal"

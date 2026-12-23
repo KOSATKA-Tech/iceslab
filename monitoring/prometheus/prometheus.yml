@@ -1,0 +1,93 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+  scrape_timeout: 10s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['127.0.0.1:9093']
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ['127.0.0.1:9090']
+  - job_name: node
+    static_configs:
+      - targets: ['127.0.0.1:9100']
+        labels: {host: bot}
+      - targets: ['10.78.0.1:9100']
+        labels: {host: panel}
+      - targets: ['132.243.160.174:9100']
+        labels: {host: frankfurt, country: de}
+      - targets: ['62.133.61.239:9100']
+        labels: {host: netherlands, country: nl}
+      - targets: ['62.133.63.41:9100']
+        labels: {host: istanbul, country: tr}
+      - targets: ['31.56.28.130:9100']
+        labels: {host: riga, country: lv}
+      - targets: ['95.182.87.12:9100']
+        labels: {host: prague, country: cz}
+      - targets: ['78.153.149.192:9100']
+        labels: {host: novosibirsk, country: ru}
+      - targets: ['157.22.241.34:9100']
+        labels: {host: moscow, country: ru}
+  - job_name: blackbox_tcp
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+      - targets: ['exit7.kosatka.tech:443']
+        labels: {probe: de-reality-raw, host: frankfurt, country: de}
+      - targets: ['exit7.kosatka.tech:2053']
+        labels: {probe: de-tls-vision, host: frankfurt, country: de}
+      - targets: ['exit7.kosatka.tech:31043']
+        labels: {probe: nl-reality-via-de, host: netherlands, country: nl}
+      - targets: ['exit3.kosatka.tech:32043']
+        labels: {probe: tr-reality-via-lv, host: istanbul, country: tr}
+      - targets: ['exit3.kosatka.tech:32053']
+        labels: {probe: tr-xhttp-via-lv, host: istanbul, country: tr}
+      - targets: ['exit3.kosatka.tech:443']
+        labels: {probe: lv-reality-raw, host: riga, country: lv}
+      - targets: ['exit3.kosatka.tech:8444']
+        labels: {probe: lv-xhttp, host: riga, country: lv}
+      - targets: ['exit4.kosatka.tech:2443']
+        labels: {probe: cz-reality-raw, host: prague, country: cz}
+      - targets: ['exit4.kosatka.tech:443']
+        labels: {probe: cz-xhttp, host: prague, country: cz}
+      - targets: ['exit5.kosatka.tech:9443']
+        labels: {probe: ru-reality-raw, host: novosibirsk, country: ru}
+      - targets: ['exit5.kosatka.tech:2053']
+        labels: {probe: ru-xhttp, host: novosibirsk, country: ru}
+      - targets: ['127.0.0.1:2222']
+        labels: {probe: bot-ssh, host: bot}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9115
+  - job_name: blackbox_http
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ['https://panel.kosatka.tech/health']
+        labels: {probe: panel-health}
+      - targets: ['https://sub.kosatka.tech/']
+        labels: {probe: subscription-front}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9115
+  - job_name: vpn-probe
+    static_configs:
+      - targets: ['127.0.0.1:9100']
+        labels: {probe: local}

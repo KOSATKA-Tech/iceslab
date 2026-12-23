@@ -1399,7 +1399,8 @@ export async function generateSubscription(
         i4: obf.i4 ?? '',
         i5: obf.i5 ?? '',
         ...(geometry3 ? { geometry3 } : {}),
-        // No standardised URI format for AmneziaWG; clients fetch ?format=wgconf.
+        // No standardised URI format for AmneziaWG; clients fetch ?format=wgconf,
+        // and the plain route builds INCY's documented amneziawg:// line on demand.
         uri: '',
       });
     } else if (ib.protocol === 'mtproto') {

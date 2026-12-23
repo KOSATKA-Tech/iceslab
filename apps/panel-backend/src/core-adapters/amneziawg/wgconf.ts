@@ -162,6 +162,16 @@ export function buildAmneziawgClientConfig(opts: AmneziawgClientConfigOpts): str
   return peerBlock(lines, opts, allowed);
 }
 
+/**
+ * Documented INCY/AmneziaWG line format: amneziawg://<base64url(conf)>#Name.
+ * Base64url is unpadded per INCY docs; the name goes after the fragment.
+ */
+export function buildAmneziawgLink(opts: AmneziawgClientConfigOpts, name: string): string {
+  const conf = buildAmneziawgClientConfig(opts);
+  const encoded = Buffer.from(conf, 'utf8').toString('base64url');
+  return `amneziawg://${encoded}#${encodeURIComponent(name)}`;
+}
+
 function peerBlock(lines: string[], opts: AmneziawgClientConfigOpts, allowed: string): string {
   lines.push('');
   lines.push('[Peer]');
