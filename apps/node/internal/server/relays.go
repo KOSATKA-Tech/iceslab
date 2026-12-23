@@ -188,9 +188,6 @@ func (s *Server) applyRelays(ctx context.Context, req dto.ApplyRelaysRequest, pe
 		restoreIptables(ctx, snapshot)
 		return dto.ApplyRelaysResponse{}, err
 	}
-	for _, r := range resolved {
-		fwAllow(ctx, s.logger, r.spec.ListenPort, r.spec.Protocol)
-	}
 	if persist && s.cfg.RelayStorePath != "" {
 		if err := writeRelayStore(s.cfg.RelayStorePath, req); err != nil {
 			restoreIptables(ctx, snapshot)
