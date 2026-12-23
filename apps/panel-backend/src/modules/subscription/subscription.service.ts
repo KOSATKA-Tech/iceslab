@@ -987,6 +987,15 @@ export async function generateSubscription(
     'amneziawg',
   );
 
+  // Declarative entry→target relays. A relay route replaces the target's
+  // direct host:port for the matching binding; for Auto · Optimal all enabled
+  // relays become independent client-side candidates (see routes).
+  const relayRows = await prisma.relayRoute.findMany({
+    where: { enabled: true, entryNode: { deletedAt: null }, targetNode: { deletedAt: null } },
+    include: { entryNode: { select: { address: true } } },
+    orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
+  });
+
   const endpoints: SubscriptionEndpoint[] = [];
   for (const b of bindings) {
     // Resolve deployable config: profile.config + binding.overrides.
@@ -1027,9 +1036,31 @@ export async function generateSubscription(
       const basePort = b.publicPort ?? b.port;
 
       // Per-host overrides win over binding/profile values. NULL fields on
-      // the host row preserve the underlying value.
-      const host = hostRow?.addressOverride ?? baseHost;
-      const port = hostRow?.portOverride ?? basePort;
+      // the host row preserve the underlying value. A declarative relay route
+      // targeting this binding's node/transport/port takes precedence unless
+      // the legacy manual address override is still present.
+      const relayTransport = (b.transport ?? (b.profile.protocol === 'hysteria' || b.profile.protocol === 'amneziawg' ? 'udp' : 'tcp')).toLowerCase();
+      const manualHost = hostRow?.addressOverride;
+      const bindingRelays = manualHost
+        ? []
+        : relayRows.filter(
+            (r) =>
+              r.targetNodeId === b.node.id &&
+              r.transport === relayTransport &&
+              r.targetPort === b.port,
+          );
+      const primaryRelay = bindingRelays[0];
+      const host = manualHost ?? (primaryRelay ? hostFromAddress(primaryRelay.entryNode.address) : baseHost);
+      const port = hostRow?.portOverride ?? (primaryRelay ? primaryRelay.listenPort : basePort);
+      const sniOverride = hostRow?.sniOverride ?? (primaryRelay ? (b.node.domain ?? undefined) : undefined);
+      const relayCandidates = bindingRelays.map((r) => ({
+        id: r.id,
+        name: r.name,
+        host: hostFromAddress(r.entryNode.address),
+        port: r.listenPort,
+        priority: r.priority,
+        advertiseDirect: r.advertiseDirect,
+      }));
       const hostRemark = hostRow?.remark ?? '';
       // The line a user reads in their client. A named host wins outright and
       // the flag leads; see subscriptionServerName. Until 2026-07-30 this was
@@ -1084,6 +1115,7 @@ export async function generateSubscription(
       ...((cfgMerged as { autoOptimal?: unknown }).autoOptimal === true ? { autoOptimal: true } : {}),
       // A-236 step 6. Spread only when set, so an endpoint of a host without
       // them is the object it always was (the golden files compare it).
+      ...(relayCandidates.length > 0 ? { relayCandidates } : {}),
       ...(hostOverrides?.serverDescription ? { serverDescription: hostOverrides.serverDescription } : {}),
       ...(hostOverrides?.isHidden ? { hidden: true } : {}),
       // Carried on every endpoint, not just the ones that read it today: the
@@ -1124,7 +1156,7 @@ export async function generateSubscription(
         port,
         ...hostMeta,
         password: user.hysteriaPassword,
-        ...(hostOverrides?.sniOverride ? { sni: hostOverrides.sniOverride } : {}),
+        ...(sniOverride ? { sni: sniOverride } : {}),
         obfsPassword,
         ...claim,
         portHoppingStart: hyCfg?.portHoppingStart,
@@ -1135,7 +1167,7 @@ export async function generateSubscription(
           host,
           port,
           name: nodeName,
-          ...(hostOverrides?.sniOverride ? { sni: hostOverrides.sniOverride } : {}),
+          ...(sniOverride ? { sni: sniOverride } : {}),
           obfsPassword,
           ...claim,
           portHoppingStart: hyCfg?.portHoppingStart,
@@ -1195,7 +1227,7 @@ export async function generateSubscription(
       // stay consistent and survive RU-DPI. A host sniOverride still wins if set.
       const isSelfSteal = (cfg as { realityMode?: string }).realityMode === 'self-steal';
       const sni =
-        hostOverrides?.sniOverride ??
+        sniOverride ??
         (isSelfSteal
           ? (b.node.domain ?? '')
           : cfg.security === 'tls'

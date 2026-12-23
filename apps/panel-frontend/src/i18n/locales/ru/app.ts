@@ -6,6 +6,7 @@ export const app = {
     squads: 'Сквады',
     hosts: 'Хосты',
     nodes: 'Ноды',
+    relays: 'Релеи',
     queues: 'Очереди',
     queuesDesc: 'BullMQ обзор',
     settings: 'Настройки',

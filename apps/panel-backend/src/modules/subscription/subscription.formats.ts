@@ -167,6 +167,11 @@ interface SubscriptionEndpointBase {
    *  formats collect only these endpoints into one observatory+leastPing
    *  config. */
   autoOptimal?: boolean;
+  /** Declarative relays that can carry this target binding. `host`/`port`
+   *  above are the primary (lowest-priority) enabled relay when one exists,
+   *  otherwise the direct endpoint. Auto · Optimal expands these into
+   *  independent client-side candidates; manual lists stay deduplicated. */
+  relayCandidates?: { id: string; name: string; host: string; port: number; priority: number; advertiseDirect: boolean }[];
   /** Pre-built URI for plain-list/JSON formats. Format-specific builders
    *  (Clash, Sing-box, ...) consume the structured fields below instead. */
   uri: string;

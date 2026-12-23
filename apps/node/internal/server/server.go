@@ -95,6 +95,8 @@ type Config struct {
 	// `/etc/iceslab-node/inbounds.json`. Empty means in-memory only
 	// (used in tests).
 	InboundsStorePath string
+	// RelayStorePath persists the last relay topology applied to this node.
+	RelayStorePath string
 	// Chain runs the cascade as its own process (phase 4). Nil means this
 	// build cannot draw a chain that way, and a pushed chain block is then
 	// refused out loud rather than dropped: the panel would otherwise believe
@@ -160,7 +162,8 @@ type Server struct {
 	// on a request after 30 s and sends it again a second later, while the
 	// first is still going through the cores; two pushes interleaved could
 	// both stop the old chain process and both start one.
-	pushMu sync.Mutex
+	pushMu  sync.Mutex
+	relayMu sync.Mutex
 
 	// certsMu guards building cfg.Certs from the payload once.
 	certsMu sync.Mutex
@@ -220,6 +223,10 @@ func (s *Server) Run(ctx context.Context) error {
 	// 2026-09-22 a restarted agent brought back the firewall and nothing else,
 	// and waited for a panel that could not always speak.
 	s.restoreFromStore(ctx)
+
+	// Relay forwarding is also declarative state that survives an agent
+	// restart without waiting for the panel to push it again.
+	s.restoreRelays(ctx)
 
 	certs, err := s.certs()
 	if err != nil {
@@ -422,6 +429,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/addUsers", s.handleAddUsers)
 	mux.HandleFunc("/removeUser", s.handleRemoveUser)
 	mux.HandleFunc("/applyInbounds", s.handleApplyInbounds)
+	mux.HandleFunc("/relays", s.handleApplyRelays)
 	mux.HandleFunc("/stats", s.handleStats)
 	mux.HandleFunc("/metrics", s.handleMetrics)
 	mux.HandleFunc("/ufwPorts", s.handleUfwPorts)

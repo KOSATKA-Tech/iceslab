@@ -67,6 +67,9 @@ const NamedOutboundsPage = lazy(() =>
   import('@/contours/traffic/screens/NamedOutboundsPage').then((m) => ({ default: m.NamedOutboundsPage })),
 );
 const AuditPage = lazy(() => import('@/contours/audit/screens/AuditPage').then((m) => ({ default: m.AuditPage })));
+const RelaysPage = lazy(() =>
+  import('@/contours/relays/screens/RelaysPage').then((m) => ({ default: m.RelaysPage })),
+);
 const MonitoringPage = lazy(() =>
   import('@/contours/monitoring/screens/MonitoringPage').then((m) => ({ default: m.MonitoringPage })),
 );
@@ -119,6 +122,7 @@ export default function App() {
           <Route path="/traffic/named-outbounds" element={<NamedOutboundsPage />} />
           <Route path="/insights" element={<InsightsPage />} />
           <Route path="/monitoring" element={<MonitoringPage />} />
+          <Route path="/relays" element={<RelaysPage />} />
           <Route path="/audit" element={<AuditPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/subscription/metadata" element={<SubscriptionMetadataPage />} />

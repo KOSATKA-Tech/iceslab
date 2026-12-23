@@ -40,6 +40,8 @@ export default {
   ...settings,
   ...audit,
 
+  relays: {"title": "Релеи", "subtitle": "Декларативные входные релеи: панель сама применяет DNAT на entry-нодах и строит из них кандидатов Auto.", "add": "Новый релей", "edit": "Изменить", "name": "Название", "entry": "Входная нода", "target": "Целевая нода", "protocol": "Транспорт", "listenPort": "Порт входа", "targetPort": "Порт цели", "targetHost": "Host цели (необязательно)", "optional": "по адресу ноды", "priority": "Приоритет", "enabled": "Включён", "advertiseDirect": "Добавить прямого кандидата", "save": "Сохранить", "saved": "Релей сохранён и применён на ноде", "saveFailed": "Не удалось сохранить релей", "remove": "Удалить", "removeFailed": "Не удалось удалить релей", "cancel": "Отмена", "ports": "Порты", "status": "Статус", "off": "выкл", "empty": "Релеев пока нет"},
+
   monitoring: {
     title: 'Мониторинг',
     subtitle: 'Здоровье серверов, доступность VPN, трафик и качество соединений (Prometheus + Grafana, только management-сеть).',

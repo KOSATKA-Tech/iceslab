@@ -1,0 +1,25 @@
+// Declarative entry→target L4 relay routes. The panel owns the topology and
+// pushes the desired set to each entry node's agent; the agent only writes
+// commented DNAT/FORWARD rules for these fixed destinations.
+model RelayRoute {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name          String   @db.VarChar(64)
+  entryNodeId   String   @map("entry_node_id") @db.Uuid
+  targetNodeId  String   @map("target_node_id") @db.Uuid
+  transport     String   @db.VarChar(8)
+  listenPort    Int      @map("listen_port")
+  targetHost    String?  @map("target_host") @db.VarChar(253)
+  targetPort    Int      @map("target_port")
+  priority      Int      @default(100)
+  enabled       Boolean  @default(true)
+  advertiseDirect Boolean @default(false) @map("advertise_direct")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  entryNode  Node @relation("RelayEntryRoutes", fields: [entryNodeId], references: [id], onDelete: Restrict)
+  targetNode Node @relation("RelayTargetRoutes", fields: [targetNodeId], references: [id], onDelete: Restrict)
+
+  @@unique([entryNodeId, transport, listenPort])
+  @@index([targetNodeId, transport, targetPort, enabled])
+  @@map("relay_routes")
+}

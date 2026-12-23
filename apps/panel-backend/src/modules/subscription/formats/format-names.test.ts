@@ -65,9 +65,14 @@ describe('the format list against what serves it', () => {
     const end = src.indexOf("case 'plain':", start);
     expect(start, 'the format switch is not where this test looks').toBeGreaterThan(0);
     const block = src.slice(start, end);
-    const args = [...block.matchAll(/build\w+\((\w+)/g)].map((m) => m[1]);
+    const args = [...block.matchAll(/build\w+\(([^,\n]+)/g)].map((m) => m[1]!.trim().replace(/[);]+$/, ''));
     expect(args.length, 'no builder calls found in the switch').toBeGreaterThan(8);
-    expect(new Set(args)).toEqual(new Set(['served']));
+    // Auto · Optimal may narrow the served list to relay candidates, but it
+    // must start from `served`, never from the raw `endpoints` list.
+    expect(
+      args.every((a) => a === 'served' || a.startsWith('autoRelayCandidates(served.filter(')),
+      `builder args: ${args.join(', ')}`,
+    ).toBe(true);
     expect(block).toContain('endpoints: served');
   });
 
