@@ -59,6 +59,7 @@ export const TABLES = [
   // unique, so a row left behind would refuse the next test's create.
   'routing_presets',
   'relay_routes',
+  'obfuscation_templates',
   'hosts',
   'profile_node_bindings',
   'profiles',
