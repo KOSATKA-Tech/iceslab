@@ -118,6 +118,12 @@ server {
     # new inline block the backend adds without the nonce is refused, loudly,
     # in the browser console: that is the point.
     set $csp_page "default-src 'none'; script-src 'nonce-$request_id' 'unsafe-hashes' 'sha256-biFQTroSCI3Z5BmsMGyEE2jFZdwjjG1Oe7JLytgH6jM='; style-src 'nonce-$request_id'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
+    # The Grafana dashboard proxy: Grafana's HTML uses inline bootstrap
+    # scripts/styles (with empty nonces) and its own bundle; the panel's
+    # script-src 'self' would block all of it and leave a blank iframe. Give
+    # the proxied app its own policy instead of the panel's, still same-origin
+    # and frame-ancestors 'self' so only the panel can embed or load it.
+    set $csp_grafana "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
     server_tokens off;
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header X-Content-Type-Options "nosniff" always;
@@ -128,6 +134,25 @@ server {
     # path. With a static upstream{} block (the previous setup), nginx
     # short-circuits the resolver entirely, leading to the stale-IP bug.
     set $backend "backend:3000";
+
+    # ───── Monitoring: Grafana dashboard behind the panel session ─────
+    # ^~ keeps the SPA's static-asset regex from intercepting Grafana's
+    # public/ assets. The panel CSP above ($csp) blocks Grafana's inline
+    # bootstrap, so this location carries $csp_grafana and re-states the
+    # other security headers (add_header here drops server-level ones).
+    location ^~ /api/monitoring/grafana/ {
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Content-Security-Policy $csp_grafana always;
+        proxy_pass http://$backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
 
     # ───── API proxy ─────
     location /api/ {
