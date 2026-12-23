@@ -19,7 +19,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from pathlib import Path
 
 RUN_DEFAULT = Path("/Users/yablochko/kosatka-night/20261223-c42a96f6")
@@ -166,9 +165,20 @@ def main() -> int:
     xray = str(run_dir / "bin/xray")
     hysteria = str(run_dir / "bin/hysteria")
     sub_url = Path(args.sub_url_file).read_text().strip()
-    req = urllib.request.Request(sub_url, headers={"User-Agent": "KOSATKA-client-probe/1.0"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        data = json.loads(resp.read().decode())
+    # Fetch the subscription directly on en0 via curl; avoids fake-IP/proxy
+    # surprises in launchd and keeps the token out of argv (curl config on stdin).
+    curl_cfg = f'url = "{sub_url}"\nheader = "User-Agent: KOSATKA-client-probe/1.0"\n'
+    proc = subprocess.run(
+        ["/usr/bin/curl", "--silent", "--show-error", "--ipv4", "--interface", "en0", "--max-time", "20", "--config", "-"],
+        input=curl_cfg,
+        capture_output=True,
+        text=True,
+        timeout=25,
+        env=clean_env(),
+    )
+    if proc.returncode != 0:
+        raise SystemExit(f"subscription fetch failed: curl {proc.returncode}")
+    data = json.loads(proc.stdout)
     endpoints = data["endpoints"]
 
     lines: list[str] = [
