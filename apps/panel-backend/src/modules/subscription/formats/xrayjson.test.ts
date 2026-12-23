@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildXrayJson, buildXrayJsonArray, makeXrayJsonIncyCompatible, withVlessRouteTag } from './xrayjson.js';
+import { INCY_GEODATA } from '../incy-geodata.js';
 import type { SubscriptionEndpoint } from '../subscription.formats.js';
 // An outbound tag is the endpoint's identity, not its name, so the expected
 // value is asked of the same function the formatter asks. Spelling the tag out
@@ -277,8 +278,9 @@ describe('buildXrayJson', () => {
         domains: ['geosite:category-ru', 'geosite:category-gov-ru'],
         skipFallback: true,
       });
-      // General resolver second: plain IP (no DoH bootstrap problem).
-      expect(cfg.dns.servers[1]).toBe('8.8.8.8');
+      // General resolver second: Cloudflare DoH by IP (no bootstrap lookup;
+      // plain UDP 8.8.8.8 is blocked on RU ISPs and timed out in INCY).
+      expect(cfg.dns.servers[1]).toBe('https://1.1.1.1/dns-query');
     });
 
     it('ru-split composes with bundle=balancer (preset rules first, balancer catch-all last)', () => {
@@ -520,7 +522,28 @@ describe('buildXrayJson', () => {
       expect(rules[rules.length - 1].network).toBe('tcp,udp');
     });
 
-    it('only emits buckets that have entries (proxy-only)', () => {
+    it('emits a separate ip rule for geoip items in customDomainLists buckets', () => {
+    const cfg = parse(
+      buildXrayJson([xrayEp], {
+        customDomainLists: {
+          block: ['geosite:category-ads', 'ads.example.com'],
+          direct: ['domain:ru', 'geoip:private', 'geoip:direct'],
+          proxy: ['geosite:youtube'],
+        },
+      }),
+    );
+    const rules = cfg.routing.rules;
+    expect(rules[0]).toEqual({
+      type: 'field',
+      domain: ['geosite:category-ads', 'ads.example.com'],
+      outboundTag: 'block',
+    });
+    expect(rules[1]).toEqual({ type: 'field', domain: ['domain:ru'], outboundTag: 'direct' });
+    expect(rules[2]).toEqual({ type: 'field', ip: ['geoip:private', 'geoip:direct'], outboundTag: 'direct' });
+    expect(rules[3]).toEqual({ type: 'field', domain: ['geosite:youtube'], outboundTag: endpointTag(xrayEp) });
+  });
+
+  it('only emits buckets that have entries (proxy-only)', () => {
       const cfg = parse(
         buildXrayJson([xrayEp], {
           customDomainLists: { direct: [], proxy: ['youtube.com'], block: [] },
@@ -739,11 +762,35 @@ describe('buildXrayJsonArray hysteria (hy2)', () => {
     expect(out.streamSettings.hysteriaSettings.down).toBe('300mbps');
   });
 
-  it('does NOT emit obfs (xray-core hy2 outbound has no field for it)', () => {
-    // Documented limitation: an obfs node needs Happ native hy2 core, not this.
-    const out = JSON.stringify(buildXrayJsonArray([hy2Ep]));
-    expect(out).not.toContain('salt');
-    expect(out.toLowerCase()).not.toContain('obfs');
+  it('emits Salamander obfs as the UDP finalmask', () => {
+    const out = parseArray(buildXrayJsonArray([hy2Ep]))[0].outbounds.find(
+      (o) => o.protocol === 'hysteria',
+    );
+    expect(out.streamSettings.finalmask).toEqual({
+      udp: [{ type: 'salamander', settings: { password: 'salt' } }],
+    });
+  });
+
+  it('uses the host sni override for TLS when relayed, keeping the transport host', () => {
+    const relayed: SubscriptionEndpoint = {
+      ...hy2Ep,
+      host: 'relay.example.com',
+      sni: 'exit.example.com',
+    };
+    const out = parseArray(buildXrayJsonArray([relayed]))[0].outbounds.find(
+      (o) => o.protocol === 'hysteria',
+    );
+    expect(out.settings).toEqual({ version: 2, address: 'relay.example.com', port: 443 });
+    expect(out.streamSettings.tlsSettings.serverName).toBe('exit.example.com');
+  });
+
+  it('omits finalmask for a node without Salamander obfs', () => {
+    const plainHy2: SubscriptionEndpoint = { ...hy2Ep };
+    delete (plainHy2 as { obfsPassword?: string }).obfsPassword;
+    const out = parseArray(buildXrayJsonArray([plainHy2]))[0].outbounds.find(
+      (o) => o.protocol === 'hysteria',
+    );
+    expect(out.streamSettings.finalmask).toBeUndefined();
   });
 
   it('catch-all routes to the hy2 tag', () => {
@@ -884,7 +931,7 @@ describe('buildXrayJsonArray routing (T2)', () => {
 
 
 describe('INCY geosite compatibility', () => {
-  it('drops only the categories INCY geosite.dat lacks, keeping valid siblings and other rules', () => {
+  it('drops only the geodata codes INCY lacks, keeping valid siblings and other rules', () => {
     const cfg: Record<string, unknown> = {
       dns: {
         servers: [
@@ -921,8 +968,28 @@ describe('INCY geosite compatibility', () => {
     expect(rules).toHaveLength(4);
     expect(rules[0]!.domain).toEqual(['geosite:category-ads', 'geosite:torrent']);
     expect(rules[1]!.domain).toEqual(['geosite:category-ru']);
-    expect(rules[2]!.ip).toEqual(['geoip:private', 'geoip:ru']);
+    expect(rules[2]!.ip).toEqual(['geoip:private']);
     expect(rules[3]!.protocol).toEqual(['bittorrent']);
+  });
+
+  it('drops country geoip codes absent from INCY, keeps DIRECT/PRIVATE/WHITELIST', () => {
+    const cfg: Record<string, unknown> = {
+      routing: {
+        rules: [
+          { type: 'field', ip: ['geoip:ru', 'geoip:cn'], outboundTag: 'direct' },
+          { type: 'field', ip: ['geoip:private', 'geoip:direct', 'geoip:ru'], outboundTag: 'direct' },
+          { type: 'field', domain: ['geosite:cn', 'geosite:category-ru'], outboundTag: 'direct' },
+          { type: 'field', ip: ['geoip:whitelist', 'geoip:us'], outboundTag: 'direct' },
+        ],
+      },
+    };
+    makeXrayJsonIncyCompatible(cfg);
+    const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
+    expect(rules).toEqual([
+      { type: 'field', ip: ['geoip:private', 'geoip:direct'], outboundTag: 'direct' },
+      { type: 'field', domain: ['geosite:category-ru'], outboundTag: 'direct' },
+      { type: 'field', ip: ['geoip:whitelist'], outboundTag: 'direct' },
+    ]);
   });
 
   it('keeps a rule with another matcher when its domain list becomes empty', () => {
@@ -936,5 +1003,75 @@ describe('INCY geosite compatibility', () => {
     makeXrayJsonIncyCompatible(cfg);
     const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
     expect(rules).toEqual([{ type: 'field', ip: ['1.2.3.4/32'], outboundTag: 'block' }]);
+  });
+});
+
+describe('INCY geodata compatibility guard', () => {
+  const geoRefs = (value: unknown): string[] => {
+    const out: string[] = [];
+    const walk = (v: unknown): void => {
+      if (typeof v === 'string') {
+        for (const m of v.matchAll(/\b(?:geosite|geoip):[a-z0-9-]+/gi)) out.push(m[0].toLowerCase());
+      } else if (Array.isArray(v)) {
+        v.forEach(walk);
+      } else if (v && typeof v === 'object') {
+        Object.values(v as Record<string, unknown>).forEach(walk);
+      }
+    };
+    walk(value);
+    return out;
+  };
+  const allowed = new Set([
+    ...INCY_GEODATA.geosite.map((c) => `geosite:${c.toLowerCase()}`),
+    ...INCY_GEODATA.geoip.map((c) => `geoip:${c.toLowerCase()}`),
+  ]);
+
+  it('emits no geodata reference outside the INCY manifest for any built-in preset', () => {
+    const productionLikeRules = [
+      {
+        type: 'field',
+        domain: [
+          'geosite:category-ads-all',
+          'geosite:win-spy',
+          'geosite:torrent',
+          'geosite:category-ads',
+          'geosite:category-gov-ru',
+          'bittorrent',
+        ],
+        outboundTag: 'block',
+      },
+      {
+        type: 'field',
+        domain: ['geosite:category-ru', 'geosite:category-gov-ru', 'geoip:private', 'geoip:direct'],
+        outboundTag: 'direct',
+      },
+      { type: 'field', ip: ['geoip:private', 'geoip:ru'], outboundTag: 'direct' },
+    ];
+    for (const preset of ['proxy-all', 'ru-split', 'cn-split'] as const) {
+      const raw = JSON.parse(
+        buildXrayJson([xrayEp], {
+          routingPreset: preset,
+          customRules: productionLikeRules,
+        }),
+      ) as Record<string, unknown>;
+      // The unfiltered production template does name codes INCY lacks; guard
+      // must not be vacuous.
+      expect(geoRefs(raw).some((r) => !allowed.has(r))).toBe(true);
+      makeXrayJsonIncyCompatible(raw);
+      const bad = geoRefs(raw).filter((r) => !allowed.has(r));
+      expect(bad, preset).toEqual([]);
+    }
+  });
+});
+
+describe('geo mirror and INCY manifest stay pinned together', () => {
+  it('mirror script pins the exact geodata hashes the INCY manifest declares', async () => {
+    const { readFileSync } = await import('node:fs');
+    const script = readFileSync(
+      new URL('../../../../../../scripts/kosatka-geo-mirror.sh', import.meta.url),
+      'utf8',
+    );
+    expect(script).toContain(`EXPECT_GEOIP="${INCY_GEODATA.files['geoip.dat'].sha256}"`);
+    expect(script).toContain(`EXPECT_GEOSITE="${INCY_GEODATA.files['geosite.dat'].sha256}"`);
   });
 });

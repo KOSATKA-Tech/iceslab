@@ -9,6 +9,7 @@ import { endpointTag, makeTagger } from '../endpoint-identity.js';
 import { BUILTIN_PRESET_RULES, type DeviceRouteRule } from '../../routing-presets/routing-presets.builtins.js';
 import { xrayDeviceRules } from '../subscription.device-rules.js';
 import { asArray, asObject, defaultFrame, insertAfter, openFrame, type Frame } from '../subscription.frames.js';
+import { INCY_GEODATA } from '../incy-geodata.js';
 
 /** An xray endpoint this format writes. The socks/http doors always; the rest
  *  as the shared table says (A-224), the same question the other formats ask,
@@ -137,11 +138,10 @@ const TLS_FRAGMENT_SETTINGS: Record<string, string> = {
 /**
  * Split DNS (R2). RU domains resolve via Yandex DNS (77.88.8.8) so RU CDNs
  * return geo-correct answers; `skipFallback` keeps those queries off the
- * general resolver. Everything else asks 8.8.8.8. Xray's built-in DNS obeys
- * the routing table above, so the 77.88.8.8 query itself rides direct
- * (matches geoip:ru) while 8.8.8.8 rides the tunnel - no plaintext foreign
- * DNS on the RU wire. Plain-IP servers dodge the DoH bootstrap problem
- * (resolving the resolver's own hostname).
+ * general resolver. Everything else asks Cloudflare DoH at 1.1.1.1. Plain
+ * UDP to 8.8.8.8 times out on Russian ISPs and in INCY (its core resolves
+ * before routing), while DoH over 443 works there without a hostname lookup;
+ * INCY's own working provider config uses the same `https://1.1.1.1/dns-query`.
  */
 const RU_SPLIT_DNS: Record<string, unknown> = {
   servers: [
@@ -150,7 +150,7 @@ const RU_SPLIT_DNS: Record<string, unknown> = {
       domains: ['geosite:category-ru', 'geosite:category-gov-ru'],
       skipFallback: true,
     },
-    '8.8.8.8',
+    'https://1.1.1.1/dns-query',
   ],
 };
 
@@ -314,21 +314,14 @@ function buildProxyOutbound(
 }
 
 /**
- * Build a hysteria2 outbound for the array format, in xray-core's documented
- * client shape (protocol "hysteria", settings.version 2 + address/port,
+ * Hysteria2 outbound for the array format, in xray-core's client shape
+ * (protocol "hysteria", settings.version 2 + address/port,
  * streamSettings.network "hysteria" + hysteriaSettings).
  *
- * FIELD-PENDING, do not treat as verified. Two open risks:
- *   1. xray-core's hy2 outbound has NO Salamander obfs field. Our RU nodes set
- *      obfsPassword (bare QUIC is DPI-throttled in RU), so on an obfs node this
- *      outbound will NOT connect via xray-core. It only works on non-obfs hy2
- *      nodes. The reference panel operators migrate from likely routes
- *      protocol:"hysteria" through Happ's NATIVE hy2 core (not xray-core), which
- *      does support obfs, so the real working shape must be confirmed against
- *      that reference + a live hy2
- *      node before tester sign-off.
- *   2. xray-core has open bugs on the hy2 outbound (XTLS/Xray-core#5619).
- * Isolated here so the exact shape is one edit once the эталон lands.
+ * Our nodes run Hysteria with Salamander obfs, which Hysteria (and INCY's
+ * xray-core >= 26.10) carries as the UDP finalmask. Without it the QUIC
+ * handshake is dropped and INCY reports "io error: early eof". The SNI is
+ * the exit node's name when the public host is a relay.
  */
 function buildHysteriaOutbound(e: SubscriptionEndpoint, tag: string): Record<string, unknown> {
   if (e.protocol !== 'hysteria') throw new Error('unreachable'); // narrowing
@@ -336,9 +329,6 @@ function buildHysteriaOutbound(e: SubscriptionEndpoint, tag: string): Record<str
   // Brutal CC bandwidth. Xray wants a unit-suffixed string ("100mbps").
   if (typeof e.upMbps === 'number') hysteriaSettings.up = `${e.upMbps}mbps`;
   if (typeof e.downMbps === 'number') hysteriaSettings.down = `${e.downMbps}mbps`;
-  // NB: obfsPassword is intentionally NOT emitted, xray-core hy2 outbound has no
-  // field for it. See the FIELD-PENDING note above: an obfs node needs Happ's
-  // native hy2 core, and the эталон is the source of truth for that shape.
   // E30a: the panel's self-signed certificate on a node addressed by IP,
   // pinned by xray's `pinnedPeerCertSha256` (sha256 of the DER, hex). xray
   // treats the pinned certificate as the anchor AND checks serverName against
@@ -347,18 +337,56 @@ function buildHysteriaOutbound(e: SubscriptionEndpoint, tag: string): Record<str
   // hysteria-pin.live.test.ts.
   const tlsSettings = e.tlsPin
     ? { serverName: e.tlsPin.serverName, pinnedPeerCertSha256: e.tlsPin.certSha256 }
-    : { serverName: e.host };
+    : { serverName: e.sni ?? e.host };
+  const streamSettings: Record<string, unknown> = {
+    network: 'hysteria',
+    security: 'tls',
+    tlsSettings,
+    hysteriaSettings,
+  };
+  if (e.obfsPassword) {
+    streamSettings.finalmask = {
+      udp: [{ type: 'salamander', settings: { password: e.obfsPassword } }],
+    };
+  }
   return {
     tag,
     protocol: 'hysteria',
     settings: { version: 2, address: e.host, port: e.port },
-    streamSettings: {
-      network: 'hysteria',
-      security: 'tls',
-      tlsSettings,
-      hysteriaSettings,
-    },
+    streamSettings,
   };
+}
+
+/**
+ * R3 custom domain lists -> Xray field rules. `customDomainLists` stores what
+ * the operator typed, and `geoip:` items there are IP conditions, not domain
+ * names. Xray ANDs fields of one rule, so mixing both into one `domain` array
+ * leaves the IP entry a dead literal (a hostname literally called
+ * "geoip:direct") and never applies the bypass. Emit one rule per matcher
+ * kind with the same target, keeping block -> direct -> proxy order.
+ */
+function customDomainListRules(
+  cdl: { direct: string[]; proxy: string[]; block: string[] } | undefined,
+  proxyTag: string | null,
+): Record<string, unknown>[] {
+  if (!cdl) return [];
+  const bucket = (list: readonly string[], target: Record<string, unknown>) => {
+    const domains: string[] = [];
+    const ips: string[] = [];
+    for (const item of list) {
+      if (item.startsWith('geoip:')) ips.push(item);
+      else domains.push(item);
+    }
+    return [
+      ...(domains.length ? [{ type: 'field', domain: domains, ...target }] : []),
+      ...(ips.length ? [{ type: 'field', ip: ips, ...target }] : []),
+    ];
+  };
+  return [
+    ...bucket(cdl.block, { outboundTag: 'block' }),
+    ...bucket(cdl.direct, { outboundTag: 'direct' }),
+    ...(proxyTag !== null ? bucket(cdl.proxy, { outboundTag: proxyTag }) : []),
+  ];
 }
 
 export function buildXrayJson(
@@ -427,16 +455,7 @@ export function buildXrayJson(
   // Order block -> direct -> proxy so a block listing wins over a direct/proxy
   // listing of an overlapping domain. The proxy bucket needs an actual proxy
   // outbound to target; with no xray endpoints it is dropped (no valid tag).
-  const cdl = opts.customDomainLists;
-  const customDomainRules: Record<string, unknown>[] = cdl
-    ? [
-        ...(cdl.block.length ? [{ type: 'field', domain: cdl.block, outboundTag: 'block' }] : []),
-        ...(cdl.direct.length ? [{ type: 'field', domain: cdl.direct, outboundTag: 'direct' }] : []),
-        ...(cdl.proxy.length && proxyTags.length > 0
-          ? [{ type: 'field', domain: cdl.proxy, outboundTag: proxyTags[0] }]
-          : []),
-      ]
-    : [];
+  const customDomainRules = customDomainListRules(opts.customDomainLists, proxyTags[0] ?? null);
 
   // A `proxy` rule goes where the catch-all goes: the balancer, else the first
   // proxy; with no proxy at all it is left out (the catch-all is direct).
@@ -590,13 +609,7 @@ export function buildXrayJsonArray(
       : [];
 
     // R3 custom domain lists, this config's own outbound is the only proxy target.
-    const customDomainRules: Record<string, unknown>[] = cdl
-      ? [
-          ...(cdl.block.length ? [{ type: 'field', domain: cdl.block, outboundTag: 'block' }] : []),
-          ...(cdl.direct.length ? [{ type: 'field', domain: cdl.direct, outboundTag: 'direct' }] : []),
-          ...(cdl.proxy.length ? [{ type: 'field', domain: cdl.proxy, outboundTag: tag }] : []),
-        ]
-      : [];
+    const customDomainRules = customDomainListRules(cdl, tag);
 
     // A `proxy` rule goes to this config's own proxy.
     const splitRules = xrayDeviceRules(deviceRules, { outboundTag: tag });
@@ -689,53 +702,59 @@ export function buildXrayJsonArray(
 }
 
 /**
- * INCY compatibility: its bundled geosite.dat carries 24 categories and has
- * neither `category-ads-all` nor `category-gov-ru`. Xray refuses to start
- * the whole config when a routing rule or DNS server names a missing code
- * (`code ... not found in loaded geodata`), which made the Auto element and
- * every manual config fail to start in the INCY app. Drop only those two
- * tokens (keeping the still-valid members of each rule/DNS list), and drop
- * a rule whose only matcher was one of them so it cannot become match-all.
+ * INCY compatibility: its app loads a compact geodata pack (24 geosite
+ * categories, 3 geoip codes) and Xray refuses the whole config when a rule
+ * names a missing category. Filter every geo matcher in the generated config
+ * against that pack, keep valid siblings, and drop rules that lose all their
+ * matchers rather than leaving a match-all rule behind.
  */
-const INCY_MISSING_GEOSITE = new Set(['geosite:category-ads-all', 'geosite:category-gov-ru']);
+const INCY_GEOSITE = new Set<string>(INCY_GEODATA.geosite.map((c) => c.toLowerCase()));
+const INCY_GEOIP = new Set<string>(INCY_GEODATA.geoip.map((c) => c.toLowerCase()));
+
+export function isIncyMissingGeo(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const v = value.toLowerCase();
+  if (v.startsWith('geosite:')) return !INCY_GEOSITE.has(v.slice(8));
+  if (v.startsWith('geoip:')) return !INCY_GEOIP.has(v.slice(6));
+  return false;
+}
+
+function cleanGeoInValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => !isIncyMissingGeo(item))
+      .map((item) => cleanGeoInValue(item));
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    for (const key of Object.keys(obj)) obj[key] = cleanGeoInValue(obj[key]);
+  }
+  return value;
+}
+
+const MATCHER_KEYS = ['domain', 'ip', 'port', 'source', 'user', 'protocol', 'network', 'attrs', 'inboundTag'] as const;
 
 export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): void {
-  const strip = (domains: unknown[]): unknown[] =>
-    domains.filter((d) => typeof d !== 'string' || !INCY_MISSING_GEOSITE.has(d.toLowerCase()));
-
+  cleanGeoInValue(config);
   const routing = config.routing;
   if (routing && typeof routing === 'object' && !Array.isArray(routing)) {
     const routingObj = routing as Record<string, unknown>;
     if (Array.isArray(routingObj.rules)) {
-      const kept: unknown[] = [];
-      for (const raw of routingObj.rules) {
-        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-          kept.push(raw);
-          continue;
-        }
+      routingObj.rules = routingObj.rules.filter((raw) => {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return true;
         const rule = raw as Record<string, unknown>;
-        if (Array.isArray(rule.domain)) {
-          const filtered = strip(rule.domain);
-          if (filtered.length !== rule.domain.length) {
-            if (filtered.length > 0) {
-              rule.domain = filtered;
-            } else {
-              const otherMatchers = Object.keys(rule).filter(
-                (k) => !['type', 'domain', 'outboundTag', 'balancerTag'].includes(k),
-              );
-              if (otherMatchers.length === 0 && ['field', undefined].includes(rule.type as string | undefined)) {
-                continue;
-              }
-              delete rule.domain;
-            }
+        let emptied = false;
+        for (const key of MATCHER_KEYS) {
+          if (Array.isArray(rule[key]) && rule[key].length === 0) {
+            delete rule[key];
+            emptied = true;
           }
         }
-        kept.push(rule);
-      }
-      routingObj.rules = kept;
+        if (!emptied) return true;
+        return !['field', undefined].includes(rule.type as string | undefined) || MATCHER_KEYS.some((k) => k in rule);
+      });
     }
   }
-
   const dns = config.dns;
   if (dns && typeof dns === 'object' && !Array.isArray(dns)) {
     const servers = (dns as Record<string, unknown>).servers;
@@ -743,13 +762,8 @@ export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): voi
       for (const raw of servers) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
         const srv = raw as Record<string, unknown>;
-        if (Array.isArray(srv.domains)) {
-          const filtered = strip(srv.domains);
-          if (filtered.length !== srv.domains.length) {
-            if (filtered.length > 0) srv.domains = filtered;
-            else delete srv.domains;
-          }
-        }
+        if (Array.isArray(srv.domains) && srv.domains.length === 0) delete srv.domains;
+        if (Array.isArray(srv.expectIPs) && srv.expectIPs.length === 0) delete srv.expectIPs;
       }
     }
   }
