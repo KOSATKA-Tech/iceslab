@@ -14,7 +14,7 @@ model RelayRoute {
   enabled       Boolean  @default(true)
   advertiseDirect Boolean @default(false) @map("advertise_direct")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   entryNode  Node @relation("RelayEntryRoutes", fields: [entryNodeId], references: [id], onDelete: Restrict)
   targetNode Node @relation("RelayTargetRoutes", fields: [targetNodeId], references: [id], onDelete: Restrict)
