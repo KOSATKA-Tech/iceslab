@@ -360,18 +360,46 @@ export function ProfilesPage() {
           </Stack>
         </Card>
       ) : (
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3, xl: 4 }} spacing="md">
-          {filtered.map((p) => (
-            <ProfileCard
-              key={p.id}
-              profile={p}
-              bindingCount={bindingsOf(p)}
-              onEdit={() => navigate(`/profiles/${p.id}`)}
-              onDelete={() => handleDelete(p)}
-              onDeploy={() => navigate(`/hosts/new?profileId=${p.id}`)}
-            />
-          ))}
-        </SimpleGrid>
+        <Stack gap="xl">
+          {Array.from(
+            filtered.reduce((groups, p) => {
+              const list = groups.get(p.protocol) ?? [];
+              list.push(p);
+              groups.set(p.protocol, list);
+              return groups;
+            }, new Map<string, Profile[]>()),
+          )
+            .sort(([a], [b]) => {
+              const order = ['xray', 'hysteria', 'amneziawg'];
+              const ai = order.indexOf(a);
+              const bi = order.indexOf(b);
+              return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi) || a.localeCompare(b);
+            })
+            .map(([protocol, items]) => (
+              <Stack key={protocol} gap="sm">
+                <Group gap="xs" align="center">
+                  <Text size="xs" fw={600} tt="uppercase" style={{ color: MIST, letterSpacing: '0.08em' }}>
+                    {PROTOCOL_LABELS[protocol] ?? protocol}
+                  </Text>
+                  <Badge size="xs" variant="light" style={{ backgroundColor: `${PROTOCOL_ACCENT[protocol] ?? MIST}1A`, color: PROTOCOL_ACCENT[protocol] ?? MIST }}>
+                    {items.length}
+                  </Badge>
+                </Group>
+                <SimpleGrid cols={{ base: 1, sm: 2, lg: 3, xl: 4 }} spacing="md">
+                  {items.map((p) => (
+                    <ProfileCard
+                      key={p.id}
+                      profile={p}
+                      bindingCount={bindingsOf(p)}
+                      onEdit={() => navigate(`/profiles/${p.id}`)}
+                      onDelete={() => handleDelete(p)}
+                      onDeploy={() => navigate(`/hosts/new?profileId=${p.id}`)}
+                    />
+                  ))}
+                </SimpleGrid>
+              </Stack>
+            ))}
+        </Stack>
       )}
 
     </Stack>
@@ -453,7 +481,7 @@ function ProfileCard({
           </ThemeIcon>
           <Stack gap={0} style={{ minWidth: 0 }}>
             <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-              <Text fw={600} size="sm" truncate style={{ color: SNOW }}>
+              <Text fw={600} size="sm" lineClamp={2} title={profile.name} style={{ color: SNOW }}>
                 {profile.name}
               </Text>
               <AwgGenerationBadge profile={profile} />
