@@ -4,6 +4,7 @@ import json, os, re, socket, subprocess, tempfile, time, urllib.parse, urllib.re
 
 SUB_URL_FILE = '/etc/kosatka-probe/sub_url'
 XRAY = '/opt/kosatka-probe/xray'
+XRAY_FM = '/opt/kosatka-probe/xray-26.11.9'
 HYSTERIA = '/opt/kosatka-probe/hysteria'
 OUT_DIR = '/var/lib/node_exporter/textfile_collector'
 OUT = os.path.join(OUT_DIR, 'vpn_probe.prom')
@@ -11,6 +12,24 @@ OUT = os.path.join(OUT_DIR, 'vpn_probe.prom')
 def slug(s: str) -> str:
     s = re.sub(r'[^a-zA-Z0-9]+', '-', s.lower()).strip('-')
     return re.sub(r'-+', '-', s) or 'profile'
+
+# Per-profile healthy throughput baseline measured from the bot host. Alerting
+# compares each profile with its own baseline instead of one absolute threshold.
+_BASELINES = (
+    ('frankfurt', 10.0),
+    ('netherlands', 10.0),
+    ('istanbul', 6.2),
+    ('riga', 5.5),
+    ('novosibirsk', 4.5),
+    ('prague', 1.3),
+)
+
+def baseline_for(label: str) -> float:
+    low = str(label or '').lower()
+    for needle, value in _BASELINES:
+        if needle in low:
+            return value
+    return 5.0
 
 def fetch_endpoints():
     url = open(SUB_URL_FILE).read().strip()
@@ -158,6 +177,67 @@ def probe_one(e, idx):
             try: os.unlink(cfg_path)
             except OSError: pass
 
+
+def fetch_xray_array():
+    """Fetch xrayjson-array items (includes FinalMask HY2 R profiles hidden from raw JSON)."""
+    raw_url = open(SUB_URL_FILE).read().strip()
+    p = urllib.parse.urlparse(raw_url)
+    q = urllib.parse.parse_qs(p.query, keep_blank_values=True)
+    q['format'] = ['xrayjson-array']
+    url = urllib.parse.urlunparse(p._replace(query=urllib.parse.urlencode(q, doseq=True)))
+    req = urllib.request.Request(url, headers={'User-Agent': 'KOSATKA-probe/1.0'})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = json.loads(r.read().decode())
+    return data if isinstance(data, list) else []
+
+
+def probe_xray_json(item):
+    """Probe one HY2 R profile from the production xrayjson-array with Xray 26.11.9."""
+    remarks = str(item.get('remarks') or 'HY2 R')
+    name = 'r-' + slug(remarks.replace('·', ' ').replace('🇩🇪', 'de').replace('🇳🇱', 'nl').replace('🇹🇷', 'tr').replace('🇱🇻', 'lv').replace('🇨🇿', 'cz').replace('🇷🇺', 'ru'))
+    port = free_port()
+    cfg = json.loads(json.dumps(item))
+    cfg['log'] = {'loglevel': 'error'}
+    if cfg.get('inbounds'):
+        cfg['inbounds'][0]['port'] = port
+    cfg.pop('dns', None)
+    out = next((o for o in cfg.get('outbounds', []) if o.get('protocol') not in ('freedom', 'blackhole')), None)
+    if out is None:
+        return {'name': name, 'label': remarks, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0}
+    cfg['routing'] = {'domainStrategy': 'AsIs', 'rules': [{'type': 'field', 'network': 'tcp,udp', 'outboundTag': out.get('tag') or 'proxy'}]}
+    path = f'/tmp/kosatka-probe-{os.getpid()}-{port}.json'
+    proc = None
+    try:
+        open(path, 'w').write(json.dumps(cfg))
+        os.chmod(path, 0o600)
+        proc = subprocess.Popen([XRAY_FM, 'run', '-c', path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not wait_port(port, proc):
+            return {'name': name, 'label': remarks, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0}
+        time.sleep(0.5)
+        proxy = f'socks5h://127.0.0.1:{port}'
+        r = subprocess.run(['curl', '-sS', '--max-time', '15', '-x', proxy, '-o', '/dev/null',
+                            '-w', '%{http_code}', 'https://cp.cloudflare.com/generate_204'], capture_output=True, text=True)
+        if r.returncode != 0 or not r.stdout.strip().isdigit() or not 200 <= int(r.stdout.strip()) < 400:
+            return {'name': name, 'label': remarks, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0}
+        r2 = subprocess.run(['curl', '-sS', '--max-time', '25', '-x', proxy, '-o', '/dev/null',
+                             '-w', '%{http_code} %{speed_download} %{time_starttransfer}',
+                             'https://speed.cloudflare.com/__down?bytes=524288'], capture_output=True, text=True)
+        parts = r2.stdout.split()
+        http = int(parts[0]) if len(parts) > 0 and parts[0].isdigit() else 0
+        speed = float(parts[1]) if len(parts) > 1 else 0.0
+        ttfb = float(parts[2]) if len(parts) > 2 else 0.0
+        ok = 1 if r2.returncode == 0 and 200 <= http < 400 and speed > 0 else 0
+        return {'name': name, 'label': remarks, 'success': ok, 'ttfb': ttfb, 'speed_mbps': speed * 8 / 1e6, 'http': http}
+    except Exception:
+        return {'name': name, 'label': remarks, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0}
+    finally:
+        if proc is not None:
+            proc.terminate()
+            try: proc.wait(timeout=2)
+            except Exception: proc.kill()
+        try: os.unlink(path)
+        except OSError: pass
+
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     try:
@@ -171,6 +251,12 @@ def main():
     for i, e in enumerate(endpoints):
         res = probe_one(e, i)
         if res: results.append(res)
+    try:
+        for item in fetch_xray_array():
+            if 'HY2 R' in str(item.get('remarks') or ''):
+                results.append(probe_xray_json(item))
+    except Exception:
+        pass
     lines = [
         '# HELP kosatka_vpn_probe_success End-to-end VPN probe succeeded (1 yes / 0 no)',
         '# TYPE kosatka_vpn_probe_success gauge',
@@ -180,6 +266,10 @@ def main():
         '# TYPE kosatka_vpn_probe_speed_mbps gauge',
         '# HELP kosatka_vpn_probe_http_status HTTP status returned through the VPN profile',
         '# TYPE kosatka_vpn_probe_http_status gauge',
+        '# HELP kosatka_vpn_probe_speed_baseline_mbps Healthy throughput baseline for this profile (Mbps)',
+        '# TYPE kosatka_vpn_probe_speed_baseline_mbps gauge',
+        '# HELP kosatka_vpn_probe_timestamp_seconds Last successful server VPN probe timestamp',
+        '# TYPE kosatka_vpn_probe_timestamp_seconds gauge',
         f'# probe run at {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}',
     ]
     for r in results:
@@ -187,8 +277,10 @@ def main():
         lines.append(f'kosatka_vpn_probe_success{{{lbl}}} {r["success"]}')
         lines.append(f'kosatka_vpn_probe_ttfb_seconds{{{lbl}}} {r["ttfb"]:.4f}')
         lines.append(f'kosatka_vpn_probe_speed_mbps{{{lbl}}} {r["speed_mbps"]:.3f}')
+        lines.append(f'kosatka_vpn_probe_speed_baseline_mbps{{{lbl}}} {baseline_for(r["label"]):.3f}')
         lines.append(f'kosatka_vpn_probe_http_status{{{lbl}}} {r["http"]}')
     lines.append(f'kosatka_vpn_probe_run_success 1')
+    lines.append(f'kosatka_vpn_probe_timestamp_seconds {int(time.time())}')
     with open(OUT + '.tmp', 'w') as f:
         f.write('\n'.join(lines) + '\n')
     os.chmod(OUT + '.tmp', 0o644)

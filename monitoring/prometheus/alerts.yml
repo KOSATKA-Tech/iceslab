@@ -3,169 +3,245 @@ groups:
     rules:
       - alert: NodeExporterDown
         expr: up{job="node"} == 0
-        for: 1m
-        labels: {severity: critical}
+        for: 2m
+        keep_firing_for: 5m
+        labels: {severity: critical, scope: host}
         annotations:
           summary: "Node exporter недоступен: {{ $labels.host }} ({{ $labels.instance }})"
-          problem: "недоступен node_exporter"
-          impact: "потерян сбор метрик сервера"
-          description: "Prometheus не может опросить node_exporter на {{ $labels.host }} больше 1 минуты."
+          problem: "недоступен сбор метрик узла"
+          impact: "Prometheus не видит узел; остальные сигналы по нему подавлены до восстановления"
+          current: "node_exporter недоступен"
+          threshold: "up == 1"
+          description: "Prometheus не может опросить node_exporter на {{ $labels.host }} дольше 2 минут."
       - alert: VpnServiceDown
         expr: kosatka_service_up{host!="moscow"} == 0 and on(instance) up{job="node"} == 1
-        for: 2m
-        labels: {severity: warning}
+        for: 3m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: host}
         annotations:
           summary: "VPN-сервис {{ $labels.service }} остановлен на {{ $labels.host }}"
           problem: "остановлен VPN-сервис {{ $labels.service }}"
-          impact: "возможна недоступность части профилей"
-          description: "Сервис {{ $labels.service }} не активен на {{ $labels.host }} больше 2 минут."
+          impact: "часть или все подключения через узел могут не работать"
+          current: "{{ $labels.service }} не активен"
+          threshold: "systemd active"
+          description: "Сервис {{ $labels.service }} не активен на {{ $labels.host }} дольше 3 минут."
       - alert: VpnCoreProcessDown
         expr: kosatka_process_up{host!="moscow"} == 0 and on(instance) up{job="node"} == 1
-        for: 2m
-        labels: {severity: warning}
+        for: 3m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: host}
         annotations:
           summary: "Процесс ядра {{ $labels.process }} не работает на {{ $labels.host }}"
-          problem: "остановлен процесс VPN-ядра {{ $labels.process }}"
-          impact: "возможна недоступность профилей"
-          description: "Ядро {{ $labels.process }} не запущено на {{ $labels.host }} больше 2 минут."
+          problem: "остановлено VPN-ядро {{ $labels.process }}"
+          impact: "подключения через узел могут не работать"
+          current: "{{ $labels.process }} не запущен"
+          threshold: "процесс запущен"
+          description: "Ядро {{ $labels.process }} не запущено на {{ $labels.host }} дольше 3 минут."
       - alert: VpnEndpointProbeFailed
-        expr: probe_success{job=~"blackbox_.*"} == 0
-        for: 3m
-        labels: {severity: critical}
+        expr: probe_success{job="blackbox_tcp"} == 0
+        for: 5m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: relay}
         annotations:
           summary: "Точка входа {{ $labels.probe }} не проходит проверку"
           problem: "не проходит проверка точки входа {{ $labels.probe }}"
-          impact: "клиенты не могут подключиться через этот маршрут"
-          description: "Blackbox-проверка {{ $labels.probe }} ({{ $labels.instance }}) не проходит 3 минуты."
+          impact: "клиенты не могут подключиться через этот вход или relay-маршрут"
+          current: "0"
+          threshold: "1"
+          description: "Blackbox TCP-проверка {{ $labels.probe }} ({{ $labels.instance }}) не проходит дольше 5 минут."
       - alert: PanelHealthDown
         expr: probe_success{job="blackbox_http", probe="panel-health"} == 0
         for: 2m
-        labels: {severity: critical}
+        keep_firing_for: 5m
+        labels: {severity: critical, scope: host}
         annotations:
           summary: "Панель KOSATKA недоступна"
           problem: "недоступна панель управления"
-          impact: "администраторы не могут управлять подписками"
-          description: "Проверка https://panel.kosatka.tech/health не проходит 2 минуты."
+          impact: "администраторы не могут управлять подписками и маршрутами"
+          current: "HTTP health не отвечает"
+          threshold: "HTTP 2xx"
+          description: "Проверка https://panel.kosatka.tech/health не проходит дольше 2 минут."
       - alert: BotContainerDown
         expr: kosatka_bot_container_up == 0
         for: 2m
-        labels: {severity: critical}
+        keep_firing_for: 5m
+        labels: {severity: critical, scope: host}
         annotations:
           summary: "Контейнер Telegram-бота остановлен"
           problem: "остановлен контейнер Telegram-бота"
-          impact: "пользователи не получают ответы и подписки"
-          description: "Контейнер бота не работает на хосте bot больше 2 минут."
+          impact: "пользователи не получают ответы, счета и подписки"
+          current: "under-behind-app-1 не работает"
+          threshold: "контейнер запущен"
+          description: "Контейнер бота не работает на хосте bot дольше 2 минут."
       - alert: RelayRouteHighLatency
-        expr: avg_over_time(probe_duration_seconds{job="blackbox_tcp",probe=~"relay-.*"}[5m]) > 1.5
-        for: 5m
-        labels: {severity: warning}
+        expr: avg_over_time(probe_duration_seconds{job="blackbox_tcp",probe=~"relay-.*"}[10m]) > 1.2 and on(instance, probe) avg_over_time(probe_success{job="blackbox_tcp",probe=~"relay-.*"}[10m]) > 0.8
+        for: 15m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: relay}
         annotations:
           summary: "Высокая задержка relay-маршрута {{ $labels.probe }}: {{ printf \"%.2f\" $value }} с"
           problem: "высокая задержка relay-маршрута {{ $labels.probe }}"
           current: "{{ printf \"%.2f\" $value }} с"
-          threshold: "1.5 с"
-          impact: "возможны задержки VPN через этот маршрут"
-          description: "Средняя задержка TCP-проверки {{ $labels.probe }} выше 1.5 с дольше 5 минут."
+          threshold: "1.2 с (среднее за 10 минут)"
+          impact: "подключение через маршрут работает медленно"
+          description: "Средняя задержка TCP-проверки {{ $labels.probe }} выше 1.2 с дольше 15 минут."
+      - alert: VpnProbeStale
+        expr: time() - max(kosatka_vpn_probe_timestamp_seconds) > 1800
+        for: 5m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: probe}
+        annotations:
+          summary: "Серверные VPN-пробы не обновляются"
+          problem: "серверные VPN-пробы не обновляются"
+          impact: "мониторинг профилей ослеп и может не заметить новый отказ"
+          current: "нет свежих проб"
+          threshold: "обновление каждые 5 минут"
+          description: "Файл серверных VPN-проб не обновлялся дольше 30 минут."
+      - alert: ClientProbeStale
+        expr: time() - max(kosatka_client_probe_timestamp_seconds{source="rostel"}) > 1200
+        for: 5m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: probe}
+        annotations:
+          summary: "Клиентская проба Ростелекома не обновляется"
+          problem: "клиентская проба Ростелекома не обновляется"
+          impact: "не видно фактическую доступность профилей с абонентского пути"
+          current: "нет свежих проб"
+          threshold: "обновление каждые 5 минут"
+          description: "Клиентская проба с en0 не обновляла метрики дольше 20 минут."
   - name: kosatka-host-resources
     rules:
       - alert: HighCpuSteal
-        expr: avg by(instance, host) (rate(node_cpu_seconds_total{mode="steal"}[5m])) * 100 > 15
-        for: 5m
-        labels: {severity: warning}
+        expr: avg by(host) (rate(node_cpu_seconds_total{mode="steal"}[10m])) * 100 > 20
+        for: 10m
+        keep_firing_for: 20m
+        labels: {severity: warning, scope: host}
         annotations:
           summary: "Высокий CPU steal на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
-          problem: "высокий CPU steal"
+          problem: "высокий CPU steal гипервизором"
           current: "{{ printf \"%.1f\" $value }}%"
-          threshold: "15%"
-          impact: "возможные задержки VPN"
-          description: "Гипервизор забирает больше 15% CPU у {{ $labels.host }} дольше 5 минут."
+          threshold: "20%"
+          impact: "задержки и просадка скорости VPN на узле"
+          description: "Гипервизор забирает больше 20% CPU у {{ $labels.host }} дольше 10 минут. Хронический steal Prague остаётся видимым."
       - alert: HighCpuUsage
-        expr: (1 - avg by(instance, host) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 90
-        for: 10m
-        labels: {severity: warning}
+        expr: (1 - avg by(instance, host) (rate(node_cpu_seconds_total{mode="idle"}[10m]))) * 100 > 90
+        for: 15m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: host}
         annotations:
           summary: "Высокая загрузка CPU на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
           problem: "высокая загрузка CPU"
           current: "{{ printf \"%.1f\" $value }}%"
           threshold: "90%"
-          impact: "возможны задержки VPN"
-          description: "CPU загружен больше 90% на {{ $labels.host }} дольше 10 минут."
+          impact: "возможны задержки VPN и сетевых сервисов"
+          description: "CPU загружен больше 90% на {{ $labels.host }} дольше 15 минут."
       - alert: HighLoadAverage
-        expr: avg by(host) (node_load1) / count by(host) (node_cpu_seconds_total{mode="idle"}) > 2
-        for: 10m
-        labels: {severity: warning}
+        expr: node_load1 / on(instance) group_left() count by(instance) (node_cpu_seconds_total{mode="idle"}) > 2
+        for: 15m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: host}
         annotations:
           summary: "Высокий load average на {{ $labels.host }}: {{ printf \"%.2f\" $value }}"
           problem: "высокий load average"
           current: "{{ printf \"%.2f\" $value }}"
           threshold: "2.0 на vCPU"
-          impact: "возможна деградация VPN"
-          description: "Load average относительно числа vCPU выше 2 на {{ $labels.host }} дольше 10 минут."
+          impact: "возможна деградация VPN и сетевых сервисов"
+          description: "Load average относительно числа vCPU выше 2 на {{ $labels.host }} дольше 15 минут."
       - alert: LowMemoryAvailable
         expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes * 100 < 10
-        for: 10m
-        labels: {severity: warning}
+        for: 15m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: host}
         annotations:
           summary: "Мало свободной RAM на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
           problem: "мало свободной RAM"
           current: "{{ printf \"%.1f\" $value }}%"
           threshold: "10%"
           impact: "возможны сбои сервисов VPN"
-          description: "Доступно меньше 10% RAM на {{ $labels.host }} дольше 10 минут."
+          description: "Доступно меньше 10% RAM на {{ $labels.host }} дольше 15 минут."
       - alert: DiskAlmostFull
         expr: (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) * 100 > 85
-        for: 10m
-        labels: {severity: warning}
+        for: 15m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: host}
         annotations:
           summary: "Диск почти заполнен на {{ $labels.host }}: {{ printf \"%.1f\" $value }}%"
           problem: "почти заполнен диск"
           current: "{{ printf \"%.1f\" $value }}%"
           threshold: "85%"
-          impact: "возможна остановка сервисов и логов"
-          description: "Занято больше 85% корневого раздела на {{ $labels.host }} дольше 10 минут."
+          impact: "возможна остановка сервисов и записи логов"
+          description: "Занято больше 85% корневого раздела на {{ $labels.host }} дольше 15 минут."
   - name: kosatka-incident-triage
     rules:
       - alert: RelayHostDegraded
         expr: count by(host) (probe_success{job="blackbox_tcp",probe=~"relay-.*"} == 0) >= 2
-        for: 3m
-        labels: {severity: critical}
+        for: 5m
+        keep_firing_for: 5m
+        labels: {severity: critical, scope: relay}
         annotations:
           summary: "Массовый отказ relay-маршрутов на {{ $labels.host }}: {{ $value }}"
-          problem: "не работает несколько входных relay-маршрутов"
-          current: "{{ $value }}"
-          threshold: "2"
-          impact: "часть или большинство профилей могут не подключаться"
-          description: "На {{ $labels.host }} одновременно не проходят проверки минимум двух relay-маршрутов дольше 3 минут."
+          problem: "массовый отказ relay-маршрутов на входном узле"
+          current: "{{ $value }} маршрутов не отвечают"
+          threshold: "2 маршрута"
+          impact: "несколько маршрутов не работают; часть профилей может не подключаться"
+          description: "На {{ $labels.host }} одновременно не проходят проверки минимум двух relay-маршрутов дольше 5 минут."
+      - alert: VpnProfileUnavailable
+        expr: kosatka_vpn_probe_success == 0
+        for: 15m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: profile}
+        annotations:
+          summary: "VPN-профиль {{ $labels.label }} не проходит проверку"
+          problem: "VPN-профиль не проходит сквозную проверку"
+          current: "0"
+          threshold: "успешная проверка = 1"
+          impact: "подключение через профиль недоступно"
+          description: "Профиль {{ $labels.label }} ({{ $labels.profile }}) не проходит серверную проверку дольше 15 минут."
       - alert: VpnProfileMassFailure
         expr: count(kosatka_vpn_probe_success == 0) >= 3
-        for: 5m
-        labels: {severity: critical}
+        for: 10m
+        keep_firing_for: 5m
+        labels: {severity: critical, scope: profile}
         annotations:
           summary: "Массовый отказ VPN-профилей: {{ $value }}"
-          problem: "не проходят проверки несколько VPN-профилей"
-          current: "{{ $value }}"
-          threshold: "3"
+          problem: "массовый отказ VPN-профилей"
+          current: "{{ $value }} профиля(ей) не отвечают"
+          threshold: "3 профиля"
           impact: "абоненты не могут подключиться через несколько профилей"
-          description: "Серверные сквозные пробы показывают отказ минимум трёх профилей дольше 5 минут."
+          description: "Серверные сквозные пробы показывают отказ минимум трёх профилей дольше 10 минут."
       - alert: VpnSpeedDegraded
-        expr: avg_over_time(kosatka_vpn_probe_speed_mbps[10m]) < 2 and count_over_time(kosatka_vpn_probe_speed_mbps[10m]) >= 3
-        for: 10m
-        labels: {severity: warning}
+        expr: (avg_over_time(kosatka_vpn_probe_speed_mbps[1h]) / on(profile, label) group_left() max by(profile, label) (kosatka_vpn_probe_speed_baseline_mbps)) < 0.3 and on(profile, label) count_over_time(kosatka_vpn_probe_speed_mbps[1h]) >= 6
+        for: 30m
+        keep_firing_for: 20m
+        labels: {severity: warning, scope: profile}
         annotations:
-          summary: "Деградация скорости {{ $labels.label }}: {{ printf \"%.2f\" $value }} Мбит/с"
-          problem: "низкая скорость на проверяемых профилях"
-          current: "{{ printf \"%.2f\" $value }} Мбит/с"
-          threshold: "2 Мбит/с"
+          summary: "Деградация скорости {{ $labels.label }}: {{ printf \"%.2f\" $value }}× от baseline"
+          problem: "устойчивая деградация скорости VPN-профиля"
+          current: "{{ printf \"%.2f\" $value }}× от baseline"
+          threshold: "30% от baseline (≤ 0.3×)"
           impact: "медленная загрузка и обрывы у абонентов"
-          description: "Средняя скорость профиля {{ $labels.label }} ({{ $labels.profile }}) ниже 2 Мбит/с дольше 10 минут."
+          description: "Средняя скорость профиля {{ $labels.label }} ({{ $labels.profile }}) ниже 30% от его индивидуального baseline дольше 30 минут."
+      - alert: ClientRostelecomProfileDown
+        expr: kosatka_client_probe_success{source="rostel"} == 0
+        for: 15m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: client}
+        annotations:
+          summary: "Ростелеком: профиль {{ $labels.label }} недоступен"
+          problem: "профиль недоступен из клиентской сети Ростелекома"
+          current: "0"
+          threshold: "успешная проверка = 1"
+          impact: "абоненты Ростелекома не могут подключиться через этот профиль"
+          description: "Клиентская проба с Rostelecom (en0) не может подключиться к {{ $labels.label }} дольше 15 минут."
       - alert: ClientRostelecomMassFailure
-        expr: count(kosatka_client_probe_success{source="rostel"} == 0) >= 3 and (time() - max(kosatka_client_probe_timestamp_seconds{source="rostel"})) < 1800
-        for: 5m
-        labels: {severity: critical}
+        expr: count(kosatka_client_probe_success{source="rostel"} == 0) >= 3 and (time() - max(kosatka_client_probe_timestamp_seconds{source="rostel"})) < 1200
+        for: 10m
+        keep_firing_for: 10m
+        labels: {severity: critical, scope: client}
         annotations:
           summary: "Ростелеком: недоступны {{ $value }} VPN-профиля"
-          problem: "массовый отказ профилей из клиентской сети"
-          current: "{{ $value }}"
-          threshold: "3"
-          impact: "абоненты Ростелекома не могут подключиться"
-          description: "Клиентская проба с Rostelecom (en0) фиксирует отказ минимум трёх профилей дольше 5 минут."
+          problem: "массовый отказ профилей из клиентской сети Ростелекома"
+          current: "{{ $value }} профилей недоступны"
+          threshold: "3 профиля"
+          impact: "абоненты Ростелекома не могут подключиться через несколько профилей"
+          description: "Клиентская проба с Rostelecom (en0) фиксирует отказ минимум трёх профилей дольше 10 минут."

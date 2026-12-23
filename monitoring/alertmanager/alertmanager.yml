@@ -1,30 +1,66 @@
 global:
-  resolve_timeout: 5m
+  resolve_timeout: 10m
 route:
   receiver: telegram
-  # One incident card per host and severity: a node going down with several
-  # symptoms arrives as one compact message instead of a burst of lines.
-  group_by: ['host', 'severity']
-  group_wait: 30s
-  group_interval: 5m
-  repeat_interval: 4h
+  # One card per alert family + host/severity. Related profile alerts (same
+  # alertname, probe host=bot) stay in one group and the bridge renders them as
+  # one incident card with all affected profiles.
+  group_by: ['alertname', 'host', 'severity']
+  group_wait: 2m
+  group_interval: 15m
+  repeat_interval: 12h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: telegram
+      group_wait: 10s
+      group_interval: 5m
+      repeat_interval: 2h
+    - matchers: ['severity="warning"']
+      receiver: telegram
+      group_wait: 2m
+      group_interval: 15m
+      repeat_interval: 12h
+    - matchers: ['severity="info"']
+      receiver: telegram
+      group_wait: 5m
+      group_interval: 1h
+      repeat_interval: 24h
 receivers:
   - name: telegram
     webhook_configs:
       - url: http://127.0.0.1:9099/alert
         send_resolved: true
 inhibit_rules:
-  # A hard failure already announces the problem; lower-level symptoms on the
-  # same host wait until it clears.
+  # A critical problem on a host suppresses lower-level warning symptoms on the
+  # same host until the critical incident clears.
   - source_matchers:
-      - severity = "critical"
+      - severity="critical"
     target_matchers:
-      - severity = "warning"
+      - severity="warning"
     equal: ['host']
-  # No node_exporter means every host metric is stale/sideways; only the
+  # No node_exporter means every metric from that host is stale; only the
   # exporter outage itself is actionable.
   - source_matchers:
-      - alertname = "NodeExporterDown"
+      - alertname="NodeExporterDown"
     target_matchers:
-      - alertname =~ "VpnServiceDown|VpnCoreProcessDown|VpnEndpointProbeFailed|HighCpuSteal|HighCpuUsage|HighLoadAverage|LowMemoryAvailable|DiskAlmostFull"
+      - alertname=~"VpnServiceDown|VpnCoreProcessDown|VpnEndpointProbeFailed|HighCpuSteal|HighCpuUsage|HighLoadAverage|LowMemoryAvailable|DiskAlmostFull"
+    equal: ['host']
+  # Mass profile failure is one incident; individual profile warnings stay
+  # inhibited while the mass card lists the affected profiles.
+  - source_matchers:
+      - alertname="VpnProfileMassFailure"
+    target_matchers:
+      - alertname=~"VpnProfileUnavailable|VpnSpeedDegraded"
+    equal: ['scope']
+  # Client-path mass outage suppresses per-profile client warnings.
+  - source_matchers:
+      - alertname="ClientRostelecomMassFailure"
+    target_matchers:
+      - alertname="ClientRostelecomProfileDown"
+    equal: ['scope']
+  # A degraded relay entry explains its individual route symptoms.
+  - source_matchers:
+      - alertname="RelayHostDegraded"
+    target_matchers:
+      - alertname=~"VpnEndpointProbeFailed|RelayRouteHighLatency"
     equal: ['host']

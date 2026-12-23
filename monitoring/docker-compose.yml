@@ -70,11 +70,17 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?set TELEGRAM_CHAT_ID}
       LISTEN_ADDR: 127.0.0.1:9099
+      PROMETHEUS_URL: http://127.0.0.1:9090
+      STATE_DIR: /app/state
+      DEDUP_TTL_SECONDS: "60"
+      INFO_DIGEST_HOUR: "9"
     volumes:
       - ./telegram-bridge/bridge.py:/app/bridge.py:ro
+      - bridge_state:/app/state
     command: ["python3", "/app/bridge.py"]
 
 volumes:
   prometheus_data:
   alertmanager_data:
   grafana_data:
+  bridge_state:

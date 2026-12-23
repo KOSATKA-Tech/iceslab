@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 RUN_DEFAULT = Path("/Users/yablochko/kosatka-night/20261223-c42a96f6")
@@ -190,6 +191,7 @@ def main() -> int:
         "# TYPE kosatka_client_probe_timestamp_seconds gauge",
     ]
     ok_count = 0
+    failed_count = 0
     measured = 0
     for idx, e in enumerate(endpoints):
         proto = e.get("protocol")
@@ -246,7 +248,93 @@ def main() -> int:
             shutil.rmtree(temp, ignore_errors=True)
         if ok:
             ok_count += 1
-        labels = f'source="rostel",profile="{name}",protocol="{proto}"'
+        else:
+            failed_count += 1
+        safe_label = str(raw_name).replace("\\", "\\\\").replace('"', '\\"')
+        labels = f'source="rostel",profile="{name}",label="{safe_label}",protocol="{proto}"'
+        lines.append(f"kosatka_client_probe_success{{{labels},stage=\"{stage}\"}} {1 if ok else 0}")
+        if ttfb is not None:
+            lines.append(f"kosatka_client_probe_ttfb_seconds{{{labels}}} {ttfb:.3f}")
+    # FinalMask HY2 R profiles are hidden from the raw JSON format; fetch the
+    # production xrayjson-array and probe them with the same reference Xray
+    # 26.11.9 core that INCY/Ferrum uses.
+    try:
+        p = urllib.parse.urlparse(sub_url)
+        q = urllib.parse.parse_qs(p.query, keep_blank_values=True)
+        q["format"] = ["xrayjson-array"]
+        arr_url = urllib.parse.urlunparse(p._replace(query=urllib.parse.urlencode(q, doseq=True)))
+        cfg2 = f'url = "{arr_url}"\nheader = "User-Agent: INCY/2.0"\n'
+        p2 = subprocess.run(
+            ["/usr/bin/curl", "--silent", "--show-error", "--ipv4", "--interface", "en0", "--max-time", "20", "--config", "-"],
+            input=cfg2, capture_output=True, text=True, timeout=25, env=clean_env(),
+        )
+        arr = json.loads(p2.stdout) if p2.returncode == 0 else []
+    except Exception:
+        arr = []
+    for item in arr if isinstance(arr, list) else []:
+        remarks = str(item.get("remarks") or "")
+        if "HY2 R" not in remarks:
+            continue
+        cfg = json.loads(json.dumps(item))
+        out = next((o for o in cfg.get("outbounds", []) if o.get("protocol") not in ("freedom", "blackhole")), None)
+        if out is None:
+            continue
+        proto = str(out.get("protocol") or "xray")
+        raw_name = remarks
+        name = "r-" + (re.sub(r"[^a-zA-Z0-9]+", "-", remarks.replace("·", " ")).strip("-").lower() or "hy2")
+        measured += 1
+        ok = False
+        ttfb = None
+        stage = "init"
+        temp = Path(tempfile.mkdtemp(prefix="client-probe-r-", dir="/private/tmp"))
+        tcp = udp = client = None
+        try:
+            cfg["log"] = {"loglevel": "error"}
+            cfg["inbounds"][0]["port"] = free_port()
+            listen_port = cfg["inbounds"][0]["port"]
+            cfg.pop("dns", None)
+            cfg["routing"] = {"domainStrategy": "AsIs", "rules": [{"type": "field", "network": "tcp,udp", "outboundTag": out.get("tag") or "proxy"}]}
+            if proto == "hysteria":
+                addr = out["settings"]["address"]; port = int(out["settings"]["port"])
+                udp = relay_en0.UdpRelay(relay_en0.resolve_ipv4(addr, port), port)
+                out["settings"]["address"] = "127.0.0.1"; out["settings"]["port"] = udp.port
+            else:
+                v = out["settings"]["vnext"][0]
+                addr = v["address"]; port = int(v["port"])
+                tcp = relay_en0.TcpRelay(relay_en0.resolve_ipv4(addr, port), port)
+                v["address"] = "127.0.0.1"; v["port"] = tcp.port
+            cfg_path = temp / "xray-r.json"
+            cfg_path.write_text(json.dumps(cfg))
+            os.chmod(cfg_path, 0o600)
+            logf = open(temp / "client.log", "w")
+            client = subprocess.Popen([xray, "run", "-c", str(cfg_path)], stdout=logf, stderr=subprocess.STDOUT, env=clean_env())
+            if wait_listen(listen_port, client, 3.5):
+                time.sleep(0.7)
+                for _attempt in range(3):
+                    ok, ttfb, stage = curl_small(listen_port, max(args.timeout, 15.0))
+                    if ok:
+                        break
+                    time.sleep(1.0)
+            else:
+                stage = "client_not_listening"
+        except Exception as exc:
+            stage = type(exc).__name__
+        finally:
+            if client is not None and client.poll() is None:
+                try:
+                    client.send_signal(signal.SIGTERM); client.wait(timeout=2)
+                except Exception:
+                    try: client.kill()
+                    except Exception: pass
+            if tcp: tcp.close()
+            if udp: udp.close()
+            shutil.rmtree(temp, ignore_errors=True)
+        if ok:
+            ok_count += 1
+        else:
+            failed_count += 1
+        safe_label = str(raw_name).replace("\\", "\\\\").replace('"', '\\"')
+        labels = f'source="rostel",profile="{name}",label="{safe_label}",protocol="{proto}"'
         lines.append(f"kosatka_client_probe_success{{{labels},stage=\"{stage}\"}} {1 if ok else 0}")
         if ttfb is not None:
             lines.append(f"kosatka_client_probe_ttfb_seconds{{{labels}}} {ttfb:.3f}")
@@ -257,6 +345,9 @@ def main() -> int:
     lines.append("# HELP kosatka_client_probe_profiles_ok Endpoints successful in the last client probe")
     lines.append("# TYPE kosatka_client_probe_profiles_ok gauge")
     lines.append(f'kosatka_client_probe_profiles_ok{{source="rostel"}} {ok_count}')
+    lines.append("# HELP kosatka_client_probe_profiles_failed Endpoints failed in the last client probe")
+    lines.append("# TYPE kosatka_client_probe_profiles_failed gauge")
+    lines.append(f'kosatka_client_probe_profiles_failed{{source="rostel"}} {failed_count}')
     Path(args.out).write_text("\n".join(lines) + "\n")
     print(json.dumps({"measured": measured, "ok": ok_count, "ts": int(time.time())}))
     return 0
