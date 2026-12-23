@@ -9,6 +9,7 @@ import { endpointTag, makeTagger } from '../endpoint-identity.js';
 import { BUILTIN_PRESET_RULES, type DeviceRouteRule } from '../../routing-presets/routing-presets.builtins.js';
 import { xrayDeviceRules } from '../subscription.device-rules.js';
 import { asArray, asObject, defaultFrame, insertAfter, openFrame, type Frame } from '../subscription.frames.js';
+import { INCY_GEODATA } from './incy-geodata.js';
 
 /** An xray endpoint this format writes. The socks/http doors always; the rest
  *  as the shared table says (A-224), the same question the other formats ask,
@@ -689,27 +690,16 @@ export function buildXrayJsonArray(
 }
 
 /**
- * INCY compatibility: its bundled geosite.dat carries 24 categories and has
- * neither `category-ads-all` nor `category-gov-ru`. Xray refuses to start
- * the whole config when a routing rule or DNS server names a missing code
- * (`code ... not found in loaded geodata`), which made the Auto element and
- * every manual config fail to start in the INCY app. Drop only those two
- * tokens (keeping the still-valid members of each rule/DNS list), and drop
- * a rule whose only matcher was one of them so it cannot become match-all.
+ * INCY compatibility: its app loads a compact geodata pack (24 geosite
+ * categories, 3 geoip codes) and Xray refuses the whole config when a rule
+ * names a missing category. Filter every geo matcher in the generated config
+ * against that pack, keep valid siblings, and drop rules that lose all their
+ * matchers rather than leaving a match-all rule behind.
  */
-// INCY ships a trimmed geo bundle (geosite.dat: 24 categories, geoip.dat:
-// DIRECT, PRIVATE, WHITELIST). Xray refuses the whole config when a routing
-// rule or DNS server names a code missing from those files. Keep only the
-// codes the app actually has; everything else in the list stays untouched.
-const INCY_GEOSITE = new Set([
-  'apple', 'category-ads', 'category-geoblock-ru', 'category-ru', 'escapefromtarkov',
-  'epicgames', 'faceit', 'github', 'google-deepmind', 'google-play', 'microsoft',
-  'origin', 'pinterest', 'private', 'push', 'riot', 'steam', 'telegram', 'torrent',
-  'twitch', 'twitch-ads', 'whitelist', 'win-spy', 'youtube',
-]);
-const INCY_GEOIP = new Set(['direct', 'private', 'whitelist']);
+const INCY_GEOSITE = new Set<string>(INCY_GEODATA.geosite.map((c) => c.toLowerCase()));
+const INCY_GEOIP = new Set<string>(INCY_GEODATA.geoip.map((c) => c.toLowerCase()));
 
-function isIncyMissingGeo(value: unknown): boolean {
+export function isIncyMissingGeo(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const v = value.toLowerCase();
   if (v.startsWith('geosite:')) return !INCY_GEOSITE.has(v.slice(8));
@@ -717,46 +707,42 @@ function isIncyMissingGeo(value: unknown): boolean {
   return false;
 }
 
-export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): void {
-  const strip = (domains: unknown[]): unknown[] => domains.filter((d) => !isIncyMissingGeo(d));
+function cleanGeoInValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => !isIncyMissingGeo(item))
+      .map((item) => cleanGeoInValue(item));
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    for (const key of Object.keys(obj)) obj[key] = cleanGeoInValue(obj[key]);
+  }
+  return value;
+}
 
+const MATCHER_KEYS = ['domain', 'ip', 'port', 'source', 'user', 'protocol', 'network', 'attrs', 'inboundTag'] as const;
+
+export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): void {
+  cleanGeoInValue(config);
   const routing = config.routing;
   if (routing && typeof routing === 'object' && !Array.isArray(routing)) {
     const routingObj = routing as Record<string, unknown>;
     if (Array.isArray(routingObj.rules)) {
-      const kept: unknown[] = [];
-      for (const raw of routingObj.rules) {
-        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-          kept.push(raw);
-          continue;
-        }
+      routingObj.rules = routingObj.rules.filter((raw) => {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return true;
         const rule = raw as Record<string, unknown>;
         let emptied = false;
-        for (const field of ['domain', 'ip'] as const) {
-          if (!Array.isArray(rule[field])) continue;
-          const filtered = strip(rule[field]);
-          if (filtered.length === rule[field].length) continue;
-          if (filtered.length > 0) {
-            rule[field] = filtered;
-          } else {
-            delete rule[field];
+        for (const key of MATCHER_KEYS) {
+          if (Array.isArray(rule[key]) && rule[key].length === 0) {
+            delete rule[key];
             emptied = true;
           }
         }
-        if (emptied) {
-          const otherMatchers = Object.keys(rule).filter(
-            (k) => !['type', 'outboundTag', 'balancerTag'].includes(k),
-          );
-          if (otherMatchers.length === 0 && ['field', undefined].includes(rule.type as string | undefined)) {
-            continue;
-          }
-        }
-        kept.push(rule);
-      }
-      routingObj.rules = kept;
+        if (!emptied) return true;
+        return !['field', undefined].includes(rule.type as string | undefined) || MATCHER_KEYS.some((k) => k in rule);
+      });
     }
   }
-
   const dns = config.dns;
   if (dns && typeof dns === 'object' && !Array.isArray(dns)) {
     const servers = (dns as Record<string, unknown>).servers;
@@ -764,13 +750,8 @@ export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): voi
       for (const raw of servers) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
         const srv = raw as Record<string, unknown>;
-        if (Array.isArray(srv.domains)) {
-          const filtered = strip(srv.domains);
-          if (filtered.length !== srv.domains.length) {
-            if (filtered.length > 0) srv.domains = filtered;
-            else delete srv.domains;
-          }
-        }
+        if (Array.isArray(srv.domains) && srv.domains.length === 0) delete srv.domains;
+        if (Array.isArray(srv.expectIPs) && srv.expectIPs.length === 0) delete srv.expectIPs;
       }
     }
   }

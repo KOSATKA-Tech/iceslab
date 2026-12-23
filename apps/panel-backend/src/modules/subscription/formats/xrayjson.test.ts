@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildXrayJson, buildXrayJsonArray, makeXrayJsonIncyCompatible, withVlessRouteTag } from './xrayjson.js';
+import { INCY_GEODATA } from './incy-geodata.js';
 import type { SubscriptionEndpoint } from '../subscription.formats.js';
 // An outbound tag is the endpoint's identity, not its name, so the expected
 // value is asked of the same function the formatter asks. Spelling the tag out
@@ -956,5 +957,63 @@ describe('INCY geosite compatibility', () => {
     makeXrayJsonIncyCompatible(cfg);
     const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
     expect(rules).toEqual([{ type: 'field', ip: ['1.2.3.4/32'], outboundTag: 'block' }]);
+  });
+});
+
+describe('INCY geodata compatibility guard', () => {
+  const geoRefs = (value: unknown): string[] => {
+    const out: string[] = [];
+    const walk = (v: unknown): void => {
+      if (typeof v === 'string') {
+        for (const m of v.matchAll(/\b(?:geosite|geoip):[a-z0-9-]+/gi)) out.push(m[0].toLowerCase());
+      } else if (Array.isArray(v)) {
+        v.forEach(walk);
+      } else if (v && typeof v === 'object') {
+        Object.values(v as Record<string, unknown>).forEach(walk);
+      }
+    };
+    walk(value);
+    return out;
+  };
+  const allowed = new Set([
+    ...INCY_GEODATA.geosite.map((c) => `geosite:${c.toLowerCase()}`),
+    ...INCY_GEODATA.geoip.map((c) => `geoip:${c.toLowerCase()}`),
+  ]);
+
+  it('emits no geodata reference outside the INCY manifest for any built-in preset', () => {
+    const productionLikeRules = [
+      {
+        type: 'field',
+        domain: [
+          'geosite:category-ads-all',
+          'geosite:win-spy',
+          'geosite:torrent',
+          'geosite:category-ads',
+          'geosite:category-gov-ru',
+          'bittorrent',
+        ],
+        outboundTag: 'block',
+      },
+      {
+        type: 'field',
+        domain: ['geosite:category-ru', 'geosite:category-gov-ru', 'geoip:private', 'geoip:direct'],
+        outboundTag: 'direct',
+      },
+      { type: 'field', ip: ['geoip:private', 'geoip:ru'], outboundTag: 'direct' },
+    ];
+    for (const preset of ['proxy-all', 'ru-split', 'cn-split'] as const) {
+      const raw = JSON.parse(
+        buildXrayJson([xrayEp], {
+          routingPreset: preset,
+          customRules: productionLikeRules,
+        }),
+      ) as Record<string, unknown>;
+      // The unfiltered production template does name codes INCY lacks; guard
+      // must not be vacuous.
+      expect(geoRefs(raw).some((r) => !allowed.has(r))).toBe(true);
+      makeXrayJsonIncyCompatible(raw);
+      const bad = geoRefs(raw).filter((r) => !allowed.has(r));
+      expect(bad, preset).toEqual([]);
+    }
   });
 });
