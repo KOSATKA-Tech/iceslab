@@ -314,21 +314,14 @@ function buildProxyOutbound(
 }
 
 /**
- * Build a hysteria2 outbound for the array format, in xray-core's documented
- * client shape (protocol "hysteria", settings.version 2 + address/port,
+ * Hysteria2 outbound for the array format, in xray-core's client shape
+ * (protocol "hysteria", settings.version 2 + address/port,
  * streamSettings.network "hysteria" + hysteriaSettings).
  *
- * FIELD-PENDING, do not treat as verified. Two open risks:
- *   1. xray-core's hy2 outbound has NO Salamander obfs field. Our RU nodes set
- *      obfsPassword (bare QUIC is DPI-throttled in RU), so on an obfs node this
- *      outbound will NOT connect via xray-core. It only works on non-obfs hy2
- *      nodes. The reference panel operators migrate from likely routes
- *      protocol:"hysteria" through Happ's NATIVE hy2 core (not xray-core), which
- *      does support obfs, so the real working shape must be confirmed against
- *      that reference + a live hy2
- *      node before tester sign-off.
- *   2. xray-core has open bugs on the hy2 outbound (XTLS/Xray-core#5619).
- * Isolated here so the exact shape is one edit once the эталон lands.
+ * Our nodes run Hysteria with Salamander obfs, which Hysteria (and INCY's
+ * xray-core >= 26.10) carries as the UDP finalmask. Without it the QUIC
+ * handshake is dropped and INCY reports "io error: early eof". The SNI is
+ * the exit node's name when the public host is a relay.
  */
 function buildHysteriaOutbound(e: SubscriptionEndpoint, tag: string): Record<string, unknown> {
   if (e.protocol !== 'hysteria') throw new Error('unreachable'); // narrowing
@@ -336,9 +329,6 @@ function buildHysteriaOutbound(e: SubscriptionEndpoint, tag: string): Record<str
   // Brutal CC bandwidth. Xray wants a unit-suffixed string ("100mbps").
   if (typeof e.upMbps === 'number') hysteriaSettings.up = `${e.upMbps}mbps`;
   if (typeof e.downMbps === 'number') hysteriaSettings.down = `${e.downMbps}mbps`;
-  // NB: obfsPassword is intentionally NOT emitted, xray-core hy2 outbound has no
-  // field for it. See the FIELD-PENDING note above: an obfs node needs Happ's
-  // native hy2 core, and the эталон is the source of truth for that shape.
   // E30a: the panel's self-signed certificate on a node addressed by IP,
   // pinned by xray's `pinnedPeerCertSha256` (sha256 of the DER, hex). xray
   // treats the pinned certificate as the anchor AND checks serverName against
@@ -347,17 +337,23 @@ function buildHysteriaOutbound(e: SubscriptionEndpoint, tag: string): Record<str
   // hysteria-pin.live.test.ts.
   const tlsSettings = e.tlsPin
     ? { serverName: e.tlsPin.serverName, pinnedPeerCertSha256: e.tlsPin.certSha256 }
-    : { serverName: e.host };
+    : { serverName: e.sni ?? e.host };
+  const streamSettings: Record<string, unknown> = {
+    network: 'hysteria',
+    security: 'tls',
+    tlsSettings,
+    hysteriaSettings,
+  };
+  if (e.obfsPassword) {
+    streamSettings.finalmask = {
+      udp: [{ type: 'salamander', settings: { password: e.obfsPassword } }],
+    };
+  }
   return {
     tag,
     protocol: 'hysteria',
     settings: { version: 2, address: e.host, port: e.port },
-    streamSettings: {
-      network: 'hysteria',
-      security: 'tls',
-      tlsSettings,
-      hysteriaSettings,
-    },
+    streamSettings,
   };
 }
 

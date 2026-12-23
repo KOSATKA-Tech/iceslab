@@ -762,11 +762,35 @@ describe('buildXrayJsonArray hysteria (hy2)', () => {
     expect(out.streamSettings.hysteriaSettings.down).toBe('300mbps');
   });
 
-  it('does NOT emit obfs (xray-core hy2 outbound has no field for it)', () => {
-    // Documented limitation: an obfs node needs Happ native hy2 core, not this.
-    const out = JSON.stringify(buildXrayJsonArray([hy2Ep]));
-    expect(out).not.toContain('salt');
-    expect(out.toLowerCase()).not.toContain('obfs');
+  it('emits Salamander obfs as the UDP finalmask', () => {
+    const out = parseArray(buildXrayJsonArray([hy2Ep]))[0].outbounds.find(
+      (o) => o.protocol === 'hysteria',
+    );
+    expect(out.streamSettings.finalmask).toEqual({
+      udp: [{ type: 'salamander', settings: { password: 'salt' } }],
+    });
+  });
+
+  it('uses the host sni override for TLS when relayed, keeping the transport host', () => {
+    const relayed: SubscriptionEndpoint = {
+      ...hy2Ep,
+      host: 'relay.example.com',
+      sni: 'exit.example.com',
+    };
+    const out = parseArray(buildXrayJsonArray([relayed]))[0].outbounds.find(
+      (o) => o.protocol === 'hysteria',
+    );
+    expect(out.settings).toEqual({ version: 2, address: 'relay.example.com', port: 443 });
+    expect(out.streamSettings.tlsSettings.serverName).toBe('exit.example.com');
+  });
+
+  it('omits finalmask for a node without Salamander obfs', () => {
+    const plainHy2: SubscriptionEndpoint = { ...hy2Ep };
+    delete (plainHy2 as { obfsPassword?: string }).obfsPassword;
+    const out = parseArray(buildXrayJsonArray([plainHy2]))[0].outbounds.find(
+      (o) => o.protocol === 'hysteria',
+    );
+    expect(out.streamSettings.finalmask).toBeUndefined();
   });
 
   it('catch-all routes to the hy2 tag', () => {
