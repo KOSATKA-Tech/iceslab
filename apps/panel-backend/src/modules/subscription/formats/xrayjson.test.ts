@@ -795,6 +795,34 @@ describe('buildXrayJsonArray hysteria (hy2)', () => {
     expect(out.streamSettings.tlsSettings.serverName).toBe('exit.example.com');
   });
 
+  it('applies the R template as Salamander then FinalMask UDP noise (HY2 R)', () => {
+    const rEp: SubscriptionEndpoint = {
+      ...hy2Ep,
+      obfuscation: {
+        name: 'r-hy2-finalmask',
+        method: 'finalmask-noise-r',
+        transport: 'udp',
+        config: {
+          xrayJson: {
+            layers: [
+              { type: 'salamander' },
+              { type: 'noise', settings: { reset: '30-60', noise: [{ type: 'exp', packet: '<b 0x01><r 4>', delay: '5-15' }] } },
+            ],
+          },
+        },
+      },
+    };
+    const out = parseArray(buildXrayJsonArray([rEp]))[0].outbounds.find(
+      (o) => o.protocol === 'hysteria',
+    );
+    expect(out.streamSettings.finalmask).toEqual({
+      udp: [
+        { type: 'salamander', settings: { password: 'salt' } },
+        { type: 'noise', settings: { reset: '30-60', noise: [{ type: 'exp', packet: '<b 0x01><r 4>', delay: '5-15' }] } },
+      ],
+    });
+  });
+
   it('omits finalmask for a node without Salamander obfs', () => {
     const plainHy2: SubscriptionEndpoint = { ...hy2Ep };
     delete (plainHy2 as { obfsPassword?: string }).obfsPassword;

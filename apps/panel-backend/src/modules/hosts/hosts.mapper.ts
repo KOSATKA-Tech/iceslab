@@ -42,6 +42,7 @@ export interface PublicHostDto {
   /** A-236 step 6: kept out of every public output by the operator. Not the
    *  same fact as hiddenByCascade, which the cascade decides. */
   isHidden: boolean;
+  obfuscationTemplateId: string | null;
   createdAt: string;
   updatedAt: string;
   /** Only the list endpoint computes this; absent elsewhere. See HostReach. */
@@ -97,6 +98,7 @@ export function mapHost(
     disableForFormats: h.disableForFormats,
     serverDescription: h.serverDescription,
     isHidden: h.isHidden,
+    obfuscationTemplateId: h.obfuscationTemplateId ?? null,
     createdAt: h.createdAt.toISOString(),
     updatedAt: h.updatedAt.toISOString(),
   };

@@ -170,6 +170,9 @@ model Host {
   // format list) unless a template asks for hidden hosts
   // (iceslab.includeHiddenHosts), and then only in its own format.
   isHidden          Boolean @default(false) @map("is_hidden")
+  // Optional obfuscation template applied by compatible client formats only
+  // (e.g. r-hy2-finalmask in xrayjson-array). NULL = no template.
+  obfuscationTemplateId String? @map("obfuscation_template_id") @db.Uuid
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -177,9 +180,11 @@ model Host {
   linkChangedAt DateTime @default(now()) @map("link_changed_at") @db.Timestamptz(6)
 
   binding    ProfileNodeBinding @relation(fields: [bindingId], references: [id], onDelete: Cascade)
+  obfuscationTemplate ObfuscationTemplate? @relation(fields: [obfuscationTemplateId], references: [id], onDelete: SetNull)
   // Squads that narrow their handout to this specific host. See GroupHost.
   groupHosts GroupHost[]
 
   @@index([bindingId, priority])
+  @@index([obfuscationTemplateId])
   @@map("hosts")
 }

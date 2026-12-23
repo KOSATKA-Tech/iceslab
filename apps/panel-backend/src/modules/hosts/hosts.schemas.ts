@@ -55,6 +55,7 @@ export const CreateHostSchema = z
     /** Listen port for the binding. Required only when creating one. */
     port: z.number().int().min(1).max(65535).optional(),
     remark: z.string().min(1).max(64).default('Default'),
+    obfuscationTemplateId: z.uuid().nullable().optional(),
   priority: z.number().int().min(0).max(1000).default(0),
   enabled: z.boolean().default(true),
   addressOverride: z.string().min(1).max(253).nullable().optional(),
@@ -93,6 +94,7 @@ export const CreateHostSchema = z
 export const UpdateHostSchema = z
   .object({
     remark: z.string().min(1).max(64).optional(),
+    obfuscationTemplateId: z.uuid().nullable().optional(),
     priority: z.number().int().min(0).max(1000).optional(),
     enabled: z.boolean().optional(),
     /**

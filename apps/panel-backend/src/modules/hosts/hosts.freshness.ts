@@ -48,7 +48,7 @@ export function hostConfigChangedAt(parts: {
 export const HOST_LINK_FIELDS = [
   'remark', 'enabled', 'addressOverride', 'portOverride', 'sniOverride', 'hostHeaderOverride',
   'pathOverride', 'fingerprintOverride', 'alpn', 'allowInsecure', 'securityLayer',
-  'disableForFormats', 'serverDescription', 'isHidden',
+  'disableForFormats', 'serverDescription', 'isHidden', 'obfuscationTemplateId',
 ] as const;
 
 /** Binding fields that reach the client: all of them. */

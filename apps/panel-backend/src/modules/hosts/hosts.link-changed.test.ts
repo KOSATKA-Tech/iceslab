@@ -54,6 +54,7 @@ async function world(): Promise<World> {
   const node = await call('POST', '/api/nodes', { name: 'lc-node', address: '203.0.113.7', protocol: 'xray' });
   const profile = await call('POST', '/api/profiles', { name: 'lc-ss', protocol: 'shadowsocks', config: { method: 'aes-256-gcm' } });
   const binding = await call('POST', '/api/bindings', { profileId: profile.id, nodeId: node.id, port: 8388 });
+  await prisma.obfuscationTemplate.create({ data: { id: '11111111-1111-4111-8111-111111111111', name: 'lc-r', transport: 'udp', method: 'finalmask-noise-r', config: { xrayJson: { layers: [{ type: 'salamander' }, { type: 'noise', settings: { reset: '30-60', noise: [] } }] } } } });
   const host = await prisma.host.findFirstOrThrow({ where: { bindingId: binding.id as string }, select: { id: true } });
   const user = await call('POST', '/api/users', { username: 'lc-active' });
   await call('POST', '/api/users', { username: 'lc-off' }).then((u) => prisma.user.update({ where: { id: u.id as string }, data: { status: 'disabled' } }));
@@ -81,7 +82,7 @@ describe('the host stamp', () => {
     remark: 'Renamed', enabled: false, addressOverride: 'other.test', portOverride: 9999,
     sniOverride: 'sni.test', hostHeaderOverride: 'h.test', pathOverride: '/p', fingerprintOverride: 'firefox',
     alpn: ['h2'], allowInsecure: true, securityLayer: 'tls', disableForFormats: ['plain'],
-    serverDescription: 'Fast lane', isHidden: true,
+    serverDescription: 'Fast lane', isHidden: true, obfuscationTemplateId: '11111111-1111-4111-8111-111111111111',
   };
 
   it('every field that reaches the client moves it', async () => {
