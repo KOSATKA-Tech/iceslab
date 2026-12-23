@@ -62,6 +62,23 @@ scrape_configs:
         labels: {probe: ru-reality-raw, host: novosibirsk, country: ru}
       - targets: ['exit5.kosatka.tech:2053']
         labels: {probe: ru-xhttp, host: novosibirsk, country: ru}
+      # Declarative relay routes (Riga/CZ entries → DE/NL/TR exits).
+      - targets: ['exit3.kosatka.tech:32063']
+        labels: {probe: relay-riga-de-reality, host: riga, country: lv, via: riga, exit: de}
+      - targets: ['exit3.kosatka.tech:32064']
+        labels: {probe: relay-riga-nl-reality, host: riga, country: lv, via: riga, exit: nl}
+      - targets: ['exit3.kosatka.tech:32065']
+        labels: {probe: relay-riga-de-tls, host: riga, country: lv, via: riga, exit: de}
+      - targets: ['exit3.kosatka.tech:32043']
+        labels: {probe: relay-riga-tr-reality, host: riga, country: lv, via: riga, exit: tr}
+      - targets: ['exit4.kosatka.tech:32163']
+        labels: {probe: relay-cz-de-reality, host: prague, country: cz, via: cz, exit: de}
+      - targets: ['exit4.kosatka.tech:32164']
+        labels: {probe: relay-cz-nl-reality, host: prague, country: cz, via: cz, exit: nl}
+      - targets: ['exit4.kosatka.tech:32165']
+        labels: {probe: relay-cz-de-tls, host: prague, country: cz, via: cz, exit: de}
+      - targets: ['exit4.kosatka.tech:32143']
+        labels: {probe: relay-cz-tr-reality, host: prague, country: cz, via: cz, exit: tr}
       - targets: ['127.0.0.1:2222']
         labels: {probe: bot-ssh, host: bot}
     relabel_configs:

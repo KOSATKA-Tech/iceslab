@@ -630,9 +630,13 @@ export function renderClashFrame(
         ? [
             ...(cdl
               ? [
-                  ...cdl.block.map((d) => `  - DOMAIN-SUFFIX,${stripPfx(d)},REJECT`),
-                  ...cdl.direct.map((d) => `  - DOMAIN-SUFFIX,${stripPfx(d)},DIRECT`),
-                  ...(target ? cdl.proxy.map((d) => `  - DOMAIN-SUFFIX,${stripPfx(d)},${target}`) : []),
+                  ...cdl.block.flatMap((d) =>
+                    d === 'bittorrent'
+                      ? ['  - DST-PORT,6881-6889,REJECT', '  - DOMAIN-KEYWORD,torrent,REJECT']
+                      : [`  - DOMAIN-SUFFIX,${stripPfx(d)},REJECT`],
+                  ),
+                  ...cdl.direct.filter((d) => d !== 'bittorrent').map((d) => `  - DOMAIN-SUFFIX,${stripPfx(d)},DIRECT`),
+                  ...(target ? cdl.proxy.filter((d) => d !== 'bittorrent').map((d) => `  - DOMAIN-SUFFIX,${stripPfx(d)},${target}`) : []),
                 ]
               : []),
             ...clashDeviceRuleLines(p.deviceRules, target ?? null),
