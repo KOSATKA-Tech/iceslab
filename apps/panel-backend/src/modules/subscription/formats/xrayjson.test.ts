@@ -884,7 +884,7 @@ describe('buildXrayJsonArray routing (T2)', () => {
 
 
 describe('INCY geosite compatibility', () => {
-  it('drops only the categories INCY geosite.dat lacks, keeping valid siblings and other rules', () => {
+  it('drops only the geodata codes INCY lacks, keeping valid siblings and other rules', () => {
     const cfg: Record<string, unknown> = {
       dns: {
         servers: [
@@ -921,8 +921,28 @@ describe('INCY geosite compatibility', () => {
     expect(rules).toHaveLength(4);
     expect(rules[0]!.domain).toEqual(['geosite:category-ads', 'geosite:torrent']);
     expect(rules[1]!.domain).toEqual(['geosite:category-ru']);
-    expect(rules[2]!.ip).toEqual(['geoip:private', 'geoip:ru']);
+    expect(rules[2]!.ip).toEqual(['geoip:private']);
     expect(rules[3]!.protocol).toEqual(['bittorrent']);
+  });
+
+  it('drops country geoip codes absent from INCY, keeps DIRECT/PRIVATE/WHITELIST', () => {
+    const cfg: Record<string, unknown> = {
+      routing: {
+        rules: [
+          { type: 'field', ip: ['geoip:ru', 'geoip:cn'], outboundTag: 'direct' },
+          { type: 'field', ip: ['geoip:private', 'geoip:direct', 'geoip:ru'], outboundTag: 'direct' },
+          { type: 'field', domain: ['geosite:cn', 'geosite:category-ru'], outboundTag: 'direct' },
+          { type: 'field', ip: ['geoip:whitelist', 'geoip:us'], outboundTag: 'direct' },
+        ],
+      },
+    };
+    makeXrayJsonIncyCompatible(cfg);
+    const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
+    expect(rules).toEqual([
+      { type: 'field', ip: ['geoip:private', 'geoip:direct'], outboundTag: 'direct' },
+      { type: 'field', domain: ['geosite:category-ru'], outboundTag: 'direct' },
+      { type: 'field', ip: ['geoip:whitelist'], outboundTag: 'direct' },
+    ]);
   });
 
   it('keeps a rule with another matcher when its domain list becomes empty', () => {

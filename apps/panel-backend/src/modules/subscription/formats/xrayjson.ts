@@ -697,11 +697,28 @@ export function buildXrayJsonArray(
  * tokens (keeping the still-valid members of each rule/DNS list), and drop
  * a rule whose only matcher was one of them so it cannot become match-all.
  */
-const INCY_MISSING_GEOSITE = new Set(['geosite:category-ads-all', 'geosite:category-gov-ru']);
+// INCY ships a trimmed geo bundle (geosite.dat: 24 categories, geoip.dat:
+// DIRECT, PRIVATE, WHITELIST). Xray refuses the whole config when a routing
+// rule or DNS server names a code missing from those files. Keep only the
+// codes the app actually has; everything else in the list stays untouched.
+const INCY_GEOSITE = new Set([
+  'apple', 'category-ads', 'category-geoblock-ru', 'category-ru', 'escapefromtarkov',
+  'epicgames', 'faceit', 'github', 'google-deepmind', 'google-play', 'microsoft',
+  'origin', 'pinterest', 'private', 'push', 'riot', 'steam', 'telegram', 'torrent',
+  'twitch', 'twitch-ads', 'whitelist', 'win-spy', 'youtube',
+]);
+const INCY_GEOIP = new Set(['direct', 'private', 'whitelist']);
+
+function isIncyMissingGeo(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const v = value.toLowerCase();
+  if (v.startsWith('geosite:')) return !INCY_GEOSITE.has(v.slice(8));
+  if (v.startsWith('geoip:')) return !INCY_GEOIP.has(v.slice(6));
+  return false;
+}
 
 export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): void {
-  const strip = (domains: unknown[]): unknown[] =>
-    domains.filter((d) => typeof d !== 'string' || !INCY_MISSING_GEOSITE.has(d.toLowerCase()));
+  const strip = (domains: unknown[]): unknown[] => domains.filter((d) => !isIncyMissingGeo(d));
 
   const routing = config.routing;
   if (routing && typeof routing === 'object' && !Array.isArray(routing)) {
@@ -714,20 +731,24 @@ export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): voi
           continue;
         }
         const rule = raw as Record<string, unknown>;
-        if (Array.isArray(rule.domain)) {
-          const filtered = strip(rule.domain);
-          if (filtered.length !== rule.domain.length) {
-            if (filtered.length > 0) {
-              rule.domain = filtered;
-            } else {
-              const otherMatchers = Object.keys(rule).filter(
-                (k) => !['type', 'domain', 'outboundTag', 'balancerTag'].includes(k),
-              );
-              if (otherMatchers.length === 0 && ['field', undefined].includes(rule.type as string | undefined)) {
-                continue;
-              }
-              delete rule.domain;
-            }
+        let emptied = false;
+        for (const field of ['domain', 'ip'] as const) {
+          if (!Array.isArray(rule[field])) continue;
+          const filtered = strip(rule[field]);
+          if (filtered.length === rule[field].length) continue;
+          if (filtered.length > 0) {
+            rule[field] = filtered;
+          } else {
+            delete rule[field];
+            emptied = true;
+          }
+        }
+        if (emptied) {
+          const otherMatchers = Object.keys(rule).filter(
+            (k) => !['type', 'outboundTag', 'balancerTag'].includes(k),
+          );
+          if (otherMatchers.length === 0 && ['field', undefined].includes(rule.type as string | undefined)) {
+            continue;
           }
         }
         kept.push(rule);

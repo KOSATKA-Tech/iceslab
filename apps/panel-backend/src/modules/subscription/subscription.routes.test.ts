@@ -401,6 +401,7 @@ describe('GET /sub/:token - multi-format (slice 21)', () => {
     // in the array (Auto or manual).
     expect(res.body).not.toContain('geosite:category-ads-all');
     expect(res.body).not.toContain('geosite:category-gov-ru');
+    expect(res.body).not.toContain('geoip:ru');
     const arr = JSON.parse(res.body) as Array<Record<string, unknown>>;
     expect(arr[0]!.remarks).toBe('🌐 Auto · Optimal ⚡');
     expect((arr[0]!.routing as { balancers?: unknown[] }).balancers).toHaveLength(1);
