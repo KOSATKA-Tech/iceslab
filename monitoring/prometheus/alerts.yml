@@ -123,3 +123,49 @@ groups:
           threshold: "85%"
           impact: "возможна остановка сервисов и логов"
           description: "Занято больше 85% корневого раздела на {{ $labels.host }} дольше 10 минут."
+  - name: kosatka-incident-triage
+    rules:
+      - alert: RelayHostDegraded
+        expr: count by(host) (probe_success{job="blackbox_tcp",probe=~"relay-.*"} == 0) >= 2
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: "Массовый отказ relay-маршрутов на {{ $labels.host }}: {{ $value }}"
+          problem: "не работает несколько входных relay-маршрутов"
+          current: "{{ $value }}"
+          threshold: "2"
+          impact: "часть или большинство профилей могут не подключаться"
+          description: "На {{ $labels.host }} одновременно не проходят проверки минимум двух relay-маршрутов дольше 3 минут."
+      - alert: VpnProfileMassFailure
+        expr: count(kosatka_vpn_probe_success == 0) >= 3
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Массовый отказ VPN-профилей: {{ $value }}"
+          problem: "не проходят проверки несколько VPN-профилей"
+          current: "{{ $value }}"
+          threshold: "3"
+          impact: "абоненты не могут подключиться через несколько профилей"
+          description: "Серверные сквозные пробы показывают отказ минимум трёх профилей дольше 5 минут."
+      - alert: VpnSpeedDegraded
+        expr: avg_over_time(kosatka_vpn_probe_speed_mbps[10m]) < 2 and count_over_time(kosatka_vpn_probe_speed_mbps[10m]) >= 3
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Деградация скорости {{ $labels.label }}: {{ printf \"%.2f\" $value }} Мбит/с"
+          problem: "низкая скорость на проверяемых профилях"
+          current: "{{ printf \"%.2f\" $value }} Мбит/с"
+          threshold: "2 Мбит/с"
+          impact: "медленная загрузка и обрывы у абонентов"
+          description: "Средняя скорость профиля {{ $labels.label }} ({{ $labels.profile }}) ниже 2 Мбит/с дольше 10 минут."
+      - alert: ClientRostelecomMassFailure
+        expr: count(kosatka_client_probe_success{source="rostel"} == 0) >= 3 and (time() - max(kosatka_client_probe_timestamp_seconds{source="rostel"})) < 1800
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Ростелеком: недоступны {{ $value }} VPN-профиля"
+          problem: "массовый отказ профилей из клиентской сети"
+          current: "{{ $value }}"
+          threshold: "3"
+          impact: "абоненты Ростелекома не могут подключиться"
+          description: "Клиентская проба с Rostelecom (en0) фиксирует отказ минимум трёх профилей дольше 5 минут."
