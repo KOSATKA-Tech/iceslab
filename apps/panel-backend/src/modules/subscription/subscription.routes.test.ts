@@ -391,11 +391,16 @@ describe('GET /sub/:token - multi-format (slice 21)', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: `/sub/${user.subscriptionToken}`,
+      url: `/sub/${user.subscriptionToken}?routing=ru-split`,
       headers: { 'user-agent': 'INCY/2.9.0/ios' },
     });
     expect(res.statusCode, res.body).toBe(200);
     expect(res.headers['content-type']).toContain('application/json');
+    // INCY's bundled geosite.dat lacks these two categories; Xray refuses to
+    // start a config naming one. They must not reach an INCY client anywhere
+    // in the array (Auto or manual).
+    expect(res.body).not.toContain('geosite:category-ads-all');
+    expect(res.body).not.toContain('geosite:category-gov-ru');
     const arr = JSON.parse(res.body) as Array<Record<string, unknown>>;
     expect(arr[0]!.remarks).toBe('🌐 Auto · Optimal ⚡');
     expect((arr[0]!.routing as { balancers?: unknown[] }).balancers).toHaveLength(1);

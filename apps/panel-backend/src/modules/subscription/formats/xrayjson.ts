@@ -687,3 +687,70 @@ export function buildXrayJsonArray(
   }
   return JSON.stringify(out, null, 2) + '\n';
 }
+
+/**
+ * INCY compatibility: its bundled geosite.dat carries 24 categories and has
+ * neither `category-ads-all` nor `category-gov-ru`. Xray refuses to start
+ * the whole config when a routing rule or DNS server names a missing code
+ * (`code ... not found in loaded geodata`), which made the Auto element and
+ * every manual config fail to start in the INCY app. Drop only those two
+ * tokens (keeping the still-valid members of each rule/DNS list), and drop
+ * a rule whose only matcher was one of them so it cannot become match-all.
+ */
+const INCY_MISSING_GEOSITE = new Set(['geosite:category-ads-all', 'geosite:category-gov-ru']);
+
+export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): void {
+  const strip = (domains: unknown[]): unknown[] =>
+    domains.filter((d) => typeof d !== 'string' || !INCY_MISSING_GEOSITE.has(d.toLowerCase()));
+
+  const routing = config.routing;
+  if (routing && typeof routing === 'object' && !Array.isArray(routing)) {
+    const routingObj = routing as Record<string, unknown>;
+    if (Array.isArray(routingObj.rules)) {
+      const kept: unknown[] = [];
+      for (const raw of routingObj.rules) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          kept.push(raw);
+          continue;
+        }
+        const rule = raw as Record<string, unknown>;
+        if (Array.isArray(rule.domain)) {
+          const filtered = strip(rule.domain);
+          if (filtered.length !== rule.domain.length) {
+            if (filtered.length > 0) {
+              rule.domain = filtered;
+            } else {
+              const otherMatchers = Object.keys(rule).filter(
+                (k) => !['type', 'domain', 'outboundTag', 'balancerTag'].includes(k),
+              );
+              if (otherMatchers.length === 0 && ['field', undefined].includes(rule.type as string | undefined)) {
+                continue;
+              }
+              delete rule.domain;
+            }
+          }
+        }
+        kept.push(rule);
+      }
+      routingObj.rules = kept;
+    }
+  }
+
+  const dns = config.dns;
+  if (dns && typeof dns === 'object' && !Array.isArray(dns)) {
+    const servers = (dns as Record<string, unknown>).servers;
+    if (Array.isArray(servers)) {
+      for (const raw of servers) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+        const srv = raw as Record<string, unknown>;
+        if (Array.isArray(srv.domains)) {
+          const filtered = strip(srv.domains);
+          if (filtered.length !== srv.domains.length) {
+            if (filtered.length > 0) srv.domains = filtered;
+            else delete srv.domains;
+          }
+        }
+      }
+    }
+  }
+}
