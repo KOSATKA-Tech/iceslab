@@ -1,24 +1,39 @@
 #!/usr/bin/env python3
-"""Alertmanager webhook -> Telegram admin chat with compact KOSATKA formatting."""
+"""Alertmanager -> Telegram Rich Messages bridge for KOSATKA Harbor Glass.
+
+Renders Alertmanager webhook payloads as Bot API 10.3 Rich HTML with embedded
+rounded buttons, separates critical / warning / recovery styling, merges
+related profile incidents, enriches profile alerts from Prometheus, suppresses
+recovery messages for incidents that were never delivered, and keeps a daily
+digest queue for informational events.
+"""
+from __future__ import annotations
+
 import hashlib
 import html
 import json
 import os
 import socket
+import threading
 import time
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
-TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 HOST, PORT = os.environ.get("LISTEN_ADDR", "127.0.0.1:9099").rsplit(":", 1)
-DEDUP_TTL = float(os.environ.get("DEDUP_TTL_SECONDS", "30"))
+DEDUP_TTL = float(os.environ.get("DEDUP_TTL_SECONDS", "60"))
+GRAFANA_URL = os.environ.get("GRAFANA_BASE_URL", "https://panel.kosatka.tech/api/monitoring/grafana").rstrip("/")
+PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "http://127.0.0.1:9090").rstrip("/")
+STATE_DIR = Path(os.environ.get("STATE_DIR", "/app/state"))
+STATE_FILE = STATE_DIR / "bridge_state.json"
+INFO_DIGEST_HOUR = int(os.environ.get("INFO_DIGEST_HOUR", "9"))
 
-# Novosibirsk has been UTC+7 with no DST since 2016. A fixed offset needs no
-# tzdata package in the alpine container and matches the operator's clock.
+# Novosibirsk is UTC+7 with no DST since 2016.
 TZ = timezone(timedelta(hours=7))
-TZ_NAME = "Новосибирск"
 
 HOST_LABELS = {
     "frankfurt": "🇩🇪 Frankfurt",
@@ -34,25 +49,144 @@ HOST_LABELS = {
     "sub": "🌐 Subscription",
 }
 
+SEVERITY_LABEL = {
+    "critical": "Критический инцидент",
+    "warning": "Предупреждение",
+    "info": "Информация",
+}
+
 ALERT_META = {
-    "NodeExporterDown": ("недоступен node_exporter", "потерян сбор метрик сервера", "1 минута"),
-    "VpnServiceDown": ("остановлен VPN-сервис", "возможна недоступность части профилей", "2 минуты"),
-    "VpnCoreProcessDown": ("остановлен процесс VPN-ядра", "возможна недоступность профилей", "2 минуты"),
-    "VpnEndpointProbeFailed": ("не проходит проверка точки входа", "клиенты не могут подключиться через этот маршрут", "3 минуты"),
-    "PanelHealthDown": ("недоступна панель управления", "администраторы не могут управлять подписками", "2 минуты"),
-    "BotContainerDown": ("остановлен контейнер Telegram-бота", "пользователи не получают ответы и подписки", "2 минуты"),
-    "HighCpuSteal": ("высокий CPU steal", "возможные задержки VPN", "10 минут"),
-    "HighCpuUsage": ("высокая загрузка CPU", "возможны задержки VPN", "10 минут"),
-    "HighLoadAverage": ("высокий load average", "возможна деградация VPN", "10 минут"),
-    "LowMemoryAvailable": ("мало свободной RAM", "возможны сбои сервисов VPN", "10 минут"),
-    "DiskAlmostFull": ("почти заполнен диск", "возможна остановка сервисов и логов", "10 минут"),
+    "NodeExporterDown": {
+        "problem": "недоступен сбор метрик узла",
+        "impact": "Prometheus не видит узел; остальные сигналы по нему подавлены до восстановления",
+        "scope": "host",
+        "dashboard": "kosatka-servers",
+    },
+    "VpnServiceDown": {
+        "problem": "остановлен VPN-сервис",
+        "impact": "часть или все подключения через узел могут не работать",
+        "scope": "host",
+        "dashboard": "kosatka-servers",
+    },
+    "VpnCoreProcessDown": {
+        "problem": "остановлено VPN-ядро",
+        "impact": "подключения через узел могут не работать",
+        "scope": "host",
+        "dashboard": "kosatka-servers",
+    },
+    "VpnEndpointProbeFailed": {
+        "problem": "не проходит проверка точки входа",
+        "impact": "клиенты не могут подключиться через этот вход или relay-маршрут",
+        "scope": "relay",
+        "dashboard": "kosatka-incident",
+        "panel": 7,
+    },
+    "PanelHealthDown": {
+        "problem": "недоступна панель управления",
+        "impact": "администраторы не могут управлять подписками и маршрутами",
+        "scope": "host",
+        "dashboard": "kosatka-overview",
+    },
+    "BotContainerDown": {
+        "problem": "остановлен контейнер Telegram-бота",
+        "impact": "пользователи не получают ответы, счета и подписки",
+        "scope": "host",
+        "dashboard": "kosatka-overview",
+    },
+    "RelayRouteHighLatency": {
+        "problem": "высокая задержка relay-маршрута",
+        "impact": "подключение через маршрут работает медленно",
+        "scope": "relay",
+        "dashboard": "kosatka-incident",
+        "panel": 7,
+    },
+    "HighCpuSteal": {
+        "problem": "высокий CPU steal гипервизором",
+        "impact": "задержки и просадка скорости VPN на узле",
+        "scope": "host",
+        "dashboard": "kosatka-servers",
+    },
+    "HighCpuUsage": {
+        "problem": "высокая загрузка CPU",
+        "impact": "возможны задержки VPN и сетевых сервисов",
+        "scope": "host",
+        "dashboard": "kosatka-servers",
+    },
+    "HighLoadAverage": {
+        "problem": "высокий load average",
+        "impact": "возможна деградация VPN и сетевых сервисов",
+        "scope": "host",
+        "dashboard": "kosatka-servers",
+    },
+    "LowMemoryAvailable": {
+        "problem": "мало свободной RAM",
+        "impact": "возможны сбои VPN-сервисов",
+        "scope": "host",
+        "dashboard": "kosatka-servers",
+    },
+    "DiskAlmostFull": {
+        "problem": "почти заполнен диск",
+        "impact": "возможна остановка сервисов и записи логов",
+        "scope": "host",
+        "dashboard": "kosatka-servers",
+    },
+    "RelayHostDegraded": {
+        "problem": "массовый отказ relay-маршрутов на входном узле",
+        "impact": "несколько маршрутов не работают; часть профилей может не подключаться",
+        "scope": "relay",
+        "dashboard": "kosatka-incident",
+        "panel": 7,
+    },
+    "VpnProfileUnavailable": {
+        "problem": "VPN-профиль не проходит сквозную проверку",
+        "impact": "подключение через профиль недоступно",
+        "scope": "profile",
+        "dashboard": "kosatka-incident",
+        "panel": 6,
+    },
+    "VpnProfileMassFailure": {
+        "problem": "массовый отказ VPN-профилей",
+        "impact": "абоненты не могут подключиться через несколько профилей",
+        "scope": "profile",
+        "dashboard": "kosatka-incident",
+        "panel": 6,
+    },
+    "VpnSpeedDegraded": {
+        "problem": "устойчивая деградация скорости VPN-профиля",
+        "impact": "медленная загрузка и обрывы у абонентов",
+        "scope": "profile",
+        "dashboard": "kosatka-incident",
+        "panel": 8,
+    },
+    "ClientRostelecomProfileDown": {
+        "problem": "профиль недоступен из клиентской сети Ростелекома",
+        "impact": "абоненты Ростелекома не могут подключиться через этот профиль",
+        "scope": "client",
+        "dashboard": "kosatka-incident",
+        "panel": 5,
+    },
+    "ClientRostelecomMassFailure": {
+        "problem": "массовый отказ профилей из клиентской сети Ростелекома",
+        "impact": "абоненты Ростелекома не могут подключиться через несколько профилей",
+        "scope": "client",
+        "dashboard": "kosatka-incident",
+        "panel": 5,
+    },
+    "VpnProbeStale": {
+        "problem": "серверные VPN-пробы не обновляются",
+        "impact": "мониторинг профилей ослеп и может не заметить новый отказ",
+        "scope": "probe",
+        "dashboard": "kosatka-incident",
+        "panel": 6,
+    },
+    "ClientProbeStale": {
+        "problem": "клиентская проба Ростелекома не обновляется",
+        "impact": "не видно фактическую доступность профилей с абонентского пути",
+        "scope": "probe",
+        "dashboard": "kosatka-incident",
+        "panel": 5,
+    },
 }
-SEVERITY_HEADER = {
-    "critical": ("🔴", "Критический инцидент"),
-    "warning": ("🟠", "Предупреждение"),
-    "info": ("🔵", "Информация"),
-}
-GRAFANA_URL = os.environ.get("GRAFANA_BASE_URL", "https://panel.kosatka.tech/api/monitoring/grafana").rstrip("/")
 
 _orig_getaddrinfo = socket.getaddrinfo
 
@@ -64,18 +198,18 @@ def _ipv4_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
 socket.getaddrinfo = _ipv4_getaddrinfo
 
 _seen: dict[str, float] = {}
+_state_lock = threading.Lock()
 
 
 def esc(value: object) -> str:
-    return html.escape(str(value or ""), quote=False)
+    return html.escape(str(value if value is not None else ""), quote=False)
 
 
 def parse_ts(value: str | None) -> datetime | None:
     if not value or value.startswith("0001-01-01"):
         return None
     try:
-        v = value.replace("Z", "+00:00")
-        dt = datetime.fromisoformat(v)
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except Exception:
         return None
@@ -96,192 +230,552 @@ def fmt_start(dt: datetime | None, now: datetime) -> str:
     return local.strftime("%d.%m %H:%M") + " НСК"
 
 
+def plural_ru(n: int, one: str, few: str, many: str) -> str:
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    if 2 <= n % 10 <= 4 and not (12 <= n % 100 <= 14):
+        return few
+    return many
+
+
 def fmt_duration_ru(seconds: float) -> str:
     seconds = max(0, int(round(seconds)))
     if seconds < 60:
-        return f"{seconds} секунд"
+        return f"{seconds} {plural_ru(seconds, 'секунда', 'секунды', 'секунд')}"
     minutes, sec = divmod(seconds, 60)
     if minutes < 60:
-        return f"{minutes} минут" if sec == 0 else f"{minutes} мин {sec:02d} сек"
+        if sec == 0:
+            return f"{minutes} {plural_ru(minutes, 'минута', 'минуты', 'минут')}"
+        return f"{minutes} мин {sec:02d} сек"
     hours, minutes = divmod(minutes, 60)
     if hours < 24:
+        if minutes == 0:
+            return f"{hours} {plural_ru(hours, 'час', 'часа', 'часов')}"
         return f"{hours} ч {minutes:02d} мин"
     days, hours = divmod(hours, 24)
-    return f"{days} д {hours:02d} ч"
+    if hours == 0:
+        return f"{days} {plural_ru(days, 'день', 'дня', 'дней')}"
+    return f"{days} {plural_ru(days, 'день', 'дня', 'дней')} {hours:02d} ч"
 
 
 def host_display(labels: dict) -> tuple[str, str]:
     raw = str(labels.get("host") or "").strip()
-    key = raw.lower()
-    label = HOST_LABELS.get(key)
-    if label:
-        return label, raw
-    probe = labels.get("probe")
-    instance = labels.get("instance")
-    fallback = raw or str(probe or instance or "—")
-    return fallback, raw
+    if raw.lower() in HOST_LABELS:
+        return HOST_LABELS[raw.lower()], raw
+    probe = labels.get("probe") or labels.get("instance") or labels.get("label") or "—"
+    return str(probe), raw
 
 
-def _human_problem(name: str, labels: dict, ann: dict) -> str:
+def _scope(name: str, labels: dict) -> str:
+    meta = ALERT_META.get(name) or {}
+    return str(labels.get("scope") or meta.get("scope") or "host")
+
+
+def _problem(name: str, labels: dict, ann: dict) -> str:
     if ann.get("problem"):
         return str(ann["problem"])
-    meta = ALERT_META.get(name)
-    if meta:
-        return meta[0]
-    service = labels.get("service")
-    process = labels.get("process")
-    if name == "VpnServiceDown" and service:
-        return f"остановлен VPN-сервис {service}"
-    if name == "VpnCoreProcessDown" and process:
-        return f"остановлен процесс {process}"
+    meta = ALERT_META.get(name) or {}
+    base = str(meta.get("problem") or ann.get("summary") or name)
+    if name == "VpnServiceDown" and labels.get("service"):
+        return f"{base} {labels['service']}"
+    if name == "VpnCoreProcessDown" and labels.get("process"):
+        return f"{base} {labels['process']}"
     if name == "VpnEndpointProbeFailed" and labels.get("probe"):
-        return f"не проходит проверка {labels['probe']}"
-    return str(ann.get("summary") or name)
+        return f"{base} {labels['probe']}"
+    if name in ("HighCpuSteal", "HighCpuUsage", "HighLoadAverage", "LowMemoryAvailable", "DiskAlmostFull"):
+        host = host_display(labels)[0]
+        return f"{base} · {host}"
+    if name in ("VpnProfileUnavailable", "ClientRostelecomProfileDown") and labels.get("label"):
+        return f"{base} · {labels['label']}"
+    return base
 
 
-def _current_value(ann: dict) -> str | None:
-    for key in ("current", "value", "current_value"):
-        if ann.get(key):
-            return str(ann[key])
-    return None
+def _impact(name: str, ann: dict) -> str:
+    return str(ann.get("impact") or (ALERT_META.get(name) or {}).get("impact") or "требуется проверка")
 
 
-def _threshold(ann: dict, name: str) -> str:
-    if ann.get("threshold"):
-        return str(ann["threshold"])
-    meta = ALERT_META.get(name)
-    return meta[2] if meta else ""
+def _dashboard_link(name: str, labels: dict) -> tuple[str, str]:
+    meta = ALERT_META.get(name) or {}
+    uid = meta.get("dashboard") or "kosatka-incident"
+    params: dict[str, str] = {"from": "now-6h", "to": "now"}
+    if uid == "kosatka-servers" and labels.get("host"):
+        params["var-host"] = str(labels["host"])
+    if meta.get("panel"):
+        params["viewPanel"] = str(meta["panel"])
+    return f"{GRAFANA_URL}/d/{uid}?{urllib.parse.urlencode(params)}"
 
 
-def _impact(ann: dict, name: str) -> str:
-    if ann.get("impact"):
-        return str(ann["impact"])
-    meta = ALERT_META.get(name)
-    return meta[1] if meta else "требуется проверка"
+def _grafana_buttons(name: str, labels: dict) -> list[tuple[str, str]]:
+    meta = ALERT_META.get(name) or {}
+    uid = meta.get("dashboard") or "kosatka-incident"
+    main = _dashboard_link(name, labels)
+    buttons = [("Открыть график", main)]
+    if meta.get("panel"):
+        buttons.append(("Дашборд инцидентов", f"{GRAFANA_URL}/d/{uid}?from=now-6h&to=now"))
+    return buttons
 
 
-def _pick_severity(alerts: list[dict]) -> str:
-    severity = "warning"
+def prom_query(expr: str) -> list[tuple[dict, float]]:
+    try:
+        url = f"{PROMETHEUS_URL}/api/v1/query?{urllib.parse.urlencode({'query': expr})}"
+        with urllib.request.urlopen(url, timeout=4) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        out: list[tuple[dict, float]] = []
+        for row in (data.get("data") or {}).get("result") or []:
+            try:
+                out.append((row.get("metric") or {}, float(row["value"][1])))
+            except Exception:
+                continue
+        return out
+    except Exception as exc:
+        print(f"prometheus query failed: {exc}", flush=True)
+        return []
+
+
+def _profile_display(metric: dict) -> str:
+    label = str(metric.get("label") or metric.get("profile") or "—").strip()
+    # Strip leading flag emoji + space for a compact table cell if needed.
+    return label
+
+
+def _enrich_affected(name: str, alerts: list[dict]) -> tuple[list[dict], str]:
+    """Return affected rows and a source/probe note.
+
+    Rows: {"target", "current", "threshold"} strings (escaped later).
+    """
+    rows: list[dict] = []
+    note = ""
+    if name == "VpnSpeedDegraded":
+        speeds = {str(m.get("label") or m.get("profile")): v for m, v in prom_query("avg_over_time(kosatka_vpn_probe_speed_mbps[40m])")}
+        baselines = {str(m.get("label") or m.get("profile")): v for m, v in prom_query("max by(label) (kosatka_vpn_probe_speed_baseline_mbps)")}
+        for a in alerts:
+            labels = a.get("labels") or {}
+            label = str(labels.get("label") or labels.get("profile") or "—")
+            cur = speeds.get(label)
+            base = baselines.get(label)
+            threshold_txt = f"{base * 0.4:.2f} Мбит/с (40% от {base:.2f})" if base else "40% от baseline"
+            rows.append({
+                "target": label,
+                "current": f"{cur:.2f} Мбит/с" if cur is not None else "—",
+                "threshold": threshold_txt,
+            })
+        note = "Проверка: серверные пробы с Bot. Это источник пробы, а не затронутый сервер."
+        return rows, note
+
+    if name in ("VpnProfileMassFailure", "VpnProfileUnavailable"):
+        if name == "VpnProfileMassFailure":
+            failed = prom_query("kosatka_vpn_probe_success == 0")
+            if failed:
+                for metric, _ in sorted(failed, key=lambda x: _profile_display(x[0])):
+                    rows.append({"target": _profile_display(metric), "current": "не отвечает", "threshold": "проверка = 1"})
+            else:
+                for a in alerts:
+                    for label in str((a.get("annotations") or {}).get("affected") or "").split(","):
+                        if label.strip():
+                            rows.append({"target": label.strip(), "current": "не отвечает", "threshold": "проверка = 1"})
+            if not rows:
+                rows.append({"target": "несколько профилей", "current": "отказ", "threshold": "3 профиля"})
+        else:
+            for a in alerts:
+                labels = a.get("labels") or {}
+                label = str(labels.get("label") or labels.get("profile") or "—")
+                rows.append({"target": label, "current": "не отвечает", "threshold": "проверка = 1"})
+        note = "Проверка: серверные пробы с Bot. Это источник пробы, а не затронутый сервер."
+        return rows, note
+
+    if name in ("ClientRostelecomProfileDown", "ClientRostelecomMassFailure"):
+        failed = prom_query('kosatka_client_probe_success{source="rostel"} == 0')
+        if failed:
+            for metric, _ in sorted(failed, key=lambda x: _profile_display(x[0])):
+                rows.append({"target": _profile_display(metric), "current": "не отвечает", "threshold": "проверка = 1"})
+        if not rows:
+            for a in alerts:
+                labels = a.get("labels") or {}
+                if name == "ClientRostelecomProfileDown":
+                    rows.append({"target": _profile_display(labels), "current": "не отвечает", "threshold": "проверка = 1"})
+            if not rows:
+                rows.append({"target": "несколько профилей", "current": "отказ из Ростелекома", "threshold": "3 профиля"})
+        note = "Проверка: клиентская проба Ростелекома (Mac, en0). Это источник пробы, а не затронутый сервер."
+        return rows, note
+
+    # Host / relay alerts: each alert is an affected target on its own host.
     for a in alerts:
-        s = str((a.get("labels") or {}).get("severity") or "warning").lower()
-        if s == "critical":
-            return "critical"
-        if s == "info" and severity == "warning":
-            severity = "info"
-    return severity
+        labels = a.get("labels") or {}
+        ann = a.get("annotations") or {}
+        scope = _scope(name, labels)
+        if scope == "host":
+            target = host_display(labels)[0]
+        elif scope == "relay" and labels.get("probe"):
+            target = f"{host_display(labels)[0]} · {labels['probe']}"
+        else:
+            target = host_display(labels)[0]
+        current = str(ann.get("current") or "—")
+        threshold = str(ann.get("threshold") or "—")
+        rows.append({"target": target, "current": current, "threshold": threshold})
+    return rows, note
 
 
-def render_firing_alert(alert: dict, now: datetime) -> str:
-    labels = alert.get("labels") or {}
-    ann = alert.get("annotations") or {}
-    name = str(labels.get("alertname") or "KOSATKA alert")
-    host_label, _ = host_display(labels)
-    starts = parse_ts(alert.get("startsAt"))
-    problem = _human_problem(name, labels, ann)
-    current = _current_value(ann)
-    threshold = _threshold(ann, name)
-    impact = _impact(ann, name)
-    lines = [
-        f"{host_label.split(' ', 1)[0]} <b>Сервер:</b> {esc(host_label.split(' ', 1)[1] if ' ' in host_label else host_label)}",
-        f"<b>Проблема:</b> {esc(problem)}",
-    ]
-    if current:
-        lines.append(f"<b>Текущее значение:</b> {esc(current)}")
-    if threshold:
-        lines.append(f"<b>Порог:</b> {esc(threshold)}")
-    if starts:
-        lines.append(f"<b>Продолжительность:</b> {esc(fmt_duration_ru((now - starts).total_seconds()))}")
-    lines.append(f"<b>Влияние:</b> {esc(impact)}")
-    if starts:
-        lines.append("")
-        lines.append(f"<b>Начало:</b> {esc(fmt_start(starts, now))}")
-    return "\n".join(lines)
+def _strip_emoji(text: str) -> str:
+    # Keep text ASCII/Russian; emoji flags in profile names are fine in Rich.
+    return text.strip()
 
 
-def render_resolved_alert(alert: dict, now: datetime) -> str:
-    labels = alert.get("labels") or {}
-    ann = alert.get("annotations") or {}
-    name = str(labels.get("alertname") or "KOSATKA alert")
-    host_label, _ = host_display(labels)
-    starts = parse_ts(alert.get("startsAt"))
-    ends = parse_ts(alert.get("endsAt")) or now
-    problem = _human_problem(name, labels, ann)
-    duration = fmt_duration_ru((ends - starts).total_seconds()) if starts else "—"
-    parts = host_label.split(" ", 1)
-    flag = parts[0]
-    host_name = parts[1] if len(parts) > 1 else host_label
-    lines = [
-        f"{flag} <b>Сервер:</b> {esc(host_name)}",
-        f"<b>Инцидент:</b> {esc(problem)}",
-        f"<b>Продолжительность:</b> {esc(duration)}",
-        "<b>Текущее состояние:</b> норма",
-    ]
-    return "\n".join(lines)
+def _impact_for_alerts(name: str, alerts: list[dict]) -> str:
+    for a in alerts:
+        impact = _impact(name, a.get("annotations") or {})
+        if impact:
+            return impact
+    return "требуется проверка"
 
 
-def build_messages(payload: dict) -> list[str]:
+def _common_start(alerts: list[dict]) -> datetime | None:
+    starts = [parse_ts(a.get("startsAt")) for a in alerts]
+    starts = [s for s in starts if s]
+    return min(starts) if starts else None
+
+
+def _fingerprints(alerts: list[dict]) -> list[str]:
+    return sorted(str(a.get("fingerprint") or hashlib.sha256(json.dumps(a.get("labels") or {}, sort_keys=True).encode()).hexdigest()[:16]) for a in alerts)
+
+
+def _render_card(
+    *,
+    status: str,
+    name: str,
+    alerts: list[dict],
+    now: datetime,
+    stored: dict | None = None,
+) -> tuple[str, list[tuple[str, str]], str]:
+    labels = (alerts[0].get("labels") or {}) if alerts else {}
+    ann = (alerts[0].get("annotations") or {}) if alerts else {}
+    severity = str(labels.get("severity") or "warning").lower()
+    if status == "resolved":
+        heading = "Восстановлено"
+        problem = (stored or {}).get("problem") or _problem(name, labels, ann)
+        impact = (stored or {}).get("impact") or _impact_for_alerts(name, alerts)
+        rows = (stored or {}).get("rows") or _enrich_affected(name, alerts)[0]
+        note = (stored or {}).get("note") or ""
+        starts = parse_ts((stored or {}).get("startsAt")) or _common_start(alerts)
+        ends = parse_ts((alerts[0] or {}).get("endsAt")) or now
+        duration = fmt_duration_ru((ends - starts).total_seconds()) if starts else "—"
+        rows = [{"target": r.get("target", "—"), "current": "норма", "threshold": r.get("threshold", "—")} for r in rows]
+    else:
+        heading = SEVERITY_LABEL.get(severity, SEVERITY_LABEL["warning"])
+        problem = (stored or {}).get("problem") or _problem(name, labels, ann)
+        impact = (stored or {}).get("impact") or _impact_for_alerts(name, alerts)
+        rows, note = _enrich_affected(name, alerts)
+        starts = _common_start(alerts)
+        duration = fmt_duration_ru((now - starts).total_seconds()) if starts else "—"
+
+    blocks: list[str] = [f"<p><b>{esc(heading)}</b></p>", f"<p><b>{esc(problem)}</b></p>"]
+    blocks.append(
+        "<table bordered compact>"
+        f'<tr><td>Длительность</td><td align="right"><b>{esc(duration)}</b></td></tr>'
+        f'<tr><td>Начало</td><td align="right"><b>{esc(fmt_start(starts, now))}</b></td></tr>'
+        "</table>"
+    )
+    if rows:
+        body = "".join(
+            f'<tr><td>{esc(r.get("target", "—"))}</td><td align="right">{esc(r.get("current", "—"))}</td><td align="right">{esc(r.get("threshold", "—"))}</td></tr>'
+            for r in rows[:15]
+        )
+        if len(rows) > 15:
+            body += f'<tr><td colspan="3">… ещё {len(rows) - 15}</td></tr>'
+        blocks.append(
+            '<table bordered striped compact>'
+            '<tr><th>Затронуто</th><th align="right">Сейчас</th><th align="right">Порог</th></tr>'
+            + body
+            + "</table>"
+        )
+    blocks.append(f"<p><b>Влияние:</b> {esc(impact)}</p>")
+    if status == "resolved":
+        blocks.append("<p><b>Текущее состояние:</b> норма</p>")
+    if note:
+        blocks.append(f"<p><i>{esc(note)}</i></p>")
+
+    buttons = _grafana_buttons(name, labels)
+    btn_html = "<tg-button-row>" + "".join(
+        f'<tg-button type="url" url="{html.escape(url, quote=True)}">{esc(label)}</tg-button>' for label, url in buttons
+    ) + "</tg-button-row>"
+    blocks.append(btn_html)
+    blocks.append("<footer>KOSATKA VPN</footer>")
+    rich = "".join(blocks)
+    plain_lines = [heading, problem, f"Длительность: {duration}", f"Начало: {fmt_start(starts, now)}"]
+    for r in rows[:15]:
+        plain_lines.append(f"{r.get('target', '—')}: {r.get('current', '—')} (порог {r.get('threshold', '—')})")
+    plain_lines.append(f"Влияние: {impact}")
+    if status == "resolved":
+        plain_lines.append("Текущее состояние: норма")
+    if note:
+        plain_lines.append(note)
+    plain_lines.append("KOSATKA VPN")
+    return rich, buttons, "\n".join(plain_lines)
+
+
+def _group_key(payload: dict) -> str:
+    if payload.get("groupKey"):
+        return str(payload["groupKey"])
+    gl = payload.get("groupLabels") or {}
+    return "|".join(f"{k}={gl[k]}" for k in sorted(gl)) or "default"
+
+
+def _load_state() -> dict:
+    try:
+        if STATE_FILE.exists():
+            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"state load failed: {exc}", flush=True)
+    return {"delivered": {}, "seen": {}, "info_queue": [], "digest_date": ""}
+
+
+def _save_state(state: dict) -> None:
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(STATE_FILE)
+    except Exception as exc:
+        print(f"state save failed: {exc}", flush=True)
+
+
+def _ensure_state() -> dict:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    return _load_state()
+
+
+def split_name_alerts(alerts: list[dict]) -> list[tuple[str, list[dict]]]:
+    groups: dict[str, list[dict]] = {}
+    for a in alerts:
+        name = str((a.get("labels") or {}).get("alertname") or "KOSATKA alert")
+        groups.setdefault(name, []).append(a)
+    return list(groups.items())
+
+
+def build_rich_messages(payload: dict, now: datetime | None = None) -> list[dict]:
+    """Return cards: {html, buttons, text, key, status, name, severity}."""
     status = str(payload.get("status") or "firing").lower()
     alerts = payload.get("alerts") or []
     if not alerts:
         return []
-    now = datetime.now(timezone.utc)
-    if status == "resolved":
-        title = "🟢 <b>KOSATKA · Восстановлено</b>"
-        blocks = [render_resolved_alert(a, now) for a in alerts]
-    else:
-        severity = _pick_severity(alerts)
-        icon, header_text = SEVERITY_HEADER.get(severity, SEVERITY_HEADER["warning"])
-        title = f"{icon} <b>KOSATKA · {esc(header_text)}</b>"
-        blocks = [render_firing_alert(a, now) for a in alerts]
-    messages: list[str] = []
-    current = title
-    for block in blocks:
-        candidate = current + "\n\n" + block
-        if len(candidate) > 3900 and current != title:
-            messages.append(current)
-            current = title + "\n\n" + block
-        else:
-            current = candidate
-    messages.append(current[:4096])
-    return messages
+    now = now or datetime.now(timezone.utc)
+    cards: list[dict] = []
+    for name, group in split_name_alerts(alerts):
+        sev = max((str((a.get("labels") or {}).get("severity") or "warning").lower() for a in group), key=lambda s: {"critical": 3, "warning": 2, "info": 1}.get(s, 0))
+        rich, buttons, text = _render_card(status=status, name=name, alerts=group, now=now)
+        cards.append({
+            "html": rich,
+            "buttons": buttons,
+            "text": text,
+            "name": name,
+            "status": status,
+            "severity": sev,
+            "alerts": group,
+        })
+    return cards
 
 
-def grafana_markup() -> dict:
-    return {"inline_keyboard": [[{"text": "📊 Открыть Grafana", "url": f"{GRAFANA_URL}/d/kosatka-overview"}] ]}
+def build_messages(payload: dict) -> list[str]:
+    """Backward-compatible helper used by older tests/tools."""
+    return [c["html"] for c in build_rich_messages(payload)]
+
+
+def send_rich(html_body: str, buttons: list[tuple[str, str]], fallback_text: str, silent: bool = False) -> bool:
+    url = f"https://api.telegram.org/bot{TOKEN}/sendRichMessage"
+    body = json.dumps({
+        "chat_id": CHAT_ID,
+        "rich_message": {"html": html_body[:32768]},
+        "disable_notification": bool(silent),
+    }).encode()
+    try:
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            print("telegram rich send ok:", raw[:120], flush=True)
+            return True
+    except Exception as exc:
+        print(f"telegram rich send failed: {exc}", flush=True)
+    # Emergency classic fallback (also used when the bridge runs against an
+    # older Bot API endpoint).
+    markup = {"inline_keyboard": [[{"text": label, "url": url} for label, url in buttons]]} if buttons else None
+    payload = {
+        "chat_id": CHAT_ID,
+        "text": fallback_text[:4096],
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+        "disable_notification": bool(silent),
+    }
+    if markup:
+        payload["reply_markup"] = markup
+    try:
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            print("telegram fallback send ok:", raw[:120], flush=True)
+        return True
+    except Exception as exc:
+        print(f"telegram fallback send failed: {exc}", flush=True)
+        return False
 
 
 def send(text: str) -> None:
-    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-    body = json.dumps({
-        "chat_id": CHAT_ID,
-        "text": text[:4096],
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True,
-        "reply_markup": grafana_markup(),
-    }).encode()
-    for attempt in range(4):
-        try:
-            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                raw = resp.read().decode("utf-8", "replace")
-                print("telegram send ok:", raw[:120], flush=True)
-            return
-        except Exception as e:
-            print(f"telegram send attempt {attempt + 1} failed: {e}", flush=True)
-            time.sleep(2 * (attempt + 1))
+    """Compatibility wrapper for plain-text callers."""
+    send_rich(f"<p>{esc(text)}</p><footer>KOSATKA VPN</footer>", [], text)
 
 
 def dedup_key(payload: dict) -> str:
     alerts = payload.get("alerts") or []
-    parts = []
-    for a in alerts:
-        parts.append(str(a.get("fingerprint") or (
-            ((a.get("labels") or {}).get("alertname", "")) + "|" +
-            ((a.get("labels") or {}).get("host", "")) + "|" +
-            str(a.get("startsAt", ""))
-        )))
-    raw = f"{payload.get('status', 'firing')}|{','.join(sorted(parts))}"
+    parts = [f"{a.get('fingerprint', '')}:{a.get('status', '')}:{a.get('endsAt', '')}" for a in alerts]
+    raw = f"{payload.get('status', 'firing')}|{_group_key(payload)}|{','.join(sorted(parts))}"
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def render_info_digest(events: list[dict], now: datetime | None = None) -> str:
+    now = now or datetime.now(timezone.utc)
+    lines = [f"<p><b>Информационная сводка</b></p>", f"<p><i>{esc(fmt_time(now))} НСК</i></p>"]
+    items = []
+    for ev in events[-40:]:
+        items.append(f"<li>{esc(ev.get('text') or ev.get('problem') or ev.get('alertname') or 'событие')}</li>")
+    if items:
+        lines.append("<ul>" + "".join(items) + "</ul>")
+    else:
+        lines.append("<p>Событий нет.</p>")
+    lines.append("<footer>KOSATKA VPN</footer>")
+    return "".join(lines)
+
+
+def flush_info_digest(force: bool = False, now: datetime | None = None) -> bool:
+    """Send queued info events once per day at INFO_DIGEST_HOUR (Novosibirsk)."""
+    now = now or datetime.now(timezone.utc)
+    local = now.astimezone(TZ)
+    today = local.strftime("%Y-%m-%d")
+    with _state_lock:
+        state = _ensure_state()
+        queue = state.get("info_queue") or []
+        if not queue:
+            return False
+        if not force and (local.hour < INFO_DIGEST_HOUR or state.get("digest_date") == today):
+            return False
+        html_body = render_info_digest(queue, now)
+        ok = send_rich(html_body, [], "Информационная сводка KOSATKA VPN", silent=True)
+        if ok:
+            state["info_queue"] = []
+            state["digest_date"] = today
+            _save_state(state)
+        return ok
+
+
+def process_payload(payload: dict, now: datetime | None = None) -> list[dict]:
+    """Process one Alertmanager webhook payload; returns sent card metadata."""
+    now = now or datetime.now(timezone.utc)
+    status = str(payload.get("status") or "firing").lower()
+    alerts = payload.get("alerts") or []
+    if not alerts:
+        return []
+    key = dedup_key(payload)
+    mono = time.monotonic()
+    if status != "resolved":
+        last = _seen.get(key)
+        if last is not None and mono - last < DEDUP_TTL:
+            return []
+    _seen[key] = mono
+    if len(_seen) > 2000:
+        cutoff = mono - max(DEDUP_TTL, 300)
+        for k, ts in list(_seen.items()):
+            if ts < cutoff:
+                _seen.pop(k, None)
+
+    cards = build_rich_messages(payload, now)
+    sent: list[dict] = []
+    gkey = _group_key(payload)
+    with _state_lock:
+        state = _ensure_state()
+        delivered = state.setdefault("delivered", {})
+        seen = state.setdefault("seen", {})
+        info_queue = state.setdefault("info_queue", [])
+        if status == "resolved":
+            stored = delivered.get(gkey)
+            if stored is None:
+                # Fallback lookup by fingerprint for bridges/tests without groupKey.
+                fps = _fingerprints(alerts)
+                for rec_key, rec in list(delivered.items()):
+                    if rec.get("fingerprints") and set(rec["fingerprints"]) & set(fps):
+                        stored = rec
+                        gkey = rec_key
+                        break
+            if stored is None:
+                print("resolved suppressed: firing was not delivered", flush=True)
+                _save_state(state)
+                return []
+            for card in cards:
+                rich, buttons, text = _render_card(
+                    status="resolved",
+                    name=card["name"],
+                    alerts=card["alerts"],
+                    now=now,
+                    stored=stored,
+                )
+                card["html"], card["buttons"], card["text"] = rich, buttons, text
+                if send_rich(rich, buttons, text):
+                    sent.append(card)
+            delivered.pop(gkey, None)
+            _save_state(state)
+            return sent
+
+        # Dedupe repeats of the same firing payload seen in persisted state
+        # (Alertmanager retries after a bridge restart).
+        state_key = hashlib.sha256(f"{gkey}|{','.join(_fingerprints(alerts))}".encode()).hexdigest()
+        last_sent = seen.get(state_key)
+        if last_sent and now.timestamp() - float(last_sent) < DEDUP_TTL:
+            _save_state(state)
+            return []
+
+        for card in cards:
+            sev = card["severity"]
+            if sev == "info":
+                for a in card["alerts"]:
+                    ann = a.get("annotations") or {}
+                    text = str(ann.get("problem") or ann.get("summary") or card["name"])
+                    info_queue.append({"alertname": card["name"], "text": text, "at": now.isoformat()})
+                continue
+            if send_rich(card["html"], card["buttons"], card["text"]):
+                sent.append(card)
+                rows, note = _enrich_affected(card["name"], card["alerts"])
+                labels = (card["alerts"][0].get("labels") or {}) if card["alerts"] else {}
+                ann = (card["alerts"][0].get("annotations") or {}) if card["alerts"] else {}
+                starts = _common_start(card["alerts"])
+                delivered[gkey] = {
+                    "alertname": card["name"],
+                    "problem": _problem(card["name"], labels, ann),
+                    "impact": _impact_for_alerts(card["name"], card["alerts"]),
+                    "rows": rows,
+                    "note": note,
+                    "startsAt": starts.isoformat() if starts else None,
+                    "fingerprints": _fingerprints(card["alerts"]),
+                    "severity": sev,
+                    "delivered_at": now.timestamp(),
+                }
+                seen[state_key] = now.timestamp()
+        # prune old delivery/seen state (>7 days)
+        cutoff = now.timestamp() - 7 * 86400
+        delivered = {k: v for k, v in delivered.items() if float(v.get("delivered_at", 0)) >= cutoff}
+        state["delivered"] = delivered
+        state["seen"] = {k: v for k, v in seen.items() if float(v) >= cutoff}
+        _save_state(state)
+    return sent
+
+
+def _digest_loop() -> None:
+    while True:
+        try:
+            flush_info_digest()
+        except Exception as exc:
+            print(f"digest loop error: {exc}", flush=True)
+        time.sleep(60)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -292,30 +786,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(n) or b"{}")
-            key = dedup_key(payload)
-            now = time.monotonic()
-            with_key = _seen.get(key)
-            if with_key is not None and now - with_key < DEDUP_TTL:
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(b"ok")
-                return
-            _seen[key] = now
-            if len(_seen) > 1000:
-                cutoff = now - max(DEDUP_TTL, 300)
-                for k, ts in list(_seen.items()):
-                    if ts < cutoff:
-                        _seen.pop(k, None)
-            for msg in build_messages(payload):
-                send(msg)
+            process_payload(payload)
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok")
-        except Exception as e:
-            print("bad alert:", e, flush=True)
+        except Exception as exc:
+            print(f"bad alert: {exc}", flush=True)
             self.send_response(400)
             self.end_headers()
 
 
-if __name__ == "__main__":
+def main() -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    threading.Thread(target=_digest_loop, daemon=True).start()
     HTTPServer((HOST, int(PORT)), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
