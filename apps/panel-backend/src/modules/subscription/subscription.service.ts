@@ -1375,7 +1375,14 @@ export async function generateSubscription(
         // A 3.1 endpoint is told apart by name: a node serving both
         // generations has two AmneziaWG tunnels, and the page and `?node=`
         // pick a tunnel by this name. It also tells a user which app it needs.
-        nodeName: is3 ? `${nodeName} · 3.1` : nodeName,
+        // Neutral public names: a host remark that already spells the 3.1
+        // suffix ("Frankfurt · AWG 3.1", "Frankfurt · AWG 3.1 R") is kept as
+        // written; older remarks without it keep the historical " · 3.1".
+        nodeName: is3
+          ? /3\.1(?:\s+R)?$/.test(nodeName)
+            ? nodeName
+            : `${nodeName} · 3.1`
+          : nodeName,
         host,
         port,
         ...hostMeta,
