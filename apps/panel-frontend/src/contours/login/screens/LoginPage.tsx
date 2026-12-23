@@ -10,6 +10,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { useForm } from '@mantine/form';
+import { useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
@@ -64,6 +65,8 @@ export function LoginPage() {
   const navigate = useNavigate();
   const setSession = useAuth((s) => s.setSession);
   const brandName = useBrandName();
+  const narrow = useMediaQuery('(max-width: 1180px)');
+  const small = useMediaQuery('(max-width: 720px)');
   const { t } = useTranslation();
   const qc = useQueryClient();
 
@@ -220,15 +223,17 @@ export function LoginPage() {
       {/* Top bar */}
       <Box
         style={{
-          height: 76,
+          minHeight: small ? 60 : 76,
           flexShrink: 0,
           borderBottom: `1px solid ${HAIRLINE}`,
           display: 'flex',
           alignItems: 'center',
-          padding: '0 40px',
+          flexWrap: small ? 'wrap' : 'nowrap',
+          gap: small ? 10 : 0,
+          padding: small ? '12px 16px' : '0 40px',
         }}
       >
-        <Box style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, minWidth: 0 }}>
+        <Box style={{ display: 'flex', alignItems: 'center', gap: 11, flex: small ? '1 1 auto' : 1, minWidth: 0 }}>
           <Box
             style={{
               width: 22,
@@ -243,8 +248,8 @@ export function LoginPage() {
             {brandName.toLowerCase()}
           </Text>
         </Box>
-        <Box style={{ display: 'flex', alignItems: 'center', gap: 18, flexShrink: 0 }}>
-          <Text style={MONO_LABEL}>
+        <Box style={{ display: 'flex', alignItems: 'center', gap: small ? 12 : 18, flexShrink: 0, flexWrap: 'wrap' }}>
+          <Text style={{ ...MONO_LABEL, display: small ? 'none' : undefined }}>
             {t('loginPage.topbarVersion', { version: __APP_VERSION__ })}
           </Text>
           <Box style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
@@ -261,17 +266,19 @@ export function LoginPage() {
           flex: 1,
           minHeight: 0,
           display: 'flex',
-          alignItems: 'flex-start',
-          gap: 80,
-          paddingTop: 120,
-          paddingBottom: 80,
-          // 360px at the artboard's 1920; narrower screens give the padding
-          // back to the hero rather than squeezing the form lane.
-          paddingInline: 'clamp(40px, 18.75vw, 360px)',
+          flexDirection: narrow ? 'column' : 'row',
+          alignItems: narrow ? 'stretch' : 'flex-start',
+          gap: narrow ? (small ? 32 : 48) : 'clamp(32px, 4vw, 80px)',
+          paddingTop: narrow ? (small ? 40 : 72) : 100,
+          paddingBottom: narrow ? 56 : 80,
+          // Side padding keeps the hero and the 510px form lane inside the
+          // viewport at every width; the old 18.75vw carved the hero down to
+          // a few pixels and let the fixed 96px title run under the card.
+          paddingInline: narrow ? (small ? 16 : 'clamp(24px, 6vw, 72px)') : 'clamp(40px, 6vw, 96px)',
         }}
       >
         {/* Left: hero */}
-        <Box style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
+        <Box style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, maxWidth: narrow ? '100%' : undefined }}>
           <Box style={{ display: 'flex', alignItems: 'center', gap: 9, paddingBottom: 32 }}>
             <Dot />
             <Text style={MONO_LABEL}>{t('loginPage.signInBadge')}</Text>
@@ -279,24 +286,26 @@ export function LoginPage() {
           <Text
             style={{
               fontFamily: DISPLAY,
-              fontSize: 96,
+              fontSize: small ? 44 : narrow ? 64 : 'clamp(64px, 6vw, 96px)',
               fontWeight: 500,
               letterSpacing: '-0.03em',
-              lineHeight: '96px',
+              lineHeight: small ? '46px' : narrow ? '66px' : 1,
               color: SNOW,
+              overflowWrap: 'anywhere',
             }}
           >
             {t('loginPage.heroLine1')}
           </Text>
-          <Box style={{ paddingBottom: 32 }}>
+          <Box style={{ paddingBottom: narrow ? 24 : 32 }}>
             <Text
               style={{
                 fontFamily: DISPLAY,
-                fontSize: 96,
+                fontSize: small ? 44 : narrow ? 64 : 'clamp(64px, 6vw, 96px)',
                 fontWeight: 500,
                 letterSpacing: '-0.03em',
-                lineHeight: '96px',
+                lineHeight: small ? '46px' : narrow ? '66px' : 1,
                 color: SNOW,
+                overflowWrap: 'anywhere',
               }}
             >
               {t('loginPage.heroLine2')}
@@ -311,7 +320,8 @@ export function LoginPage() {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 32,
+              flexWrap: 'wrap',
+              gap: small ? 14 : 32,
               paddingTop: 24,
               borderTop: `1px solid ${HAIRLINE}`,
               maxWidth: 520,
@@ -328,13 +338,23 @@ export function LoginPage() {
 
         {/* Right: form. The card holds the credentials, anything the operator
             has to be told sits under it as its own note. */}
-        <Box style={{ display: 'flex', flexDirection: 'column', gap: 16, width: 510, flexShrink: 0 }}>
+        <Box
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 16,
+            width: narrow ? '100%' : 510,
+            maxWidth: 510,
+            flexShrink: narrow ? 1 : 0,
+            alignSelf: narrow ? 'flex-start' : 'stretch',
+          }}
+        >
           <Box
             style={{
               backgroundColor: CARD,
               border: `1px solid ${HAIRLINE}`,
               borderRadius: 14,
-              padding: '32px 32px 28px',
+              padding: small ? '24px 20px 22px' : '32px 32px 28px',
             }}
           >
             <Text style={{ ...MONO_LABEL, paddingBottom: 8 }}>{t('loginPage.credentialsLabel')}</Text>
@@ -471,12 +491,13 @@ export function LoginPage() {
 
       <Box
         style={{
-          height: 56,
+          minHeight: 56,
           flexShrink: 0,
           display: 'flex',
           alignItems: 'center',
-          gap: 18,
-          padding: '0 40px',
+          flexWrap: 'wrap',
+          gap: small ? 10 : 18,
+          padding: small ? '12px 16px' : '0 40px',
           borderTop: `1px solid ${HAIRLINE}`,
         }}
       >

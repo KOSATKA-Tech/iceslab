@@ -98,6 +98,31 @@ describe('buildSubscriptionPage', () => {
     expect(html).toContain('format=wgconf&amp;node=awg-de');
   });
 
+  it('stacks the AmneziaWG heading and server selector on phones and truncates long names', () => {
+    // The bug: the long node selector kept its flex-shrink:0 width while the
+    // title had flex:1 1 0/min-width:0, so the heading was squeezed to one
+    // letter per line on narrow screens. The selector now takes the full row
+    // under the title and its label is ellipsized inside the button.
+    const html = buildSubscriptionPage(
+      base({
+        protocols: ['amneziawg'],
+        awgNodes: [
+          { nodeName: '🇩🇪 Frankfurt · AWG 3.1', vpnKey: 'vpn://de', conf: '[Interface] de' },
+          { nodeName: '🇳🇱 Netherlands · AWG 3.1 R', vpnKey: 'vpn://nl', conf: '[Interface] nl' },
+        ],
+      }),
+    );
+    expect(html).toContain(
+      '.install__head{flex-direction:column; align-items:stretch; flex-wrap:nowrap; gap:10px;}',
+    );
+    expect(html).toContain('.install__title{flex:0 0 auto; width:100%; font-size:18px;}');
+    expect(html).toContain(
+      '.platform__btn > span:not([data-platform-icon]){flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}',
+    );
+    expect(html).toContain('.install__head .platform__menu{left:0; right:0; width:100%; min-width:0; max-width:none;}');
+    expect(html).toContain('<span data-node-name>');
+  });
+
   it('gives Android TV exactly three apps, and these three', () => {
     // The one test worth more than the rest of this file. Three clients cover
     // a television honestly: Happ, Karing, INCY. Everything else either has no
