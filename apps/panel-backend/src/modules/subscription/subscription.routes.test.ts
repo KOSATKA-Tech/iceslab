@@ -400,8 +400,10 @@ describe('GET /sub/:token - multi-format (slice 21)', () => {
     expect(arr[0]!.remarks).toBe('🌐 Auto · Optimal ⚡');
     expect((arr[0]!.routing as { balancers?: unknown[] }).balancers).toHaveLength(1);
     expect(arr[0]!.observatory).toBeDefined();
-    // Every manual xray config follows the Auto config.
-    expect(arr).toHaveLength(3);
+    // Every manual profile follows the Auto config: two xray configs and the
+    // two hysteria profiles each createNode attached.
+    expect(arr).toHaveLength(5);
+    expect(arr[0]!.outbounds).toHaveLength(4); // 2 VLESS + direct + block
     expect(arr.slice(1).every((c) => c.remarks !== '🌐 Auto · Optimal ⚡')).toBe(true);
   });
 
