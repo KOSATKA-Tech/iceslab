@@ -17,6 +17,7 @@ import { buildSingboxJson } from './formats/singbox.js';
 import { buildWgQuickConf } from './formats/wgconf.js';
 import { buildAwgVpnLink } from './formats/amneziavpn.js';
 import { buildXrayJson, buildXrayJsonArray } from './formats/xrayjson.js';
+import { buildAmneziawgLink } from '../../core-adapters/amneziawg/index.js';
 import { buildOutlineJson, outlineAccessKey } from './formats/outline.js';
 import { buildSurgeConf } from './formats/surge.js';
 import { buildQuantumultXConf } from './formats/quantumultx.js';
@@ -48,6 +49,25 @@ import { headerSafeUrl } from '../../lib/util/header-url.js';
 const TokenParamSchema = z.object({
   token: z.string().min(8).max(128),
 });
+
+/** KOSATKA: documented amneziawg:// line for an AmneziaWG endpoint. */
+function awgPlainUri(e: SubscriptionEndpoint): string {
+  if (e.protocol !== 'amneziawg') return '';
+  const a = e as Extract<SubscriptionEndpoint, { protocol: 'amneziawg' }>;
+  return buildAmneziawgLink({
+    privateKey: a.privateKey,
+    allowedIp: a.allowedIp,
+    serverPublicKey: a.serverPublicKey,
+    host: a.host,
+    port: a.port,
+    jc: a.jc, jmin: a.jmin, jmax: a.jmax,
+    s1: a.s1, s2: a.s2, s3: a.s3, s4: a.s4,
+    h1: a.h1, h2: a.h2, h3: a.h3, h4: a.h4,
+    i1: a.i1, i2: a.i2, i3: a.i3, i4: a.i4, i5: a.i5,
+    ...(a.geometry3 ? { geometry3: a.geometry3 } : {}),
+    dns: ['1.1.1.1', '8.8.8.8'],
+  }, a.nodeName);
+}
 
 /** KOSATKA: whether the client is known to parse amneziawg:// plain lines. */
 function supportsAwgPlain(userAgent: string | null | undefined, flag: '0' | '1' | undefined): boolean {
@@ -732,9 +752,11 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
         // explicit ?awg=1; everything else keeps the existing link doors.
         const carried = endpointsForFormat(fmt, allowed.filter((e) => e.protocol !== 'amneziawg'));
         const carriedSet = new Set(carried);
-        const selected = allowed.filter((e) =>
-          e.protocol === 'amneziawg' ? awgPlain && e.uri.length > 0 : carriedSet.has(e),
-        );
+        const selected = allowed
+          .filter((e) =>
+            e.protocol === 'amneziawg' ? awgPlain : carriedSet.has(e),
+          )
+          .map((e) => (e.protocol === 'amneziawg' ? { ...e, uri: awgPlainUri(e) } : e));
         // A4: a balancer-cascade entry expands into one re-tagged URI per exit;
         // other endpoints pass through. (This note used to claim the JSON array
         // is not pingable in Happ. It is - checked in the field 2026-08-16 - and
