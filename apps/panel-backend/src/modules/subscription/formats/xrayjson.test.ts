@@ -634,11 +634,11 @@ describe('buildXrayJsonArray (T1)', () => {
     expect(tags).toEqual([endpointTag(xrayEp), 'direct', 'block']);
   });
 
-  it('per-config routing: bittorrent -> direct, catch-all -> that proxy', () => {
+  it('per-config routing: bittorrent -> block, catch-all -> that proxy', () => {
     const arr = parseArray(buildXrayJsonArray([xrayEp, xrayEp2]));
     // config[1] routes to ITS OWN proxy, not the first one.
     const rules = arr[1].routing.rules;
-    expect(rules[0]).toEqual({ type: 'field', protocol: ['bittorrent'], outboundTag: 'direct' });
+    expect(rules[0]).toEqual({ type: 'field', protocol: ['bittorrent'], outboundTag: 'block' });
     expect(rules[1]).toEqual({ type: 'field', network: 'tcp,udp', outboundTag: endpointTag(xrayEp2) });
   });
 

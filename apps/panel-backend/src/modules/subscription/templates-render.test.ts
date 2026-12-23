@@ -61,8 +61,8 @@ describe('the Default frames', () => {
       { sha256: h.digest('hex'), revision: DEFAULT_TEMPLATES_REVISION },
       'a Default body changed: change DEFAULT_TEMPLATES_REVISION, then this sha256 and revision',
     ).toEqual({
-      sha256: '8f6230c9bca59f6407d724f7ba952fe83a12d8e3355064abbe338aca68f123b9',
-      revision: '2026-10-23T00:00:00.000Z',
+      sha256: 'a8422a52869e14b33dd7078cd17ea3e432dd6c31fa50a5233de71dbf7f7f37fb',
+      revision: '2026-12-23T00:00:00.000Z',
     });
   });
 });
