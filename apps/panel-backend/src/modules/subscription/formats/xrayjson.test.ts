@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildXrayJson, buildXrayJsonArray, makeXrayJsonIncyCompatible, withVlessRouteTag } from './xrayjson.js';
-import { INCY_GEODATA } from './incy-geodata.js';
+import { INCY_GEODATA } from '../incy-geodata.js';
 import type { SubscriptionEndpoint } from '../subscription.formats.js';
 // An outbound tag is the endpoint's identity, not its name, so the expected
 // value is asked of the same function the formatter asks. Spelling the tag out
