@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildXrayJson, buildXrayJsonArray, withVlessRouteTag } from './xrayjson.js';
+import { buildXrayJson, buildXrayJsonArray, makeXrayJsonIncyCompatible, withVlessRouteTag } from './xrayjson.js';
 import type { SubscriptionEndpoint } from '../subscription.formats.js';
 // An outbound tag is the endpoint's identity, not its name, so the expected
 // value is asked of the same function the formatter asks. Spelling the tag out
@@ -879,5 +879,62 @@ describe('buildXrayJsonArray routing (T2)', () => {
     expect(v.streamSettings.xhttpSettings.path).toBe('/dl');
     expect(v.streamSettings.xhttpSettings.mode).toBe('packet-up');
     expect(v.streamSettings.xhttpSettings.extra).toEqual({ path: '/dl', uplinkHTTPMethod: 'GET' });
+  });
+});
+
+
+describe('INCY geosite compatibility', () => {
+  it('drops only the categories INCY geosite.dat lacks, keeping valid siblings and other rules', () => {
+    const cfg: Record<string, unknown> = {
+      dns: {
+        servers: [
+          {
+            address: '77.88.8.8',
+            domains: ['geosite:category-ru', 'geosite:category-gov-ru'],
+            skipFallback: true,
+          },
+          '8.8.8.8',
+        ],
+      },
+      routing: {
+        rules: [
+          { type: 'field', domain: ['geosite:category-ads-all'], outboundTag: 'block' },
+          {
+            type: 'field',
+            domain: ['geosite:category-ads', 'geosite:category-ads-all', 'geosite:torrent'],
+            outboundTag: 'block',
+          },
+          {
+            type: 'field',
+            domain: ['geosite:category-ru', 'geosite:category-gov-ru'],
+            outboundTag: 'direct',
+          },
+          { type: 'field', ip: ['geoip:private', 'geoip:ru'], outboundTag: 'direct' },
+          { type: 'field', protocol: ['bittorrent'], outboundTag: 'direct' },
+        ],
+      },
+    };
+    makeXrayJsonIncyCompatible(cfg);
+    const dns = cfg.dns as { servers: Array<Record<string, unknown>> };
+    expect(dns.servers[0]!.domains).toEqual(['geosite:category-ru']);
+    const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
+    expect(rules).toHaveLength(4);
+    expect(rules[0]!.domain).toEqual(['geosite:category-ads', 'geosite:torrent']);
+    expect(rules[1]!.domain).toEqual(['geosite:category-ru']);
+    expect(rules[2]!.ip).toEqual(['geoip:private', 'geoip:ru']);
+    expect(rules[3]!.protocol).toEqual(['bittorrent']);
+  });
+
+  it('keeps a rule with another matcher when its domain list becomes empty', () => {
+    const cfg: Record<string, unknown> = {
+      routing: {
+        rules: [
+          { type: 'field', domain: ['geosite:category-ads-all'], ip: ['1.2.3.4/32'], outboundTag: 'block' },
+        ],
+      },
+    };
+    makeXrayJsonIncyCompatible(cfg);
+    const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
+    expect(rules).toEqual([{ type: 'field', ip: ['1.2.3.4/32'], outboundTag: 'block' }]);
   });
 });

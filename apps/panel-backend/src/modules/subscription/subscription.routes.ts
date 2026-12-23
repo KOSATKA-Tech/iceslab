@@ -16,7 +16,7 @@ import { buildClashYaml } from './formats/clash.js';
 import { buildSingboxJson } from './formats/singbox.js';
 import { buildWgQuickConf } from './formats/wgconf.js';
 import { buildAwgVpnLink } from './formats/amneziavpn.js';
-import { buildXrayJson, buildXrayJsonArray } from './formats/xrayjson.js';
+import { buildXrayJson, buildXrayJsonArray, makeXrayJsonIncyCompatible } from './formats/xrayjson.js';
 import { buildAmneziawgLink } from '../../core-adapters/amneziawg/index.js';
 import { buildOutlineJson, outlineAccessKey } from './formats/outline.js';
 import { buildSurgeConf } from './formats/surge.js';
@@ -1113,38 +1113,54 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             query.bundle === 'balancer' || query.bundle === 'flat'
               ? query.bundle
               : undefined;
+          const incyClient = /^INCY\//i.test(String(request.headers['user-agent'] ?? ''));
+          const sendXrayJson = (text: string) => {
+            const cfg = JSON.parse(text) as Record<string, unknown>;
+            if (incyClient) makeXrayJsonIncyCompatible(cfg);
+            return reply.type('application/json').send(JSON.stringify(cfg, null, 2) + '\n');
+          };
           if (query.auto === '1') {
             // KOSATKA Auto · Optimal: one full Xray JSON config whose
             // outbounds are the independent foreign VLESS members (profiles
             // marked autoOptimal), balanced client-side by leastPing over an
             // observatory, with the first verified member as fallback.
-            return reply
-              .type('application/json')
-              .send(
-                buildXrayJson(served.filter(isAutoOptimalEndpoint), {
-                  bundle: 'balancer',
-                  probeIntervalSec: 30,
-                  enableConcurrency: true,
-                  fallbackToFirst: true,
-                  remarks: AUTO_OPTIMAL_REMARK,
-                  routingPreset,
-                  ownPresetRules,
-                  customRules: customRoutingRules,
-                  customDomainLists,
-                  tlsFragment,
-                  frame,
-                }),
-              );
+            return sendXrayJson(
+              buildXrayJson(served.filter(isAutoOptimalEndpoint), {
+                bundle: 'balancer',
+                probeIntervalSec: 30,
+                enableConcurrency: true,
+                fallbackToFirst: true,
+                remarks: AUTO_OPTIMAL_REMARK,
+                routingPreset,
+                ownPresetRules,
+                customRules: customRoutingRules,
+                customDomainLists,
+                tlsFragment,
+                frame,
+              }),
+            );
           }
-          return reply
-            .type('application/json')
-            .send(buildXrayJson(served, { bundle: xjBundle, routingPreset, ownPresetRules, customRules: customRoutingRules, customDomainLists, tlsFragment, frame }));
+          return sendXrayJson(
+            buildXrayJson(served, { bundle: xjBundle, routingPreset, ownPresetRules, customRules: customRoutingRules, customDomainLists, tlsFragment, frame }),
+          );
         }
         case 'xrayjson-array': {
           // A1: top-level JSON array of standalone xray configs (one per
           // endpoint), the shape Happ / V2RayTun parse as N separate servers.
           // Carries the same routing surface as single-config xrayjson, minus
           // `bundle` (no balancer: the client picks a server, not an outbound).
+          const incyClient = /^INCY\//i.test(String(request.headers['user-agent'] ?? ''));
+          const finishArray = (configs: unknown[]) => {
+            if (incyClient) {
+              for (const cfg of configs) {
+                if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) {
+                  const obj = cfg as Record<string, unknown>;
+                  if (obj.type !== 'amneziawg') makeXrayJsonIncyCompatible(obj);
+                }
+              }
+            }
+            return reply.type('application/json').send(JSON.stringify(configs, null, 2) + '\n');
+          };
           if (query.auto === '1') {
             // KOSATKA: one-element array carrying only the client-side
             // balancer config — the page's Auto download button.
@@ -1163,9 +1179,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
                 frame,
               }),
             ) as unknown;
-            return reply
-              .type('application/json')
-              .send(JSON.stringify([autoCfg], null, 2) + '\n');
+            return finishArray([autoCfg]);
           }
           const hasAuto = served.filter(isAutoOptimalEndpoint).length >= 2;
           const manualConfigs = JSON.parse(
@@ -1200,9 +1214,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             ) as unknown;
             manualConfigs.unshift(autoCfg);
           }
-          return reply
-            .type('application/json')
-            .send(JSON.stringify(manualConfigs, null, 2) + '\n');
+          return finishArray(manualConfigs);
         }
         case 'xkeen': {
           // XKeen (xray-core on Keenetic routers): outbounds + routing +
