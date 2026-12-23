@@ -722,6 +722,42 @@ function cleanGeoInValue(value: unknown): unknown {
 
 const MATCHER_KEYS = ['domain', 'ip', 'port', 'source', 'user', 'protocol', 'network', 'attrs', 'inboundTag'] as const;
 
+/**
+ * INCY/Ferrum's router feeds every entry of a rule's `domain` array to the
+ * geosite loader. A `geoip:*` token there makes it parse geoip.dat as a
+ * geosite list and fail with an "invalid geodata protobuf" startup error.
+ * Xray Go treats it as a literal domain, which never matches anything useful,
+ * so split the matchers into the right arrays without changing policy.
+ */
+function moveMisplacedGeoMatchers(rule: Record<string, unknown>): void {
+  if (Array.isArray(rule.domain)) {
+    const domains: unknown[] = [];
+    const misplaced: string[] = [];
+    for (const item of rule.domain) {
+      if (typeof item === 'string' && /^geoip:/i.test(item)) misplaced.push(item);
+      else domains.push(item);
+    }
+    if (misplaced.length > 0) {
+      rule.domain = domains;
+      const ips = Array.isArray(rule.ip) ? rule.ip : [];
+      rule.ip = [...new Set([...ips, ...misplaced])];
+    }
+  }
+  if (Array.isArray(rule.ip)) {
+    const ips: unknown[] = [];
+    const misplaced: string[] = [];
+    for (const item of rule.ip) {
+      if (typeof item === 'string' && /^geosite:/i.test(item)) misplaced.push(item);
+      else ips.push(item);
+    }
+    if (misplaced.length > 0) {
+      rule.ip = ips;
+      const domains = Array.isArray(rule.domain) ? rule.domain : [];
+      rule.domain = [...new Set([...domains, ...misplaced])];
+    }
+  }
+}
+
 export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): void {
   cleanGeoInValue(config);
   const routing = config.routing;
@@ -731,6 +767,7 @@ export function makeXrayJsonIncyCompatible(config: Record<string, unknown>): voi
       routingObj.rules = routingObj.rules.filter((raw) => {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return true;
         const rule = raw as Record<string, unknown>;
+        moveMisplacedGeoMatchers(rule);
         let emptied = false;
         for (const key of MATCHER_KEYS) {
           if (Array.isArray(rule[key]) && rule[key].length === 0) {

@@ -958,6 +958,41 @@ describe('INCY geosite compatibility', () => {
     const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
     expect(rules).toEqual([{ type: 'field', ip: ['1.2.3.4/32'], outboundTag: 'block' }]);
   });
+
+  it('moves geoip tokens out of domain rules and geosite tokens out of ip rules', () => {
+    const cfg: Record<string, unknown> = {
+      routing: {
+        rules: [
+          {
+            type: 'field',
+            domain: ['domain:ru', 'geoip:private', 'geoip:direct'],
+            ip: ['geoip:whitelist'],
+            outboundTag: 'direct',
+          },
+          {
+            type: 'field',
+            domain: ['geosite:category-ads', 'geosite:category-ads-all', 'geosite:torrent'],
+            ip: ['geosite:category-ru', 'geoip:ru', '1.2.3.4/32'],
+            outboundTag: 'block',
+          },
+        ],
+      },
+    };
+    makeXrayJsonIncyCompatible(cfg);
+    const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
+    expect(rules[0]).toEqual({
+      type: 'field',
+      domain: ['domain:ru'],
+      ip: ['geoip:whitelist', 'geoip:private', 'geoip:direct'],
+      outboundTag: 'direct',
+    });
+    expect(rules[1]).toEqual({
+      type: 'field',
+      domain: ['geosite:category-ads', 'geosite:torrent', 'geosite:category-ru'],
+      ip: ['1.2.3.4/32'],
+      outboundTag: 'block',
+    });
+  });
 });
 
 describe('INCY geodata compatibility guard', () => {
