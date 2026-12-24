@@ -70,6 +70,7 @@ export const SCOPEABLE_RESOURCES = [
   'subscription-templates',
   'relays',
   'obfuscation-templates',
+  'abuse',
 ] as const;
 
 /** First segments a token can never reach, so no scope is offered for them. */

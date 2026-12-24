@@ -1,4 +1,4 @@
-import { ADMIN_AUDIT_RETENTION_DAYS, DELETED_USER_RETENTION_DAYS, HWID_DEVICE_RETENTION_DAYS } from '@iceslab/shared';
+import { ABUSE_REPORT_RETENTION_DAYS, ADMIN_AUDIT_RETENTION_DAYS, DELETED_USER_RETENTION_DAYS, HWID_DEVICE_RETENTION_DAYS } from '@iceslab/shared';
 import { prisma } from '../../prisma.js';
 import { purgeExpiredBootstrapTokens } from '../nodes/bootstrap.service.js';
 import { sourceIdSha256 } from '../users/erased-sources.js';
@@ -37,6 +37,9 @@ const RETENTION_DAYS = {
   // The admin audit log keeps a year; the screen names the window from the
   // same constant.
   adminAudit: ADMIN_AUDIT_RETENTION_DAYS,
+  // Closed/rejected abuse reports keep the same one-year window; open cases
+  // and active restrictions stay until an admin closes them.
+  abuseReports: ABUSE_REPORT_RETENTION_DAYS,
 } as const;
 
 export { DELETED_USER_RETENTION_DAYS, HWID_DEVICE_RETENTION_DAYS };
@@ -98,6 +101,7 @@ export interface PruneResult {
   deletedUsers: number;
   hwidDevices: number;
   adminAudit: number;
+  abuseReports: number;
 }
 
 /**
@@ -111,7 +115,7 @@ export interface PruneResult {
  */
 export async function pruneHistory(): Promise<PruneResult> {
   const now = Date.now();
-  const [subscriptionRequests, nodeUserUsage, nodeUsage, subscriptionEvents, bootstrapTokens, deletedUsers, hwidDevices, adminAudit] =
+  const [subscriptionRequests, nodeUserUsage, nodeUsage, subscriptionEvents, bootstrapTokens, deletedUsers, hwidDevices, adminAudit, abuseReports] =
     await Promise.all([
       prisma.subscriptionRequestHistory.deleteMany({
         where: { requestedAt: { lt: new Date(now - RETENTION_DAYS.subscriptionRequests * DAY_MS) } },
@@ -134,6 +138,13 @@ export async function pruneHistory(): Promise<PruneResult> {
       prisma.adminAuditEvent.deleteMany({
         where: { at: { lt: new Date(now - RETENTION_DAYS.adminAudit * DAY_MS) } },
       }),
+      prisma.abuseReport.deleteMany({
+        where: {
+          status: { in: ['rejected', 'closed'] },
+          closedAt: { lt: new Date(now - RETENTION_DAYS.abuseReports * DAY_MS) },
+          restriction: 'none',
+        },
+      }),
     ]);
   return {
     subscriptionRequests: subscriptionRequests.count,
@@ -144,5 +155,6 @@ export async function pruneHistory(): Promise<PruneResult> {
     deletedUsers,
     hwidDevices: hwidDevices.count,
     adminAudit: adminAudit.count,
+    abuseReports: abuseReports.count,
   };
 }

@@ -13,3 +13,8 @@ export const DELETED_USER_RETENTION_DAYS = 30;
 /** A-269: days a device not seen is kept, then forgotten; it stops counting
  *  towards the user's device limit. */
 export const HWID_DEVICE_RETENTION_DAYS = 90;
+
+/** Days a closed/rejected abuse report (and its event log) is kept before
+ *  the daily retention job erases it. Open reports and active restrictions
+ *  are never pruned automatically. */
+export const ABUSE_REPORT_RETENTION_DAYS = 365;

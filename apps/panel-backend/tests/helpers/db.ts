@@ -88,6 +88,9 @@ export const TABLES = [
   // The admin audit log. TRUNCATE admin_users CASCADE reaches it through the
   // actor's foreign key anyway; listed so that stays true if the key goes.
   'admin_audit_events',
+  // KOSATKA abuse intake: events reference reports; truncate dependents first.
+  'abuse_events',
+  'abuse_reports',
   'api_tokens',
   'keygen_ca',
   'admin_users',

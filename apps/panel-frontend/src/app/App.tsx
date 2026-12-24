@@ -67,6 +67,7 @@ const NamedOutboundsPage = lazy(() =>
   import('@/contours/traffic/screens/NamedOutboundsPage').then((m) => ({ default: m.NamedOutboundsPage })),
 );
 const AuditPage = lazy(() => import('@/contours/audit/screens/AuditPage').then((m) => ({ default: m.AuditPage })));
+const AbusePage = lazy(() => import('@/contours/abuse/screens/AbusePage').then((m) => ({ default: m.AbusePage })));
 const RelaysPage = lazy(() =>
   import('@/contours/relays/screens/RelaysPage').then((m) => ({ default: m.RelaysPage })),
 );
@@ -124,6 +125,7 @@ export default function App() {
           <Route path="/monitoring" element={<MonitoringPage />} />
           <Route path="/relays" element={<RelaysPage />} />
           <Route path="/audit" element={<AuditPage />} />
+          <Route path="/abuse" element={<AbusePage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/subscription/metadata" element={<SubscriptionMetadataPage />} />
           {/* Вторая вкладка тех же «Настроек», а не сосед в меню: заголовки
