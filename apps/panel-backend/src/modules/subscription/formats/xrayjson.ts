@@ -76,6 +76,13 @@ export interface XrayJsonBuildOpts {
   bundle?: 'flat' | 'balancer';
   probeUrl?: string;
   probeIntervalSec?: number;
+  /** Auto · Optimal: include Hysteria/Hysteria2 R endpoints (Xray
+   *  protocol "hysteria") in the same balancer. Default false keeps
+   *  manual xrayjson output byte-identical. */
+  includeHysteria?: boolean;
+  /** Balancer strategy: leastPing (observatory) or leastLoad
+   *  (burstObservatory). Default leastPing. */
+  balancerStrategy?: 'leastPing' | 'leastLoad';
   routingPreset?: RoutingPresetId;
   /**
    * A-229: an own preset's rules. When set they replace the built-in
@@ -411,7 +418,9 @@ export function buildXrayJson(
   endpoints: SubscriptionEndpoint[],
   opts: XrayJsonBuildOpts = {},
 ): string {
-  const xrayEps = endpoints.filter(carriedXray);
+  const proxyEps = endpoints.filter(
+    (e) => carriedXray(e) || (opts.includeHysteria === true && e.protocol === 'hysteria'),
+  );
   const proxyTags: string[] = [];
   const bundle = opts.bundle ?? 'flat';
   // Routing preset (R1a + H2 + A-229). The preset's rules and split DNS;
@@ -426,22 +435,25 @@ export function buildXrayJson(
   // Unreachable now that proxy tags are `proxy-<id>` rather than a node name an
   // operator picks, and kept exactly for that reason: the guarantee should not
   // rest on the current tag scheme.
-  const tlsFragment = opts.tlsFragment === true && xrayEps.length > 0;
+  const hasXray = proxyEps.some((e) => e.protocol === 'xray');
+  const tlsFragment = opts.tlsFragment === true && hasXray;
   // This is the one config where N proxies share a namespace, so it is the one
   // place a duplicate tag can break the whole file. The tagger settles that
   // before anything is built; identical ids mean two endpoints that are the same
   // endpoint, which is a caller's mistake and not something to silently merge.
   const tagOf = makeTagger();
-  const xrayTags = xrayEps.map((e) => tagOf(e, endpointTag(e)));
+  const xrayTags = proxyEps.map((e) => tagOf(e, endpointTag(e)));
   const reservedTags = new Set<string>(['direct', 'block', ...xrayTags]);
   const fragmentTag = reservedTags.has('fragment') ? 'tls-fragment' : 'fragment';
 
   // T1: per-endpoint outbound now built by the shared buildProxyOutbound. The
   // caller owns the tag, so the rules below and the outbound they point at can
   // only ever be given the same string.
-  const proxyOutbounds = xrayEps.map((e, i) => {
+  const proxyOutbounds = proxyEps.map((e, i) => {
     proxyTags.push(xrayTags[i]!);
-    return buildProxyOutbound(e, tlsFragment, fragmentTag, xrayTags[i]!);
+    return e.protocol === 'hysteria'
+      ? buildHysteriaOutbound(e, xrayTags[i]!)
+      : buildProxyOutbound(e, tlsFragment, fragmentTag, xrayTags[i]!);
   });
 
   // Slice 29 follow-up: when balancer is on AND we have ≥2 proxies, wrap
@@ -449,22 +461,36 @@ export function buildXrayJson(
   // <2 proxies it's pointless (and the balancer block would still work but
   // probe one outbound, wasting bandwidth) so we fall through to flat mode.
   const balancerActive = bundle === 'balancer' && proxyTags.length >= 2;
-  const observatory = balancerActive
+  const strategy = opts.balancerStrategy ?? 'leastPing';
+  const probeUrl = opts.probeUrl ?? 'https://www.gstatic.com/generate_204';
+  const probeInterval = `${opts.probeIntervalSec ?? 300}s`;
+  const observatory = balancerActive && strategy === 'leastPing'
     ? {
         subjectSelector: proxyTags,
-        probeURL: opts.probeUrl ?? 'https://www.gstatic.com/generate_204',
-        probeInterval: `${opts.probeIntervalSec ?? 300}s`,
+        probeURL: probeUrl,
+        probeInterval,
         ...(opts.enableConcurrency ? { enableConcurrency: true } : {}),
+      }
+    : undefined;
+  const burstObservatory = balancerActive && strategy === 'leastLoad'
+    ? {
+        subjectSelector: proxyTags,
+        pingConfig: {
+          destination: probeUrl,
+          interval: probeInterval,
+          sampling: 3,
+          timeout: '5s',
+        },
       }
     : undefined;
   const balancers = balancerActive
     ? [{
         tag: 'balancer-auto',
         selector: proxyTags,
-        strategy: { type: 'leastPing' },
+        strategy: { type: strategy },
         // Requirement (Auto · Optimal): if every member is dead, keep the
         // operator-verified first outbound as the fallback instead of leaving
-        // the balancer with no target.
+        // the balancer with no target. First proxy is foreign; never direct.
         ...(opts.fallbackToFirst && proxyTags[0] ? { fallbackTag: proxyTags[0] } : {}),
       }]
     : undefined;
@@ -513,9 +539,14 @@ export function buildXrayJson(
       ? { type: 'field', network: 'tcp,udp', balancerTag: 'balancer-auto' }
       : proxyTags.length > 0
         ? { type: 'field', network: 'tcp,udp', outboundTag: proxyTags[0] }
-        : { type: 'field', network: 'tcp,udp', outboundTag: 'direct' },
+        : bundle === 'balancer'
+          // Fail closed: a balancer with no foreign candidate must not leak
+          // traffic through direct (Auto policy invariant).
+          ? { type: 'field', network: 'tcp,udp', outboundTag: 'block' }
+          : { type: 'field', network: 'tcp,udp', outboundTag: 'direct' },
   });
   if (observatory) config.observatory = observatory;
+  if (burstObservatory) config.burstObservatory = burstObservatory;
   if (opts.remarks) (config as Record<string, unknown>).remarks = opts.remarks;
   return JSON.stringify(config, null, 2) + '\n';
 }

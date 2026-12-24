@@ -6,6 +6,7 @@ import {
 } from '@iceslab/shared';
 import { prisma } from '../../prisma.js';
 import { getLogger } from '../../lib/infra/logger.js';
+import { parseAutoOptimalPolicy, type AutoOptimalPolicy } from '../subscription/auto-optimal.js';
 
 /**
  * Resolved subscription-related settings. Read by `/sub/:token` to set
@@ -92,6 +93,8 @@ export interface SubscriptionSettings {
    * only make the panel advertise an address nothing answers on.
    */
   publicHost: string | null;
+  /** Auto · Optimal candidate/selection policy (declarative, stored in app_settings). */
+  autoOptimalPolicy: AutoOptimalPolicy;
 }
 
 // B5 - in-process cache for the subscription settings. `/sub/:token` is hit on
@@ -222,6 +225,8 @@ export async function getSubscriptionSettings(): Promise<SubscriptionSettings> {
     return Object.keys(out).length > 0 ? out : null;
   })();
 
+  const autoOptimalPolicy = parseAutoOptimalPolicy(map.get('subscriptionAutoOptimalPolicy'));
+
   const value: SubscriptionSettings = {
     profileTitle: asString('subscriptionProfileTitle'),
     updateIntervalHours: asInt('subscriptionUpdateIntervalHours', 24),
@@ -243,6 +248,7 @@ export async function getSubscriptionSettings(): Promise<SubscriptionSettings> {
     // value carrying one: `https://host` would concatenate into
     // `https://https://host`.
     publicHost: asString('subscriptionPublicHost')?.replace(/^https?:\/\//, '') ?? null,
+    autoOptimalPolicy,
   };
   settingsCache = { value, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
   return value;

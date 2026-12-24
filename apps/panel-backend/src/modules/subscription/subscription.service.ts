@@ -1103,6 +1103,7 @@ export async function generateSubscription(
       // pushes below: it is the same for every endpoint of this binding, and
       // one spread cannot be forgotten in a branch the way ten copies can.
       nodeId: b.node.id,
+      ...(b.node.countryCode ? { countryCode: b.node.countryCode.toUpperCase() } : {}),
       hostId: hostOverrides?.id,
       // Identity, as opposed to the label above: the row this endpoint is
       // emitted from, which no rename can move. See endpoint-identity.ts.

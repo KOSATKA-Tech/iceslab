@@ -147,6 +147,10 @@ interface SubscriptionEndpointBase {
    * looked like an identity was the label above, which is not one.
    */
   nodeId: string;
+  /** Country of the EXIT node (ISO-3166 alpha-2, upper-case when available).
+   *  Used by Auto · Optimal policy to forbid RU exits and filter allowed
+   *  countries; never a display label. */
+  countryCode?: string;
   /**
    * Stable identity of THIS endpoint, not of its node: the host row it is
    * emitted from. Survives renaming the node, the host and the country, which
