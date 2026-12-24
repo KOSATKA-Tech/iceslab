@@ -59,7 +59,7 @@ PYEOF
 healthy=0
 if docker compose build app migrations >/tmp/kosatka-bot-build.log 2>&1; then
   if docker compose run --rm --no-deps --entrypoint alembic migrations upgrade head >/tmp/kosatka-bot-migrate.log 2>&1; then
-    if docker compose up -d --no-deps app >/tmp/kosatka-bot-up.log 2>&1; then
+    if docker compose up -d --no-deps --force-recreate --renew-anon-volumes app >/tmp/kosatka-bot-up.log 2>&1; then
       cid="$(docker compose ps -q app | head -1)"
       for _ in $(seq 1 45); do
         if [ -n "$cid" ] && [ "$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null)" = "true" ]; then
@@ -91,7 +91,7 @@ from infrastructure.i18n.translator import _compile_po_files
 _compile_po_files(Path("locales"))
 PYEOF
   docker compose build app migrations >/dev/null 2>&1 || true
-  docker compose up -d --no-deps app >/dev/null 2>&1 || true
+  docker compose up -d --no-deps --force-recreate --renew-anon-volumes app >/dev/null 2>&1 || true
   exit 1
 fi
 
