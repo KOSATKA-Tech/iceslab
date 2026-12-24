@@ -178,9 +178,14 @@ exit4.
 8. Личный Mac и локальный каталог `kosatka-night` больше не используются
    production-мониторингом: LaunchAgent `tech.kosatka.clientprobe` удалён,
    старые файлы клиентской пробы убраны из репозитория и с bot host.
-9. Развёртывание `scripts/kosatka-auto-*.sh`, `kosatka-observe.py`,
-   `kosatka-geo-mirror.sh` на конкретных хостах. Сами скрипты в Git, но
-   установка их на ноды нигде не автоматизирована.
+9. `kosatka-reconcile`, `refresh-happ-geo`, `docker-prune-safe` перенесены в
+   Git (`scripts/ops/`) и ставятся ролью `panel`; production переключён на
+   новые юниты. Остаются серверные, но пока не описанные в Ansible
+   SSH-обратные туннели контроля (`exit6/exit12 -> exit7 -> panel`) и
+   node-скрипты relay/auto (`kosatka-edge-relay.sh`, `kosatka-relay.sh`,
+   `kosatka-riga-hy2-relay`, `kosatka-auto-sealed-route`,
+   `kosatka-auto-protection`). Они не зависят от личного Mac (только
+   server-to-server), но должны быть добавлены в Ansible/DR-ранбук.
 10. Цели скрапинга в `monitoring/prometheus/prometheus.yml` — это литеральные
     адреса. Добавление ноды в Ansible не добавляет её в Prometheus.
 
