@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Happ geo mirror refresh
+
+[Timer]
+OnCalendar=*-*-* 04:17:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

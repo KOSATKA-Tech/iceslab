@@ -148,8 +148,11 @@ exit4.
 - `scripts/ops/backup-db-age.sh` и юниты `iceslab-backup-age.service` и
   `.timer` — версия продакшен-скрипта бэкапа панели, которая читает всё из
   переменных окружения.
-- Юниты пробы: `monitoring/scripts/kosatka-vpn-probe.service`,
-  `kosatka-vpn-probe.timer`, `tech.kosatka.clientprobe.plist`.
+- Юниты серверной пробы: `monitoring/scripts/kosatka-vpn-probe.service`,
+  `kosatka-vpn-probe.timer`; для опциональных внешних агентов —
+  `kosatka-external-probe.service`/`.timer`, скрипт
+  `kosatka-external-probe-agent.py` и декларативный реестр
+  `monitoring/probes/agents.example.json`.
 - `monitoring/.env.example`.
 - Шесть документов в `docs/`.
 
@@ -168,10 +171,13 @@ exit4.
 6. `/etc/kosatka-backup/recipient.txt` (публичный ключ age) и
    `/etc/kosatka-probe/sub_url` (ссылка подписки для пробы). Оба содержат то,
    что не должно лежать в Git, и создаются на хосте руками.
-7. Загрузка метрик клиентской пробы: helper `monitoring/scripts/kosatka-client-probe-upload.sh` добавлен в Git, но LaunchAgent на Mac оператора всё ещё использует машинные пути/ssh-цель (задаются через env при установке plist).
-8. Каталог с ядрами для клиентской пробы
-   (`/Users/yablochko/kosatka-night/20261223-c42a96f6`) — это снимок, а не
-   часть репозитория.
+7. Внешние probe-агенты опциональны: реестр и скрипт в Git, но сами агенты
+   разворачиваются на внешних хостах по желанию оператора. В production
+   внешних агентов сейчас нет; метрик `kosatka_external_probe_*` нет — это
+   «нет данных», не влияние на серверные проверки и не алерт.
+8. Личный Mac и локальный каталог `kosatka-night` больше не используются
+   production-мониторингом: LaunchAgent `tech.kosatka.clientprobe` удалён,
+   старые файлы клиентской пробы убраны из репозитория и с bot host.
 9. Развёртывание `scripts/kosatka-auto-*.sh`, `kosatka-observe.py`,
    `kosatka-geo-mirror.sh` на конкретных хостах. Сами скрипты в Git, но
    установка их на ноды нигде не автоматизирована.

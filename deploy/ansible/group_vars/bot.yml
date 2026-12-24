@@ -26,11 +26,7 @@ bot_env:
 
 bot_env_extra: {}
 
-# The compose build of the bot forwards the host SSH agent, because the image
-# clones a private dependency. The agent has to be reachable in the session
-# Ansible opens, so forwarding stays on for this host and the control node must
-# run with an agent loaded (see README.md).
-ssh_allow_agent_forwarding: true
+ssh_allow_agent_forwarding: false
 
 # ───── Firewall ─────
 # This host runs both the bot and the monitoring stack, so the rules are the

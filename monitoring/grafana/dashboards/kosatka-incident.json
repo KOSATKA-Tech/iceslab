@@ -17,7 +17,7 @@
   {
    "id": 1,
    "type": "stat",
-   "title": "Client-проба Ростелеком: доступно профилей",
+   "title": "Опциональная внешняя проба: доступно профилей",
    "gridPos": {
     "h": 4,
     "w": 6,
@@ -30,7 +30,8 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "short"
+     "unit": "short",
+     "noValue": "нет данных"
     },
     "overrides": []
    },
@@ -51,7 +52,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "kosatka_client_probe_profiles_ok{source=\"rostel\"}",
+     "expr": "sum(kosatka_external_probe_profiles_ok)",
      "legendFormat": "OK"
     },
     {
@@ -60,7 +61,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "kosatka_client_probe_profiles_total{source=\"rostel\"}",
+     "expr": "sum(kosatka_external_probe_profiles_total)",
      "legendFormat": "Всего"
     }
    ]
@@ -221,7 +222,7 @@
   {
    "id": 5,
    "type": "timeseries",
-   "title": "Client-проба из Ростелекома (en0): профили",
+   "title": "Внешняя проба (опционально): профили",
    "gridPos": {
     "h": 8,
     "w": 12,
@@ -245,7 +246,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "kosatka_client_probe_success{source=\"rostel\"}",
+     "expr": "kosatka_external_probe_success",
      "legendFormat": "{{profile}}"
     }
    ]
@@ -381,7 +382,7 @@
   {
    "id": 10,
    "type": "timeseries",
-   "title": "Клиентская проба: TTFB 204, сек",
+   "title": "Внешняя проба (опционально): TTFB 204, сек",
    "gridPos": {
     "h": 8,
     "w": 12,
@@ -405,8 +406,53 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "kosatka_client_probe_ttfb_seconds{source=\"rostel\"}",
+     "expr": "kosatka_external_probe_ttfb_seconds",
      "legendFormat": "{{profile}}"
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "type": "stat",
+   "title": "Внешние probe-агенты: давность данных",
+   "gridPos": {
+    "h": 4,
+    "w": 6,
+    "x": 0,
+    "y": 28
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "нет данных"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "auto"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "time() - max by(agent, source) (kosatka_external_probe_timestamp_seconds)",
+     "legendFormat": "{{agent}} / {{source}}"
     }
    ]
   }

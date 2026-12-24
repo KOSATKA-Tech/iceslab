@@ -1,0 +1,9 @@
+[Unit]
+Description=Safe weekly Docker prune (build cache and dangling images only)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash /opt/iceslab/scripts/ops/docker-prune-safe.sh
+Nice=10

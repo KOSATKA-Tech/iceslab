@@ -1,0 +1,22 @@
+{
+  "agents": [
+    {
+      "id": "external-rostel-01",
+      "enabled": false,
+      "source": "rostelecom",
+      "label": "Rostelecom external",
+      "network": "external",
+      "subscription_url_file": "/etc/kosatka-external-probe/sub_url",
+      "interface": null,
+      "xray_bin": "/opt/kosatka-probe/xray",
+      "hysteria_bin": "/opt/kosatka-probe/hysteria",
+      "timeout_seconds": 5,
+      "work_dir": "/tmp/kosatka-external-probe",
+      "push": {
+        "mode": "ssh",
+        "target": "probe-push@monitoring.example.invalid",
+        "remote_file": "/var/lib/node_exporter/textfile_collector/external_probe.prom"
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=KOSATKA optional external probe agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Runs on an external host; install path and config are host-owned.
+ExecStart=/usr/bin/python3 /opt/kosatka-external-probe/kosatka-external-probe-agent.py --config /etc/kosatka-external-probe/agents.json
+Nice=10
+TimeoutStartSec=180
