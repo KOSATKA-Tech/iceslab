@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { requireAuth } from '../auth/auth.hook.js';
+import { requireAuth, requireSession } from '../auth/auth.hook.js';
 
 /**
  * Authenticated reverse proxy to the KOSATKA Grafana OSS instance.
@@ -79,7 +79,9 @@ export async function monitoringRoutes(app: FastifyInstance): Promise<void> {
   // Accept-Encoding: gzip into an empty body (`content-encoding: gzip`,
   // content-length 0), which left the Grafana iframe blank. The frontend
   // nginx still compresses these responses on the way to the browser.
-  const route = { onRequest: [requireAuth], config: { compress: false as const } };
+  // Grafana admin credentials are injected server-side: only a logged-in admin
+  // session may use this proxy; API tokens (icp_*) are not accepted here.
+  const route = { onRequest: [requireAuth, requireSession], config: { compress: false as const } };
   app.all(PREFIX, route, proxy);
   app.all(`${PREFIX}/*`, route, proxy);
 }

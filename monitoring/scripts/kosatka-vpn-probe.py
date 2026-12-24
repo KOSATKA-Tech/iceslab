@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """KOSATKA end-to-end VPN probe for Prometheus (node_exporter textfile)."""
-import json, os, re, socket, subprocess, tempfile, time, urllib.parse, urllib.request
+import ipaddress, json, os, re, socket, subprocess, tempfile, time, urllib.parse, urllib.request
 
-SUB_URL_FILE = '/etc/kosatka-probe/sub_url'
+SUB_URL_FILE = os.environ.get('KOSATKA_PROBE_SUB_URL_FILE', '/etc/kosatka-probe/sub_url')
 XRAY = '/opt/kosatka-probe/xray'
 XRAY_FM = '/opt/kosatka-probe/xray-26.11.9'
 HYSTERIA = '/opt/kosatka-probe/hysteria'
-OUT_DIR = '/var/lib/node_exporter/textfile_collector'
+OUT_DIR = os.environ.get('KOSATKA_PROBE_OUT_DIR', '/var/lib/node_exporter/textfile_collector')
 OUT = os.path.join(OUT_DIR, 'vpn_probe.prom')
 
 def slug(s: str) -> str:
@@ -30,6 +30,51 @@ def baseline_for(label: str) -> float:
         if needle in low:
             return value
     return 5.0
+
+def expected_exit_ips(host: str) -> list[str]:
+    """Resolve the exit node host (SNI) to the IPv4 addresses clients must exit from."""
+    if not host:
+        return []
+    try:
+        infos = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        return []
+    return sorted({str(ai[4][0]) for ai in infos if ai and ai[4]})
+
+
+def fetch_exit_ip(proxy: str, timeout: int = 10) -> str:
+    """Independent IPv4 echo through the VPN SOCKS proxy."""
+    try:
+        r = subprocess.run(
+            ['curl', '-4', '-sS', '--max-time', str(timeout), '-x', proxy, 'https://api.ipify.org'],
+            capture_output=True, text=True,
+        )
+        ip = (r.stdout or '').strip()
+        ipaddress.IPv4Address(ip)
+        return ip
+    except Exception:
+        return ''
+
+
+def exit_match(expected: list[str], actual: str) -> int:
+    return 1 if actual and expected and actual in expected else 0
+
+
+def item_expected_host(item: dict) -> str:
+    """Exit-node SNI of a production xrayjson-array profile."""
+    for o in item.get('outbounds') or []:
+        if o.get('protocol') in ('freedom', 'blackhole'):
+            continue
+        ss = o.get('streamSettings') or {}
+        for key in ('realitySettings', 'tlsSettings'):
+            name = (ss.get(key) or {}).get('serverName')
+            if name:
+                return str(name)
+        name = (o.get('settings') or {}).get('sni')
+        if name:
+            return str(name)
+    return ''
+
 
 def fetch_endpoints():
     url = open(SUB_URL_FILE).read().strip()
@@ -156,7 +201,14 @@ def probe_one(e, idx):
                             '-w', '%{http_code}', 'https://cp.cloudflare.com/generate_204'],
                            capture_output=True, text=True)
         if r.returncode != 0 or not r.stdout.strip().isdigit() or not 200 <= int(r.stdout.strip()) < 400:
-            return {'name': name, 'label': label, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0}
+            return {'name': name, 'label': label, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0, 'expected_exit': '', 'exit_ip': '', 'exit_match': 0}
+        expected_host = e.get('sni') or e.get('host') or ''
+        expected_ips = expected_exit_ips(expected_host)
+        actual_ip = fetch_exit_ip(proxy)
+        em = exit_match(expected_ips, actual_ip)
+        if not em:
+            return {'name': name, 'label': label, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0,
+                    'expected_exit': ','.join(expected_ips), 'exit_ip': actual_ip, 'exit_match': 0}
         r2 = subprocess.run(['curl', '-sS', '--max-time', '25', '-x', proxy, '-o', '/dev/null',
                              '-w', '%{http_code} %{speed_download} %{time_starttransfer}',
                              'https://speed.cloudflare.com/__down?bytes=524288'], capture_output=True, text=True)
@@ -165,9 +217,10 @@ def probe_one(e, idx):
         speed = float(parts[1]) if len(parts) > 1 else 0.0
         ttfb = float(parts[2]) if len(parts) > 2 else 0.0
         ok = 1 if r2.returncode == 0 and 200 <= http < 400 and speed > 0 else 0
-        return {'name': name, 'label': label, 'success': ok, 'ttfb': ttfb, 'speed_mbps': speed * 8 / 1e6, 'http': http}
+        return {'name': name, 'label': label, 'success': ok, 'ttfb': ttfb, 'speed_mbps': speed * 8 / 1e6, 'http': http,
+                'expected_exit': ','.join(expected_ips), 'exit_ip': actual_ip, 'exit_match': em}
     except Exception:
-        return {'name': name, 'label': label, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0}
+        return {'name': name, 'label': label, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0, 'expected_exit': '', 'exit_ip': '', 'exit_match': 0}
     finally:
         if proc is not None:
             proc.terminate()
@@ -218,7 +271,13 @@ def probe_xray_json(item):
         r = subprocess.run(['curl', '-sS', '--max-time', '15', '-x', proxy, '-o', '/dev/null',
                             '-w', '%{http_code}', 'https://cp.cloudflare.com/generate_204'], capture_output=True, text=True)
         if r.returncode != 0 or not r.stdout.strip().isdigit() or not 200 <= int(r.stdout.strip()) < 400:
-            return {'name': name, 'label': remarks, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0}
+            return {'name': name, 'label': remarks, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0, 'expected_exit': '', 'exit_ip': '', 'exit_match': 0}
+        expected_ips = expected_exit_ips(item_expected_host(item))
+        actual_ip = fetch_exit_ip(proxy)
+        em = exit_match(expected_ips, actual_ip)
+        if not em:
+            return {'name': name, 'label': remarks, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0,
+                    'expected_exit': ','.join(expected_ips), 'exit_ip': actual_ip, 'exit_match': 0}
         r2 = subprocess.run(['curl', '-sS', '--max-time', '25', '-x', proxy, '-o', '/dev/null',
                              '-w', '%{http_code} %{speed_download} %{time_starttransfer}',
                              'https://speed.cloudflare.com/__down?bytes=524288'], capture_output=True, text=True)
@@ -227,9 +286,10 @@ def probe_xray_json(item):
         speed = float(parts[1]) if len(parts) > 1 else 0.0
         ttfb = float(parts[2]) if len(parts) > 2 else 0.0
         ok = 1 if r2.returncode == 0 and 200 <= http < 400 and speed > 0 else 0
-        return {'name': name, 'label': remarks, 'success': ok, 'ttfb': ttfb, 'speed_mbps': speed * 8 / 1e6, 'http': http}
+        return {'name': name, 'label': remarks, 'success': ok, 'ttfb': ttfb, 'speed_mbps': speed * 8 / 1e6, 'http': http,
+                'expected_exit': ','.join(expected_ips), 'exit_ip': actual_ip, 'exit_match': em}
     except Exception:
-        return {'name': name, 'label': remarks, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0}
+        return {'name': name, 'label': remarks, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0, 'expected_exit': '', 'exit_ip': '', 'exit_match': 0}
     finally:
         if proc is not None:
             proc.terminate()
@@ -268,6 +328,8 @@ def main():
         '# TYPE kosatka_vpn_probe_http_status gauge',
         '# HELP kosatka_vpn_probe_speed_baseline_mbps Healthy throughput baseline for this profile (Mbps)',
         '# TYPE kosatka_vpn_probe_speed_baseline_mbps gauge',
+        '# HELP kosatka_vpn_probe_exit_match Exit IP matched the expected exit node address (1 yes / 0 no)',
+        '# TYPE kosatka_vpn_probe_exit_match gauge',
         '# HELP kosatka_vpn_probe_timestamp_seconds Last successful server VPN probe timestamp',
         '# TYPE kosatka_vpn_probe_timestamp_seconds gauge',
         f'# probe run at {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}',
@@ -279,6 +341,7 @@ def main():
         lines.append(f'kosatka_vpn_probe_speed_mbps{{{lbl}}} {r["speed_mbps"]:.3f}')
         lines.append(f'kosatka_vpn_probe_speed_baseline_mbps{{{lbl}}} {baseline_for(r["label"]):.3f}')
         lines.append(f'kosatka_vpn_probe_http_status{{{lbl}}} {r["http"]}')
+        lines.append(f'kosatka_vpn_probe_exit_match{{{lbl}}} {r.get("exit_match", 0)}')
     lines.append(f'kosatka_vpn_probe_run_success 1')
     lines.append(f'kosatka_vpn_probe_timestamp_seconds {int(time.time())}')
     with open(OUT + '.tmp', 'w') as f:

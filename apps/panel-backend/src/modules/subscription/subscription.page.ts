@@ -217,12 +217,13 @@ function daysUntil(iso: string, now = Date.now()): number {
 }
 
 function fmtBytes(n: number): string {
+  // Decimal units, matching the public/bot quota convention: 1 TB = 10^12 B.
   if (n <= 0) return '0 B';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let v = n;
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
     i++;
   }
   return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;

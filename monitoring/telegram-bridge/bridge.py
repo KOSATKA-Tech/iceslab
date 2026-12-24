@@ -309,11 +309,13 @@ def _grafana_buttons(name: str, labels: dict) -> list[tuple[str, str]]:
     return buttons
 
 
-def prom_query(expr: str) -> list[tuple[dict, float]]:
+def prom_query(expr: str, strict: bool = False) -> list[tuple[dict, float]]:
     try:
         url = f"{PROMETHEUS_URL}/api/v1/query?{urllib.parse.urlencode({'query': expr})}"
         with urllib.request.urlopen(url, timeout=4) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+        if (data.get("status") or "") != "success":
+            raise RuntimeError(f"prometheus status {data.get('status')!r}")
         out: list[tuple[dict, float]] = []
         for row in (data.get("data") or {}).get("result") or []:
             try:
@@ -323,6 +325,8 @@ def prom_query(expr: str) -> list[tuple[dict, float]]:
         return out
     except Exception as exc:
         print(f"prometheus query failed: {exc}", flush=True)
+        if strict:
+            raise
         return []
 
 
@@ -519,7 +523,7 @@ def _load_state() -> dict:
             return json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except Exception as exc:
         print(f"state load failed: {exc}", flush=True)
-    return {"delivered": {}, "seen": {}, "info_queue": [], "digest_date": ""}
+    return {"delivered": {}, "seen": {}, "info_queue": [], "digest_date": "", "daily_summary_date": ""}
 
 
 def _save_state(state: dict) -> None:
@@ -662,6 +666,97 @@ def flush_info_digest(force: bool = False, now: datetime | None = None) -> bool:
         return ok
 
 
+def _fmt_decimal_bytes(value: float | None) -> str:
+    if value is None:
+        return "—"
+    units = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"]
+    v = float(value)
+    idx = 0
+    while abs(v) >= 1000 and idx < len(units) - 1:
+        v /= 1000.0
+        idx += 1
+    return f"{v:.2f} {units[idx]}" if idx >= 3 else f"{v:.1f} {units[idx]}"
+
+
+def _one(expr: str) -> float | None:
+    rows = prom_query(expr, strict=True)
+    return rows[0][1] if rows else None
+
+
+def render_daily_summary(now: datetime | None = None) -> tuple[str, str]:
+    """Compact 09:00 Nsk infrastructure/traffic/incidents summary (Rich HTML + text)."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        nodes_up = _one('sum(up{job="node"})')
+        nodes_total = _one('count(up{job="node"})')
+        profiles_ok = _one('sum(kosatka_vpn_probe_success)')
+        profiles_total = _one('count(kosatka_vpn_probe_success)')
+        exit_ok = _one('sum(kosatka_vpn_probe_exit_match)')
+        exit_total = _one('count(kosatka_vpn_probe_exit_match)')
+        traffic_today = _one('sum(kosatka_traffic_bytes{window="today"})')
+        traffic_week = _one('sum(kosatka_traffic_bytes{window="week"})')
+        traffic_month = _one('sum(kosatka_traffic_bytes{window="month"})')
+        firing = _one('count(ALERTS{alertstate="firing"})')
+        critical = _one('count(ALERTS{alertstate="firing",severity="critical"})')
+        top_rows = prom_query('topk(1, kosatka_top_user_bytes)', strict=True)
+        top_user = ""
+        if top_rows:
+            m, val = top_rows[0]
+            top_user = f"{m.get('user', '—')} — {_fmt_decimal_bytes(val)}"
+    except Exception as exc:
+        msg = f"Мониторинг недоступен: {exc}"
+        html_body = (
+            "<p><b>Ежедневная сводка KOSATKA</b></p>"
+            f"<p><i>{esc(fmt_time(now))} НСК</i></p>"
+            f"<p>{esc(msg)}</p><footer>KOSATKA VPN</footer>"
+        )
+        return html_body, f"Ежедневная сводка KOSATKA\n{fmt_time(now)} НСК\n{msg}\nKOSATKA VPN"
+    def pair(ok: float | None, total: float | None) -> str:
+        if ok is None and total is None:
+            return "—"
+        return f"{int(ok or 0)}/{int(total or 0)}"
+    infra_ok = pair(nodes_up, nodes_total)
+    profiles = pair(profiles_ok, profiles_total)
+    exits = pair(exit_ok, exit_total) if (exit_ok is not None or exit_total is not None) else "—"
+    incident = f"активных {int(firing or 0)}, критических {int(critical or 0)}"
+    rows = [
+        ("Узлы доступны", infra_ok),
+        ("VPN-профили", profiles),
+        ("Выход соответствует узлу", exits),
+        ("Трафик сегодня / 7д / 30д", f"{_fmt_decimal_bytes(traffic_today)} / {_fmt_decimal_bytes(traffic_week)} / {_fmt_decimal_bytes(traffic_month)}"),
+        ("Инциденты", incident),
+        ("Топ пользователь за сутки", top_user or "—"),
+    ]
+    table = "".join(f'<tr><td>{esc(k)}</td><td align="right"><b>{esc(v)}</b></td></tr>' for k, v in rows)
+    period = "сегодня, 7 дней, 30 дней"
+    html_body = (
+        "<p><b>Ежедневная сводка KOSATKA</b></p>"
+        f"<p><i>{esc(fmt_time(now))} НСК</i></p>"
+        f'<table bordered compact striped>{table}</table>'
+        f"<p>Трафик: {esc(period)}. Источник: Prometheus.</p>"
+        "<footer>KOSATKA VPN</footer>"
+    )
+    text = "Ежедневная сводка KOSATKA\n" + "\n".join(f"{k}: {v}" for k, v in rows) + "\nKOSATKA VPN"
+    return html_body, text
+
+
+def flush_daily_summary(force: bool = False, now: datetime | None = None) -> bool:
+    """Send the compact daily summary once at 09:00 Novosibirsk (02:00 UTC)."""
+    now = now or datetime.now(timezone.utc)
+    local = now.astimezone(TZ)
+    today = local.strftime("%Y-%m-%d")
+    with _state_lock:
+        state = _ensure_state()
+        if not force and (local.hour != 9 or state.get("daily_summary_date") == today):
+            return False
+        html_body, text = render_daily_summary(now)
+        ok = send_rich(html_body, [], text, silent=True)
+        if ok:
+            state["daily_summary_date"] = today
+            _save_state(state)
+        return ok
+
+
 def process_payload(payload: dict, now: datetime | None = None) -> list[dict]:
     """Process one Alertmanager webhook payload; returns sent card metadata."""
     now = now or datetime.now(timezone.utc)
@@ -766,6 +861,7 @@ def _digest_loop() -> None:
     while True:
         try:
             flush_info_digest()
+            flush_daily_summary()
         except Exception as exc:
             print(f"digest loop error: {exc}", flush=True)
         time.sleep(60)

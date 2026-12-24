@@ -1,7 +1,7 @@
 #!/bin/bash
 # KOSATKA VPN node/host metrics for node_exporter textfile collector.
 set -u
-DIR=/var/lib/node_exporter/textfile_collector
+DIR="${KOSATKA_METRICS_DIR:-/var/lib/node_exporter/textfile_collector}"
 mkdir -p "$DIR"
 OUT="$DIR/vpn.prom.tmp"
 IS_NODE=0
@@ -99,6 +99,28 @@ IS_NODE=0
     echo "# HELP kosatka_bot_container_up Telegram bot application container running"
     echo "# TYPE kosatka_bot_container_up gauge"
     echo "kosatka_bot_container_up{container=\"under-behind-app-1\"} $b"
+  fi
+  # Bot database commercial metrics (on the bot host only).
+  if command -v docker >/dev/null 2>&1 && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^under-behind-db-1$'; then
+    bq() { docker exec under-behind-db-1 sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1"' sh "$1" 2>/dev/null; }
+    paying=$(bq "select count(distinct user_id) from payments where status='succeeded' and amount>0")
+    active_subs=$(bq "select count(*) from subscriptions where status='active' and expires_at > now()")
+    auto_ren=$(bq "select count(*) from renewal_agreements where status='active'")
+    echo "# HELP kosatka_bot_paying_users Paying clients in the bot database"
+    echo "# TYPE kosatka_bot_paying_users gauge"
+    [ -n "$paying" ] && echo "kosatka_bot_paying_users $paying"
+    echo "# HELP kosatka_bot_active_subscriptions Active bot subscriptions"
+    echo "# TYPE kosatka_bot_active_subscriptions gauge"
+    [ -n "$active_subs" ] && echo "kosatka_bot_active_subscriptions $active_subs"
+    echo "# HELP kosatka_bot_auto_renewals Active auto-renewal agreements"
+    echo "# TYPE kosatka_bot_auto_renewals gauge"
+    [ -n "$auto_ren" ] && echo "kosatka_bot_auto_renewals $auto_ren"
+    echo "# HELP kosatka_bot_revenue_rub Payment revenue in rubles by window (succeeded payments)"
+    echo "# TYPE kosatka_bot_revenue_rub gauge"
+    bq "select '24h', coalesce(sum(amount),0) from payments where status='succeeded' and created_at > now() - interval '24 hours' union all select '7d', coalesce(sum(amount),0) from payments where status='succeeded' and created_at > now() - interval '7 days' union all select '30d', coalesce(sum(amount),0) from payments where status='succeeded' and created_at > now() - interval '30 days'" | while IFS='|' read -r w v; do [ -n "$w" ] && echo "kosatka_bot_revenue_rub{window=\"$w\"} $v"; done
+    echo "# HELP kosatka_bot_payments Payment attempts by status in last 24h"
+    echo "# TYPE kosatka_bot_payments gauge"
+    bq "select status, count(*) from payments where created_at > now() - interval '24 hours' group by status" | while IFS='|' read -r st v; do [ -n "$st" ] && echo "kosatka_bot_payments{status=\"$st\"} $v"; done
   fi
 } > "$OUT"
 chmod 644 "$OUT"

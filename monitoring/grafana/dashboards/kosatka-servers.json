@@ -518,7 +518,7 @@
       },
       "targets": [
         {
-          "expr": "rate(node_netstat_UdpInErrors{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
+          "expr": "rate(node_netstat_Udp_InErrors{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
           "legendFormat": "{{host}} UdpInErrors",
           "refId": "A",
           "datasource": {
@@ -527,7 +527,7 @@
           }
         },
         {
-          "expr": "rate(node_netstat_UdpRcvbufErrors{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
+          "expr": "rate(node_netstat_Udp_RcvbufErrors{job=\"node\",host=~\"$host\",country=~\"$country\"}[$interval])",
           "legendFormat": "{{host}} UdpRcvbufErrors",
           "refId": "B",
           "datasource": {

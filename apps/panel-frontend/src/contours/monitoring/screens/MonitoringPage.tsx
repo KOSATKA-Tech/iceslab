@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 /** KOSATKA monitoring: Grafana is proxied behind the authenticated panel. */
 export function MonitoringPage() {
   const { t } = useTranslation();
-  const src = '/api/monitoring/grafana/d/kosatka-vpn?orgId=1&kiosk&refresh=30s';
+  const src = '/api/monitoring/grafana/d/kosatka-overview?orgId=1&kiosk&refresh=30s';
   return (
     <Stack gap="md" style={{ height: '100%' }}>
       <Box>

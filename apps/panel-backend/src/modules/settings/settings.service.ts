@@ -279,19 +279,19 @@ export function renderAnnounce(
 }
 
 /**
- * Format a byte count as the closest human unit (KiB / MiB / GiB / TiB).
- * Used for `{{TRAFFIC_LEFT}}` substitution. Returns "∞" for null
- * (unlimited subscription).
+ * Format a byte count in decimal units (B / KB / MB / GB / TB), matching the
+ * bot and public 1 TB = 10^12 bytes quota.
+ * Used for `{{TRAFFIC_LEFT}}` substitution. Returns "∞" for null.
  */
 export function formatBytes(bytes: bigint | null): string {
   if (bytes === null) return '∞';
   const n = Number(bytes);
   if (n < 0) return '0';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let v = n;
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
     i += 1;
   }
   return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
