@@ -28,7 +28,9 @@
       "react-router": ">=7.18.5 <8",
       "cross-spawn": ">=7.1.1",
       "effect": ">=3.22.1 <4",
-      "axios": ">=1.21.0"
+      "axios": ">=1.21.0",
+      "browserslist": ">=4.28.7",
+      "parse5": ">=8.1.1"
     },
     "auditConfig": {
       "ignoreGhsas": [
