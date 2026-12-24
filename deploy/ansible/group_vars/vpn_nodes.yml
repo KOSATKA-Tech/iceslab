@@ -1,0 +1,85 @@
+# Defaults for the VPN fleet. Per-host facts (address, role, engines, mgmt
+# address, TCP forwarding) live in the inventory.
+
+# ───── Node agent ─────
+node_repo_dir: "/opt/iceslab-node"
+node_mtls_port: 1337
+node_panel_url: "https://panel.kosatka.tech"
+node_installer_url: "https://raw.githubusercontent.com/KOSATKA-Tech/iceslab/{{ node_agent_ref }}/scripts/install-iceslab-node.sh"
+node_installer_path: "/root/install-iceslab-node.sh"
+node_bootstrap_token_file: "/root/iceslab-bootstrap.token"
+
+# Engines come from the inventory (node_engines). The installer takes them as
+# one comma-separated --engines argument, and an empty list installs the agent
+# alone, with the cores added later from the panel.
+node_engines_arg: "{{ node_engines | join(',') }}"
+
+# The installer hardcodes 22/tcp in its own firewall step and writes port 22
+# into its fail2ban jail, while the fleet runs SSH on 2222. This role manages
+# the firewall itself, so the installer runs with SKIP_FIREWALL=1 and gets the
+# real port through SSH_PORT for its fail2ban jail.
+node_installer_fail2ban: true
+node_installer_harden_ufw: false
+node_installer_realistic_fallback: false
+node_installer_reset: false
+# --panel-ip: the mTLS port is opened to the panel's address only. Without it
+# the installer opens the port to the world and warns about it.
+node_panel_ips_arg: "{{ kosatka_panel_public_ips | join(',') }}"
+
+# nodes.yml converges an existing node and leaves the agent alone.
+# provision-node.yml sets this to true and needs a fresh bootstrap token.
+node_install_agent: false
+# sha256 of /usr/local/bin/iceslab-node the fleet is expected to run. Empty
+# means "do not check". Production nodes run
+# 643bb072ec6a76ce4d4b07ebe5f27811c74ef4aad965936373aa16eb509b1ef0.
+node_agent_binary_sha256: "643bb072ec6a76ce4d4b07ebe5f27811c74ef4aad965936373aa16eb509b1ef0"
+
+# ───── Management WireGuard ─────
+# Only the node side is managed here. The hub side on the panel lives in
+# production and is not in Git, see docs/ARCHITECTURE.md.
+node_mgmt_interface: "mgmt"
+node_mgmt_listen_port: "{{ kosatka_mgmt_wg_port }}"
+node_mgmt_enabled: true
+node_mgmt_address: ""          # per host, from the inventory
+node_mgmt_peer_endpoint: "REPLACE_ME"    # panel endpoint host:port
+node_mgmt_peer_public_key: "REPLACE_ME"  # panel public key, from the vault
+# This node's own private key, looked up in the vault file by inventory name.
+node_mgmt_private_key: "{{ node_wg_private_keys[inventory_hostname] }}"
+node_mgmt_allowed_ips: "{{ kosatka_mgmt_nodes_network }},{{ kosatka_mgmt_panel_network }}"
+node_mgmt_keepalive: 25
+
+# ───── Firewall ─────
+# The role opens only what the node needs to be managed: SSH from the allowlist,
+# the mTLS port from the panel, node_exporter from the monitoring host and the
+# management WireGuard port. Protocol ports are opened by the node-agent itself
+# when the panel pushes a binding (the agent writes /etc/ufw/user.rules), so
+# this tree does not keep a second copy of the panel's port map.
+kosatka_ufw_rules_from_sources:
+  - {port: "{{ kosatka_ssh_port }}", proto: tcp, action: limit, sources: "{{ kosatka_ssh_allowlist }}"}
+  - {port: "{{ node_mtls_port }}", proto: tcp, action: allow, sources: "{{ kosatka_panel_public_ips }}"}
+  - {port: "{{ node_exporter_port }}", proto: tcp, action: allow, sources: "{{ kosatka_bot_public_ips }}"}
+
+# Rules that are open to the internet.
+kosatka_ufw_rules_open:
+  - {port: "{{ kosatka_mgmt_wg_port }}", proto: udp, action: allow}
+
+# Protocol ports are not listed here on purpose: they follow the panel's
+# bindings, and the node-agent writes the matching ufw rules itself when the
+# panel pushes a binding. Add an entry to kosatka_ufw_rules_open (in this file
+# or in host_vars) only for a port the agent does not open.
+
+# ───── SSH ─────
+# Reverse control tunnels are allowed on the exit that carries them and on the
+# panel; everywhere else forwarding is off. The inventory sets this per host.
+ssh_allow_tcp_forwarding: false
+
+# ───── Variables a play refuses to start without ─────
+kosatka_required_vars:
+  - node_mgmt_peer_endpoint
+  - node_mgmt_peer_public_key
+  - kosatka_mgmt_wg_port
+  - kosatka_panel_public_ips
+  - kosatka_bot_public_ips
+  - node_exporter_version
+  - node_exporter_sha256_amd64
+  - node_agent_ref_sha

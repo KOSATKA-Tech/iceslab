@@ -1,0 +1,13 @@
+# Example of a per-host override. Copy to host_vars/<hostname>.yml and edit.
+#
+# This host carries a reverse control tunnel, so TCP forwarding through sshd
+# stays on here while the rest of the fleet has it off. The inventory already
+# sets ssh_allow_tcp_forwarding for the exit that needs it; this file shows the
+# other kind of override: a firewall rule that only this machine needs.
+#
+# kosatka_ufw_rules_open:
+#   - {port: "{{ kosatka_mgmt_wg_port }}", proto: udp, action: allow}
+#   - {port: 8443, proto: tcp, action: allow}
+#
+# Any group variable can be overridden the same way. A host_vars file wins over
+# group_vars, and the inventory's host-level keys win over both.

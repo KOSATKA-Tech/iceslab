@@ -1,0 +1,21 @@
+---
+# Full convergence of the fleet. Run it with --check first, then for real.
+#
+#   ansible-playbook site.yml --check --diff
+#   ansible-playbook site.yml
+#
+# The order is deliberate: the panel first (it is the source of truth for the
+# nodes), then the bot and the monitoring stack on their shared host, then the
+# VPN nodes one at a time.
+
+- name: Panel
+  ansible.builtin.import_playbook: panel.yml
+
+- name: Bot
+  ansible.builtin.import_playbook: bot.yml
+
+- name: Monitoring
+  ansible.builtin.import_playbook: monitoring.yml
+
+- name: VPN nodes
+  ansible.builtin.import_playbook: nodes.yml

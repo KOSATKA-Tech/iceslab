@@ -1,0 +1,93 @@
+# Panel host. The rendered /opt/iceslab/.env.production is built from two
+# dicts: panel_env (values that are not secret) and panel_secrets (from the
+# vault file, see secrets.example.yml). The template writes both, so a new key
+# is a new entry here and not a template edit.
+
+panel_repo_dir: "/opt/iceslab"
+panel_domain: "panel.kosatka.tech"
+panel_public_url: "https://{{ panel_domain }}"
+panel_subscription_public_url: "https://sub.kosatka.tech"
+
+# Converge through scripts/install-iceslab.sh (Docker, checkout, build,
+# migrate, up, host Caddy). Set to false to only render the env file and the
+# backup units, for a host that is managed by hand.
+panel_use_installer: true
+# Force a rebuild even when the checkout already sits at panel_ref_sha.
+panel_force_deploy: false
+
+panel_env:
+  # ───── Postgres / Redis (the password is in panel_secrets) ─────
+  POSTGRES_USER: "iceslab"
+  POSTGRES_DB: "iceslab"
+  REDIS_URL: "redis://redis:6379"
+
+  # ───── Auth ─────
+  JWT_EXPIRES_IN: "24h"
+
+  # ───── Public surface ─────
+  PUBLIC_URL: "{{ panel_public_url }}"
+  CORS_ORIGIN: "{{ panel_public_url }}"
+  HYSTERIA_PUBLIC_PORT: "443"
+  SUBSCRIPTION_PATH_PREFIX: "/sub"
+  SUBSCRIPTION_PUBLIC_URL: "{{ panel_subscription_public_url }}"
+  LOG_LEVEL: "info"
+
+  # ───── Security ─────
+  # 3 = frontend nginx + host Caddy + Cloudflare in front of it.
+  TRUST_PROXY_HOPS: "3"
+  PANEL_PUBLIC_IP: "{{ panel_public_ip }}"
+  RATE_LIMIT_SUB_PER_MIN: "30"
+  RATE_LIMIT_BOOTSTRAP_PER_MIN: "10"
+  RATE_LIMIT_HEARTBEAT_PER_MIN: "120"
+  RATE_LIMIT_SUB_IP_PER_MIN: "120"
+  LOGIN_LOCKOUT_FAILURES: "10"
+  LOGIN_LOCKOUT_DURATION_MIN: "5"
+  LOGIN_LOCKOUT_WINDOW_MIN: "10"
+  ACME_DEFAULT_EMAIL: ""
+  ADMIN_ALLOWED_COUNTRIES: ""
+  HONEYPOT_BLACKLIST_TTL_SEC: "3600"
+  TELEGRAM_NOTIFY_LOGIN_EVENTS: "false"
+
+  # ───── Frontend ─────
+  VITE_API_BASE_URL: ""
+  FRONTEND_PORT: "8080"
+  # Loopback is load-bearing: a docker-published port is DNAT'd before ufw's
+  # filter chains, so the firewall cannot close it afterwards.
+  FRONTEND_BIND: "127.0.0.1"
+
+  # ───── Monitoring ─────
+  GRAFANA_URL: "http://{{ kosatka_grafana_bind_address }}:3000/api/monitoring/grafana"
+  HWID_MAX_DEVICES_PER_USER: "1000"
+
+# Keys that are not in the panel's own example file but are read by the
+# backend. Keep this empty unless a new backend variable appears.
+panel_env_extra: {}
+
+# ───── Firewall ─────
+# Caddy terminates TLS on 80/443. The SPA port stays on loopback, so it needs
+# no rule: a docker-published port bypasses ufw anyway, which is why
+# FRONTEND_BIND is 127.0.0.1 and not a firewall rule.
+kosatka_ufw_rules_from_sources:
+  - {port: "{{ kosatka_ssh_port }}", proto: tcp, action: limit, sources: "{{ kosatka_ssh_allowlist }}"}
+  # Prometheus on the bot host scrapes the panel's node_exporter over the
+  # management network.
+  - {port: "{{ node_exporter_port }}", proto: tcp, action: allow, sources: ["{{ kosatka_mgmt_panel_network }}"]}
+
+kosatka_ufw_rules_open:
+  - {port: 80, proto: tcp, action: allow}
+  - {port: 443, proto: tcp, action: allow}
+
+# ───── Backups ─────
+panel_backup_dir: "/opt/iceslab/backups"
+panel_backup_script: "{{ panel_repo_dir }}/scripts/ops/backup-db-age.sh"
+panel_backup_service: "iceslab-backup-age.service"
+panel_backup_timer: "iceslab-backup-age.timer"
+panel_backup_container: "iceslab-prod-postgres"
+
+kosatka_required_vars:
+  - panel_public_ip
+  - panel_ref_sha
+  - kosatka_panel_public_ips
+  - kosatka_bot_public_ips
+  - node_exporter_version
+  - node_exporter_sha256_amd64

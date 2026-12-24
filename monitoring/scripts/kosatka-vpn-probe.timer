@@ -1,0 +1,10 @@
+[Unit]
+Description=KOSATKA end-to-end VPN probe timer
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=300s
+Unit=kosatka-vpn-probe.service
+
+[Install]
+WantedBy=timers.target

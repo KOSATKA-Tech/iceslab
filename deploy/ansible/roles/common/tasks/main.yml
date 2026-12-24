@@ -1,0 +1,111 @@
+---
+# Base configuration every KOSATKA host gets: packages, timezone, SSH
+# hardening, fail2ban, node_exporter, the host metrics timer, logrotate and the
+# firewall.
+#
+# The role deliberately does not manage the SSH port. It asserts that the port
+# sshd listens on is the port the inventory connects on, because writing a
+# wrong Port into sshd_config locks everybody out of the machine.
+
+- name: Install the base packages
+  ansible.builtin.apt:
+    name: "{{ common_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian'
+
+- name: Read the current timezone
+  ansible.builtin.command: timedatectl show --property=Timezone --value
+  changed_when: false
+  check_mode: false
+  register: common_timezone_current
+
+- name: Set the timezone
+  ansible.builtin.command: "timedatectl set-timezone {{ common_timezone }}"
+  when: common_timezone_current.stdout | trim != common_timezone
+  changed_when: true
+
+# ───── SSH ─────
+
+- name: Read the effective sshd configuration
+  ansible.builtin.command: sshd -T
+  changed_when: false
+  check_mode: false
+  register: common_sshd_effective
+
+- name: Collect the ports sshd listens on
+  ansible.builtin.set_fact:
+    common_sshd_ports: "{{ common_sshd_effective.stdout | regex_findall('(?m)^port (\\d+)$') }}"
+
+- name: Refuse to continue when sshd does not listen on the inventory port
+  ansible.builtin.assert:
+    that:
+      - kosatka_ssh_port | string in common_sshd_ports
+    fail_msg: >-
+      sshd слушает на портах {{ common_sshd_ports | join(', ') }}, а инвентарь
+      подключается на {{ kosatka_ssh_port }}. Поправь ansible_port в инвентаре
+      или конфигурацию sshd. Роль не меняет порт сама, чтобы не отрезать доступ.
+    success_msg: "sshd слушает на {{ kosatka_ssh_port }}, как и ожидает инвентарь"
+
+- name: Write the SSH hardening drop-in
+  ansible.builtin.template:
+    src: sshd-50-kosatka.conf.j2
+    dest: "{{ kosatka_ssh_dropin }}"
+    owner: root
+    group: root
+    mode: "0600"
+  notify: common reload sshd
+
+- name: Validate the sshd configuration
+  ansible.builtin.command: sshd -t
+  changed_when: false
+  check_mode: false
+
+# ───── fail2ban ─────
+
+- name: Create the fail2ban jail directory
+  ansible.builtin.file:
+    path: /etc/fail2ban/jail.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the fail2ban jail
+  ansible.builtin.template:
+    src: fail2ban-kosatka.local.j2
+    dest: /etc/fail2ban/jail.d/kosatka.local
+    owner: root
+    group: root
+    mode: "0640"
+  notify: common restart fail2ban
+
+- name: Enable fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    enabled: true
+    state: started
+
+# ───── node_exporter ─────
+
+- name: Install node_exporter
+  ansible.builtin.import_tasks: node_exporter.yml
+  when: node_exporter_enabled | bool
+
+# ───── KOSATKA host metrics ─────
+
+- name: Install the host metrics timer
+  ansible.builtin.import_tasks: metrics.yml
+  when: kosatka_metrics_enabled | bool
+
+# ───── logrotate ─────
+
+- name: Install the logrotate configuration and timer
+  ansible.builtin.import_tasks: logrotate.yml
+  when: kosatka_logrotate_enabled | bool
+
+# ───── Firewall ─────
+
+- name: Configure the firewall
+  ansible.builtin.import_tasks: ufw.yml

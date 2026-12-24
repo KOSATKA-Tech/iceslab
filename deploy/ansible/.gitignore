@@ -1,0 +1,23 @@
+# Secrets and vault material never reach Git. The tracked example stays:
+#   secrets.example.yml is the shape, the real file is a vault-encrypted copy
+#   of it that lives outside the repository (or in the private KDBX).
+!secrets.example.yml
+
+# ansible-vault password files
+.vault_pass
+.vault_pass.*
+*.vault_pass
+
+# Encrypted or plaintext secret variable files
+inventory/**/secrets.yml
+inventory/**/*.vault.yml
+group_vars/**/secrets.yml
+group_vars/**/*.vault.yml
+host_vars/**/secrets.yml
+host_vars/**/*.vault.yml
+*.secrets.yml
+
+# Runtime leftovers
+.ansible_fact_cache/
+*.retry
+__pycache__/

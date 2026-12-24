@@ -1,0 +1,10 @@
+[Unit]
+Description=KOSATKA VPN metrics refresh timer
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=30s
+Unit=kosatka-metrics.service
+
+[Install]
+WantedBy=timers.target

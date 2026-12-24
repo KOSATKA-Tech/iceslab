@@ -1,0 +1,36 @@
+---
+# Log rotation for the paths KOSATKA writes itself. The production hosts run a
+# kosatka-logrotate.timer that is not in Git; this is an equivalent pair, not a
+# copy of it (see docs/OPERATIONS.md).
+
+- name: Install the logrotate configuration
+  ansible.builtin.template:
+    src: logrotate-kosatka.j2
+    dest: /etc/logrotate.d/kosatka
+    owner: root
+    group: root
+    mode: "0644"
+  when: kosatka_logrotate_paths | length > 0
+
+- name: Install the logrotate unit
+  ansible.builtin.template:
+    src: kosatka-logrotate.service.j2
+    dest: /etc/systemd/system/kosatka-logrotate.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the logrotate timer
+  ansible.builtin.template:
+    src: kosatka-logrotate.timer.j2
+    dest: /etc/systemd/system/kosatka-logrotate.timer
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable the logrotate timer
+  ansible.builtin.systemd:
+    name: kosatka-logrotate.timer
+    enabled: true
+    state: started
+    daemon_reload: true

@@ -1,0 +1,16 @@
+---
+- name: common reload sshd
+  ansible.builtin.service:
+    name: ssh
+    state: reloaded
+
+- name: common restart fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    state: restarted
+
+- name: common restart node_exporter
+  ansible.builtin.systemd:
+    name: node_exporter
+    state: restarted
+    daemon_reload: true

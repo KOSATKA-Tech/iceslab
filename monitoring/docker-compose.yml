@@ -15,7 +15,9 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=90d
-      - --web.listen-address=127.0.0.1:9090
+      # Loopback for host-local clients, plus the bot Docker network via the
+      # host gateway; UFW denies public access to 9090/9093.
+      - --web.listen-address=0.0.0.0:9090
   alertmanager:
     image: prom/alertmanager:v0.27.0
     container_name: kosatka-alertmanager
@@ -27,7 +29,7 @@ services:
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
-      - --web.listen-address=127.0.0.1:9093
+      - --web.listen-address=0.0.0.0:9093
       - --cluster.listen-address=
   blackbox:
     image: prom/blackbox-exporter:v0.25.0

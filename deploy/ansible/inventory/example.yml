@@ -1,0 +1,64 @@
+# Shape of an inventory file. Copy to inventory/<name>.yml, fill in, and pass
+# it explicitly:
+#
+#   ansible-playbook -i inventory/<name>.yml site.yml --check
+#
+# Every host needs: a reachable address, the SSH port, and for a VPN node its
+# role and its engines. Everything else has a default in group_vars.
+
+all:
+  vars:
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+
+  children:
+    panel:
+      hosts:
+        panel-01:
+          ansible_host: panel.example.com
+          ansible_port: 22
+          panel_public_ip: "203.0.113.10"
+
+    bot:
+      hosts:
+        bot-01:
+          ansible_host: 203.0.113.20
+          ansible_port: 2222
+          bot_public_ip: "203.0.113.20"
+
+    monitoring:
+      hosts:
+        bot-01:
+
+    vpn_nodes:
+      children:
+        entry:
+          hosts:
+            exit3:
+              ansible_host: 198.51.100.31
+              node_role: entry
+              node_country: lv
+              node_engines: [xray, hysteria, amneziawg]
+              node_mgmt_address: "10.77.0.11/32"
+              ssh_allow_tcp_forwarding: false
+        transit:
+          hosts:
+            exit5:
+              ansible_host: 198.51.100.32
+              node_role: transit
+              node_country: ru
+              node_engines: [xray, hysteria]
+              node_mgmt_address: "10.77.0.12/32"
+              ssh_allow_tcp_forwarding: false
+        exit:
+          hosts:
+            exit7:
+              ansible_host: 198.51.100.33
+              node_role: exit
+              node_country: de
+              node_engines: [xray, hysteria, amneziawg]
+              node_mgmt_address: "10.77.0.13/32"
+              ssh_allow_tcp_forwarding: true
+
+      vars:
+        ansible_port: 2222

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily KOSATKA under-behind encrypted backup
+
+[Timer]
+OnCalendar=*-*-* 04:15:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+Unit={{ bot_backup_service }}
+
+[Install]
+WantedBy=timers.target

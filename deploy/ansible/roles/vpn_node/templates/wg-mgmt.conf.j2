@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/vpn_node). Do not edit by hand.
+[Interface]
+PrivateKey = {{ node_mgmt_private_key }}
+Address = {{ node_mgmt_address }}
+ListenPort = {{ node_mgmt_listen_port }}
+
+[Peer]
+PublicKey = {{ node_mgmt_peer_public_key }}
+Endpoint = {{ node_mgmt_peer_endpoint }}
+AllowedIPs = {{ node_mgmt_allowed_ips }}
+PersistentKeepalive = {{ node_mgmt_keepalive }}

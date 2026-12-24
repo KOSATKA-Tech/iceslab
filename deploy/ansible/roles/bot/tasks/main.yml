@@ -1,0 +1,194 @@
+---
+# Bot host (under-behind): pinned checkout, rendered .env, the compose stack,
+# the firewall rule for the monitoring ports and the encrypted backup timer.
+#
+# The compose file of that repository owns the containers. It runs the
+# `migrations` service (alembic upgrade head) as a dependency of the app, so
+# this role does not run migrations itself; it checks that they exited cleanly.
+
+- name: Refuse to run without the secret variables
+  ansible.builtin.assert:
+    that:
+      - bot_secrets is defined
+      - bot_secrets is mapping
+      - "'REPLACE_ME' not in (bot_secrets | string)"
+    fail_msg: >-
+      bot_secrets не заданы или содержат REPLACE_ME. Заполни их в
+      зашифрованном файле (см. secrets.example.yml).
+
+- name: Refuse to run with placeholders in the rendered environment
+  ansible.builtin.assert:
+    that:
+      - "'REPLACE_ME' not in (item.value | string)"
+    fail_msg: "Переменная {{ item.key }} всё ещё REPLACE_ME."
+  loop: "{{ (bot_env | dict2items) + (bot_env_extra | dict2items) }}"
+
+# ───── Pinned checkout ─────
+
+- name: Create the checkout directory
+  ansible.builtin.file:
+    path: "{{ bot_repo_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Check out the pinned bot commit
+  ansible.builtin.git:
+    repo: "{{ bot_repo_url }}"
+    dest: "{{ bot_repo_dir }}"
+    version: "{{ bot_ref_sha }}"
+    force: true
+    accept_hostkey: true
+  register: bot_checkout
+
+- name: Read the checked out commit
+  ansible.builtin.command: git -C {{ bot_repo_dir }} rev-parse HEAD
+  changed_when: false
+  check_mode: false
+  register: bot_head
+
+- name: Refuse to continue when the checkout is not the pinned commit
+  ansible.builtin.assert:
+    that:
+      - bot_head.stdout | trim == bot_ref_sha
+    fail_msg: >-
+      В {{ bot_repo_dir }} сейчас {{ bot_head.stdout | trim }}, а закреплён
+      {{ bot_ref_sha }}. Проверь, что коммит доступен из
+      {{ bot_ref_branch }}.
+
+- name: Check that the backup script is in the checkout
+  ansible.builtin.stat:
+    path: "{{ bot_backup_script }}"
+  register: bot_backup_script_stat
+
+- name: Refuse to continue without the backup script
+  ansible.builtin.assert:
+    that:
+      - bot_backup_script_stat.stat.exists
+    fail_msg: >-
+      В закреплённом коммите нет {{ bot_backup_script }}. Скрипт бэкапа
+      должен лежать в репозитории бота, иначе он не версионируется вместе с
+      кодом, который он бэкапит.
+
+# ───── Configuration ─────
+
+- name: Render the bot environment
+  ansible.builtin.template:
+    src: bot.env.j2
+    dest: "{{ bot_repo_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+  no_log: true
+  register: bot_env_file
+
+# ───── Stack ─────
+
+- name: Validate the compose file
+  ansible.builtin.command: docker compose config -q
+  args:
+    chdir: "{{ bot_repo_dir }}"
+  changed_when: false
+  check_mode: false
+
+- name: Bring the bot stack up
+  ansible.builtin.command: docker compose up -d --build
+  args:
+    chdir: "{{ bot_repo_dir }}"
+  register: bot_compose_up
+  changed_when: bot_compose_up.stdout | regex_search('(Created|Started|Recreated|Built)') is not none
+  when: not ansible_check_mode
+
+- name: Read the state of the migrations container
+  ansible.builtin.command: docker compose ps -a migrations
+  args:
+    chdir: "{{ bot_repo_dir }}"
+  changed_when: false
+  check_mode: false
+  register: bot_migrations
+  when: not ansible_check_mode
+
+- name: Refuse to continue when the migrations did not succeed
+  ansible.builtin.assert:
+    that:
+      - "'Exited (0)' in bot_migrations.stdout"
+    fail_msg: >-
+      Контейнер миграций не завершился успешно. Вывод:
+      {{ bot_migrations.stdout }}
+  when: not ansible_check_mode
+
+# ───── Monitoring ports for the bot network ─────
+# The application reads Prometheus and Alertmanager through the Docker gateway,
+# so those two ports are opened for the subnet compose actually created. The
+# role reads the subnet instead of assuming one: a hardcoded 172.18.0.0/16
+# breaks the moment Docker picks another range.
+
+- name: Read the subnet of the bot Docker network
+  ansible.builtin.command: >-
+    docker network inspect {{ bot_docker_network }}
+    --format {{ '{{range .IPAM.Config}}{{.Subnet}}{{end}}' }}
+  changed_when: false
+  check_mode: false
+  register: bot_network_subnet
+  when: not ansible_check_mode
+
+- name: Open the monitoring ports for the bot network
+  ansible.builtin.shell: |
+    set -euo pipefail
+    changed=0
+    for port in 9090 9093; do
+      out="$(ufw allow from {{ bot_network_subnet.stdout | trim }} to any port "$port" proto tcp 2>&1 || true)"
+      case "$out" in *"Skipping adding existing rule"*) ;; *) changed=1 ;; esac
+    done
+    echo "ufw_changed=${changed}"
+  args:
+    executable: /bin/bash
+  register: bot_ufw_monitoring
+  changed_when: "'ufw_changed=1' in bot_ufw_monitoring.stdout"
+  when: not ansible_check_mode
+
+# ───── Encrypted backups ─────
+
+- name: Check that the age recipient exists
+  ansible.builtin.stat:
+    path: "{{ kosatka_backup_recipient_file }}"
+  register: bot_recipient
+
+- name: Refuse to run without the backup recipient
+  ansible.builtin.assert:
+    that:
+      - bot_recipient.stat.exists
+    fail_msg: >-
+      На хосте нет {{ kosatka_backup_recipient_file }}. Публичный ключ age для
+      бэкапов кладётся туда вручную.
+
+- name: Create the backup directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ bot_backup_dir }}"
+    - "{{ kosatka_backup_recipient_file | dirname }}"
+
+- name: Install the backup units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - "{{ bot_backup_service }}"
+    - "{{ bot_backup_timer }}"
+
+- name: Enable the backup timer
+  ansible.builtin.systemd:
+    name: "{{ bot_backup_timer }}"
+    enabled: true
+    state: started
+    daemon_reload: true

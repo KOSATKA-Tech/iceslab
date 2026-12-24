@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily KOSATKA Iceslab panel encrypted backup
+
+[Timer]
+OnCalendar=*-*-* 03:40:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+Unit=iceslab-backup-age.service
+
+[Install]
+WantedBy=timers.target

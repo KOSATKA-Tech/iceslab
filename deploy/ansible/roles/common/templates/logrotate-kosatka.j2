@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/common). Rotated by kosatka-logrotate.timer.
+{% for path in kosatka_logrotate_paths %}
+{{ path }} {
+    daily
+    rotate {{ kosatka_logrotate_keep }}
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}
+{% endfor %}

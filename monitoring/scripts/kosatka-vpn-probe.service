@@ -1,0 +1,17 @@
+[Unit]
+Description=KOSATKA end-to-end VPN probe (node_exporter textfile collector)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Nice=10
+# The probe script has the core paths and the subscription file path baked in,
+# so a missing binary or a missing subscription URL has to fail the unit loudly
+# instead of writing a file full of zeroes that reads as "every profile is
+# down". Both checks run before the probe.
+ExecStartPre=/usr/bin/test -x /opt/kosatka-probe/xray
+ExecStartPre=/usr/bin/test -x /opt/kosatka-probe/hysteria
+ExecStartPre=/usr/bin/test -r /etc/kosatka-probe/sub_url
+ExecStart=/usr/bin/python3 /opt/kosatka-monitoring/scripts/kosatka-vpn-probe.py

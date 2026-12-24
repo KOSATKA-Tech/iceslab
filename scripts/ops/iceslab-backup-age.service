@@ -1,0 +1,23 @@
+[Unit]
+Description=KOSATKA Iceslab panel encrypted Postgres backup (age)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# Defaults match the production host. Override them in
+# /etc/kosatka-backup/backup.env (0600, root) instead of editing this unit.
+Environment=ENV_FILE=/opt/iceslab/.env.production
+Environment=BACKUP_DIR=/opt/iceslab/backups
+Environment=PG_CONTAINER=iceslab-prod-postgres
+Environment=AGE_BIN=/usr/local/bin/age
+Environment=AGE_RECIPIENT_FILE=/etc/kosatka-backup/recipient.txt
+Environment=RETENTION_DAYS=14
+EnvironmentFile=-/etc/kosatka-backup/backup.env
+# The script comes from the pinned panel checkout, so the backup code is the
+# code that is deployed, not a copy that drifts.
+ExecStart=/usr/bin/env bash /opt/iceslab/scripts/ops/backup-db-age.sh

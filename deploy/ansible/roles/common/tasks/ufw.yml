@@ -1,0 +1,77 @@
+---
+# ufw, driven by the rules the group_vars of this host define.
+#
+# ansible-core has no ufw module, and this tree uses ansible.builtin only, so
+# the rules are applied through ufw itself. Idempotency comes from ufw: adding
+# a rule that already exists prints "Skipping adding existing rule" and changes
+# nothing, and the task reports changed only when at least one rule was really
+# added.
+#
+# The rules come from the group_vars of this host:
+#   kosatka_ufw_rules_from_sources: [{port, proto, action, sources: [...]}]
+#   kosatka_ufw_rules_open:        [{port, proto, action}]
+# `sources` must be a list. A comma-separated string would be iterated
+# character by character and produce one rule per letter.
+#
+# Order matters: the SSH rule is applied before the firewall is enabled, so a
+# run can never cut the connection it came in on.
+#
+# --check does not touch the firewall: ufw has no dry-run mode, so the whole
+# block is skipped in check mode and the final assertion is skipped with it.
+
+- name: Read the current firewall state
+  ansible.builtin.command: ufw status verbose
+  changed_when: false
+  check_mode: false
+  register: common_ufw_status
+
+- name: Apply the firewall rules
+  ansible.builtin.shell: |
+    set -euo pipefail
+    changed=0
+    {% for rule in kosatka_ufw_rules_from_sources | default([]) %}
+    {% for source in rule.sources %}
+    out="$(ufw {{ rule.action }} from {{ source }} to any port {{ rule.port }} proto {{ rule.proto }} 2>&1 || true)"
+    case "$out" in *"Skipping adding existing rule"*) ;; *) changed=1 ;; esac
+    {% endfor %}
+    {% endfor %}
+    {% for rule in kosatka_ufw_rules_open | default([]) %}
+    out="$(ufw {{ rule.action }} {{ rule.port }}/{{ rule.proto }} 2>&1 || true)"
+    case "$out" in *"Skipping adding existing rule"*) ;; *) changed=1 ;; esac
+    {% endfor %}
+    echo "ufw_changed=${changed}"
+  args:
+    executable: /bin/bash
+  register: common_ufw_apply
+  changed_when: "'ufw_changed=1' in common_ufw_apply.stdout"
+  when: not ansible_check_mode
+
+- name: Set the default policies and enable the firewall
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ufw default deny incoming
+    ufw default allow outgoing
+    ufw --force enable
+  args:
+    executable: /bin/bash
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - "'Status: active' not in common_ufw_status.stdout"
+
+- name: Read the firewall state after the run
+  ansible.builtin.command: ufw status verbose
+  changed_when: false
+  check_mode: false
+  register: common_ufw_status_after
+  when: not ansible_check_mode
+
+- name: Refuse to continue when the firewall is not in the expected state
+  ansible.builtin.assert:
+    that:
+      - "'Status: active' in common_ufw_status_after.stdout"
+      - "'Default: deny (incoming)' in common_ufw_status_after.stdout"
+    fail_msg: >-
+      ufw не активен или политика по умолчанию не deny. Состояние:
+      {{ common_ufw_status_after.stdout }}
+  when: not ansible_check_mode

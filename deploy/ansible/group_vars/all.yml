@@ -1,0 +1,115 @@
+# Values shared by every host: pinned references, versions and paths.
+#
+# Rule for this tree: a role never contains an address, a hostname, a port, a
+# token or a path that belongs to one environment. Anything like that is a
+# variable here, in a group_vars file, in host_vars or in the inventory.
+
+# ───── Where the Ansible tree finds the repository ─────
+# playbook_dir is deploy/ansible, so this points at the repository root of the
+# checkout the control node runs from. Roles copy files (the backup script, the
+# monitoring assets) from here, so the control node must have the same commit
+# the target hosts are pinned to.
+kosatka_repo_root: "{{ playbook_dir }}/../.."
+
+# ───── Panel: pinned code ─────
+iceslab_repo_url: "https://github.com/KOSATKA-Tech/iceslab.git"
+# Production runs commit 6c287181 ("Merge pull request #21 from
+# KOSATKA-Tech/feat/obfuscation-templates"), which is 63 commits after tag
+# v0.3.1 and is not a tag itself. The installer cannot clone an arbitrary
+# commit, so roles/panel creates the checkout at this commit itself and then
+# hands the installer an existing checkout.
+panel_ref_sha: "6c287181f2e681ee390b935a52701d7566f3c4a8"
+# The branch the pinned commit must be reachable from. Used only for the
+# fetch; the checkout is verified against panel_ref_sha.
+panel_ref_branch: "main"
+
+# ───── Node agent: pinned code ─────
+# scripts/install-iceslab-node.sh defaults to tag v0.3.1 and hands over to the
+# installer of the ref it is asked for. The commit behind the tag has to be
+# pinned too, otherwise a re-pointed tag installs something else.
+node_agent_ref: "v0.3.1"
+node_agent_ref_sha: "5db461a9bb486d67992abec21a69ee7e04ab7950"   # v0.3.1 tag commit
+
+# ───── Bot: pinned code ─────
+bot_repo_url: "https://github.com/KOSATKA-Tech/under-behind.git"
+# Production runs f9a6635 on branch fix/setup-client-links.
+bot_ref_sha: "f9a6635f4dea51d2c3dcc792749d4393b9c73e66"
+bot_ref_branch: "fix/setup-client-links"
+
+# ───── Public addresses other hosts need ─────
+# The panel's public egress address: every node opens its mTLS port to it only.
+kosatka_panel_public_ips:
+  - "62.60.187.171"
+# The bot host runs the monitoring stack and scrapes node_exporter on the nodes.
+kosatka_bot_public_ips:
+  - "95.182.80.221"
+# SSH is reachable from the panel and the bot host only.
+kosatka_ssh_allowlist: "{{ kosatka_panel_public_ips + kosatka_bot_public_ips }}"
+
+# ───── Management networks ─────
+kosatka_mgmt_panel_network: "10.78.0.0/24"   # panel + bot, interface mon0
+kosatka_mgmt_nodes_network: "10.77.0.0/24"   # VPN nodes, interface mgmt
+# UDP port the management WireGuard listens on. Not verifiable from this
+# repository: take it from the running nodes (`wg show mgmt`).
+kosatka_mgmt_wg_port: "REPLACE_ME"
+# monitoring/docker-compose.yml binds Grafana to this address literally, so the
+# monitoring role refuses to start when the host does not have it.
+kosatka_grafana_bind_address: "10.78.0.2"
+
+# ───── Base host settings ─────
+common_timezone: "UTC"     # verify against the running hosts: timedatectl
+common_packages:
+  - ca-certificates
+  - curl
+  - git
+  - gnupg
+  - ufw
+  - fail2ban
+  - logrotate
+  - unzip
+  - age
+
+# ───── node_exporter ─────
+# Installed from the upstream release tarball, verified by sha256. The version
+# and both checksums are not in this repository: take them from the running
+# hosts (`node_exporter --version`, `sha256sum` of the release asset) or from
+# the upstream release page, then pin them here.
+node_exporter_version: "1.8.2"
+node_exporter_sha256_amd64: "6809dd0b3ec45fd6e992c19071d6b5253aed3ead7bf0686885a51d85c6643c66"
+node_exporter_sha256_arm64: "627382b9723c642411c33f48861134ebe893e70a63bcc8b3fc0619cd0bfac4be"
+node_exporter_port: 9100
+node_exporter_user: "node_exporter"
+node_exporter_textfile_dir: "/var/lib/node_exporter/textfile_collector"
+node_exporter_enabled: true
+
+# ───── KOSATKA host metrics (monitoring/scripts/kosatka-vpn-metrics.sh) ─────
+# The script detects what the host is (node, panel, bot) and writes only the
+# metrics that apply, so it runs everywhere.
+kosatka_metrics_enabled: true
+kosatka_metrics_script_path: "/usr/local/bin/kosatka-vpn-metrics.sh"
+
+# ───── logrotate ─────
+# The production hosts run kosatka-logrotate.timer, which is not in Git. This
+# tree ships an equivalent unit pair; see docs/OPERATIONS.md for the difference.
+kosatka_logrotate_enabled: true
+kosatka_logrotate_paths:
+  - "/var/log/iceslab-node/*.log"
+  - "/var/log/kosatka/*.log"
+kosatka_logrotate_keep: 7
+
+# ───── SSH ─────
+# The port comes from the inventory (ansible_port), which is also the port the
+# control node connects on. The common role never rewrites `Port` in sshd: a
+# wrong value there locks everybody out. It asserts that the port sshd listens
+# on is the port the inventory says, and opens that port in ufw.
+kosatka_ssh_port: "{{ ansible_port | default(22) }}"
+kosatka_ssh_dropin: "/etc/ssh/sshd_config.d/50-kosatka.conf"
+# Reverse control tunnels are allowed only where the inventory or a group_vars
+# file says so. Everywhere else TCP forwarding through sshd stays off.
+ssh_allow_tcp_forwarding: false
+ssh_allow_agent_forwarding: false
+
+# ───── Backups ─────
+kosatka_backup_recipient_file: "/etc/kosatka-backup/recipient.txt"
+kosatka_backup_env_file: "/etc/kosatka-backup/backup.env"
+kosatka_backup_retention_days: 14

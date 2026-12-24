@@ -1,0 +1,46 @@
+---
+# Adds one VPN node: base configuration plus the node-agent and its cores.
+#
+#   1. Create the node in the panel (UI, or POST /api/nodes).
+#   2. Mint a bootstrap token (UI: Refresh bootstrap, or
+#      POST /api/nodes/<id>/bootstrap). It lives 15 minutes and is single use.
+#   3. Add the host to the inventory with its address, role and engines.
+#   4. Run this play against that one host:
+#
+#   ansible-playbook provision-node.yml \
+#     -e target_host=exit13 \
+#     -e node_bootstrap_token=bs_...
+#
+# The token is written to a 0600 file on the node and passed to the installer
+# with --bootstrap-file, so it never appears in the process list. It is removed
+# when the task block ends, including on failure.
+- name: Provision one VPN node
+  hosts: "{{ target_host }}"
+  gather_facts: true
+  serial: 1
+
+  vars:
+    node_install_agent: true
+
+  pre_tasks:
+    - name: Refuse to run against a host that is not in the VPN fleet
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname in groups['vpn_nodes']
+        fail_msg: >-
+          {{ inventory_hostname }} не входит в группу vpn_nodes инвентаря.
+          Сначала добавь хост в inventory/production.yml.
+
+    - name: Refuse to run when a required variable is empty or still a placeholder
+      ansible.builtin.assert:
+        that:
+          - lookup('vars', item, default='') | string | length > 0
+          - "'REPLACE_ME' not in (lookup('vars', item, default='') | string)"
+        fail_msg: >-
+          Переменная {{ item }} пустая или всё ещё REPLACE_ME. Заполни её в
+          инвентаре, group_vars или host_vars.
+      loop: "{{ kosatka_required_vars }}"
+
+  roles:
+    - role: common
+    - role: vpn_node

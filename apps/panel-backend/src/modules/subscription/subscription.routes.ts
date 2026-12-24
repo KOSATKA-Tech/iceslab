@@ -94,6 +94,9 @@ function isAutoOptimalEndpoint(e: SubscriptionEndpoint): boolean {
 
 /** The profile name the client shows for the client-side Auto config. */
 const AUTO_OPTIMAL_REMARK = '🌐 Auto · Optimal ⚡';
+// Client-side observatory probe cadence. 10s keeps failover detection near
+// one probe interval without meaningful traffic (tiny 204 probe per candidate).
+const AUTO_PROBE_INTERVAL_SEC = 10;
 
 // From the shared list, not a copy of it. The copy in hosts.schemas.ts drifted
 // by two names in one direction and one in the other, and the visible symptom
@@ -1135,7 +1138,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             return sendXrayJson(
               buildXrayJson(autoRelayCandidates(served.filter(isAutoOptimalEndpoint)), {
                 bundle: 'balancer',
-                probeIntervalSec: 30,
+                probeIntervalSec: AUTO_PROBE_INTERVAL_SEC,
                 enableConcurrency: true,
                 fallbackToFirst: true,
                 remarks: AUTO_OPTIMAL_REMARK,
@@ -1175,7 +1178,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             const autoCfg = JSON.parse(
               buildXrayJson(autoRelayCandidates(served.filter(isAutoOptimalEndpoint)), {
                 bundle: 'balancer',
-                probeIntervalSec: 30,
+                probeIntervalSec: AUTO_PROBE_INTERVAL_SEC,
                 enableConcurrency: true,
                 fallbackToFirst: true,
                 remarks: AUTO_OPTIMAL_REMARK,
@@ -1208,7 +1211,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             const autoCfg = JSON.parse(
               buildXrayJson(autoRelayCandidates(served.filter(isAutoOptimalEndpoint)), {
                 bundle: 'balancer',
-                probeIntervalSec: 30,
+                probeIntervalSec: AUTO_PROBE_INTERVAL_SEC,
                 enableConcurrency: true,
                 fallbackToFirst: true,
                 remarks: AUTO_OPTIMAL_REMARK,

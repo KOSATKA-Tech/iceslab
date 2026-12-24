@@ -1,0 +1,37 @@
+---
+# The KOSATKA host metrics script (monitoring/scripts/kosatka-vpn-metrics.sh in
+# this repository) detects what the host is and writes only the metrics that
+# apply: node services on a VPN node, panel database counters on the panel, the
+# bot container on the bot host. It is copied from the control node's checkout,
+# so the deployed script is the one in Git.
+
+- name: Install the host metrics script
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/monitoring/scripts/kosatka-vpn-metrics.sh"
+    dest: "{{ kosatka_metrics_script_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the host metrics unit
+  ansible.builtin.template:
+    src: kosatka-metrics.service.j2
+    dest: /etc/systemd/system/kosatka-metrics.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the host metrics timer
+  ansible.builtin.template:
+    src: kosatka-metrics.timer.j2
+    dest: /etc/systemd/system/kosatka-metrics.timer
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable the host metrics timer
+  ansible.builtin.systemd:
+    name: kosatka-metrics.timer
+    enabled: true
+    state: started
+    daemon_reload: true

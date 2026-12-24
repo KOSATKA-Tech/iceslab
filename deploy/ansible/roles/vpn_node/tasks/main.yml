@@ -1,0 +1,109 @@
+---
+# VPN node: management WireGuard, and (only when asked) the node-agent
+# installation through the repository's own installer.
+#
+# The installer (scripts/install-iceslab-node.sh) is the primitive: it builds
+# the agent, writes /etc/iceslab-node/env, runs the bootstrap of every core in
+# --engines and installs the systemd unit. This role never re-implements it.
+#
+# Two modes:
+#   * node_install_agent: false (default, used by nodes.yml) converges an
+#     existing node: management interface, SSH, firewall, exporters. It checks
+#     that the agent is there and refuses to continue when it is not.
+#   * node_install_agent: true (used by provision-node.yml) installs the agent
+#     with a fresh bootstrap token from the panel.
+
+- name: Refuse to run without this node's WireGuard key
+  ansible.builtin.assert:
+    that:
+      - node_wg_private_keys is defined
+      - inventory_hostname in node_wg_private_keys
+      - "'REPLACE_ME' not in node_wg_private_keys[inventory_hostname]"
+    fail_msg: >-
+      В зашифрованном файле нет приватного ключа для {{ inventory_hostname }}.
+  when: node_mgmt_enabled | bool
+
+# ───── Management WireGuard ─────
+
+- name: Install wireguard-tools
+  ansible.builtin.apt:
+    name: wireguard-tools
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian' and (node_mgmt_enabled | bool)
+
+- name: Create the WireGuard configuration directory
+  ansible.builtin.file:
+    path: /etc/wireguard
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: node_mgmt_enabled | bool
+
+- name: Render the management interface
+  ansible.builtin.template:
+    src: wg-mgmt.conf.j2
+    dest: "/etc/wireguard/{{ node_mgmt_interface }}.conf"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: node_mgmt_enabled | bool
+  notify: vpn_node restart management interface
+
+- name: Enable the management interface
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ node_mgmt_interface }}"
+    enabled: true
+    state: started
+  when: node_mgmt_enabled | bool
+
+# ───── Node agent ─────
+
+- name: Install the node agent
+  ansible.builtin.import_tasks: agent.yml
+  when: node_install_agent | bool
+
+- name: Check that the node agent is installed
+  ansible.builtin.stat:
+    path: /usr/local/bin/iceslab-node
+  register: vpn_node_agent_binary
+
+- name: Check that the node agent unit exists
+  ansible.builtin.stat:
+    path: /etc/systemd/system/iceslab-node.service
+  register: vpn_node_agent_unit
+
+- name: Refuse to continue when the node agent is missing
+  ansible.builtin.assert:
+    that:
+      - vpn_node_agent_binary.stat.exists
+      - vpn_node_agent_unit.stat.exists
+    fail_msg: >-
+      На {{ inventory_hostname }} нет node-agent. Запусти
+      provision-node.yml с node_install_agent=true и свежим bootstrap-токеном.
+
+- name: Read the checksum of the installed agent
+  ansible.builtin.command: sha256sum /usr/local/bin/iceslab-node
+  changed_when: false
+  check_mode: false
+  register: vpn_node_agent_sum
+  when: node_agent_binary_sha256 | length > 0
+
+- name: Refuse to continue when the agent binary is not the pinned one
+  ansible.builtin.assert:
+    that:
+      - vpn_node_agent_sum.stdout.split()[0] == node_agent_binary_sha256
+    fail_msg: >-
+      Контрольная сумма агента на {{ inventory_hostname }} не совпадает с
+      закреплённой. Ожидалось {{ node_agent_binary_sha256 }}, получено
+      {{ vpn_node_agent_sum.stdout.split()[0] }}.
+  when: node_agent_binary_sha256 | length > 0
+
+- name: Make sure the node agent is enabled
+  ansible.builtin.systemd:
+    name: iceslab-node
+    enabled: true
+    state: started

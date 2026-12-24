@@ -1,0 +1,19 @@
+---
+- name: Bot host
+  hosts: bot
+  gather_facts: true
+
+  pre_tasks:
+    - name: Refuse to run when a required variable is empty or still a placeholder
+      ansible.builtin.assert:
+        that:
+          - lookup('vars', item, default='') | string | length > 0
+          - "'REPLACE_ME' not in (lookup('vars', item, default='') | string)"
+        fail_msg: >-
+          Переменная {{ item }} пустая или всё ещё REPLACE_ME. Заполни её в
+          инвентаре, group_vars или host_vars.
+      loop: "{{ kosatka_required_vars }}"
+
+  roles:
+    - role: common
+    - role: bot
