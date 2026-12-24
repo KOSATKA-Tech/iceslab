@@ -27,6 +27,13 @@ export function pageScript(o: PageScriptOpts): string {
   (function () {
     var SUB_URL = ${JSON.stringify(o.subUrl)};
     var NO_TRANSFER = ${JSON.stringify(o.noTransfer)};
+    var COPIED = ${JSON.stringify(o.copied)};
+    var live = document.querySelector('[data-live]');
+    function announce(msg) {
+      if (!live) return;
+      live.textContent = '';
+      setTimeout(function () { live.textContent = msg; }, 30);
+    }
     // Protocols switcher (?protocols=). Rewrites the subscription link where
     // the page carries it, in the three spellings it is carried in (as is,
     // percent-encoded inside a deep link, base64 inside another), redraws the
@@ -111,6 +118,7 @@ export function pageScript(o: PageScriptOpts): string {
         // all three and leave a bare word behind.
         var full = b.querySelector('.hbtn__full'), short = b.querySelector('.hbtn__short');
         var done = function () {
+          announce(COPIED);
           var of = full && full.textContent, os = short && short.textContent;
           if (full) full.textContent = ${JSON.stringify(o.copied)};
           if (short) short.textContent = ${JSON.stringify(o.copied)};
@@ -135,7 +143,7 @@ export function pageScript(o: PageScriptOpts): string {
       b2.addEventListener('click', function () {
         i.select();
         var o = b2.textContent;
-        var done = function () { b2.textContent = ${JSON.stringify(o.copied)}; setTimeout(function () { b2.textContent = o; }, 1500); };
+        var done = function () { b2.textContent = ${JSON.stringify(o.copied)}; announce(COPIED); setTimeout(function () { b2.textContent = o; }, 1500); };
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(SUB_URL).then(done).catch(function () { document.execCommand('copy'); done(); });
         } else { document.execCommand('copy'); done(); }
@@ -145,7 +153,7 @@ export function pageScript(o: PageScriptOpts): string {
     [].slice.call(document.querySelectorAll('.copyk')).forEach(function (btn) {
       btn.addEventListener('click', function () {
         var key = btn.getAttribute('data-key') || '';
-        var done = function () { var o = btn.textContent; btn.textContent = ${JSON.stringify(o.copied)}; setTimeout(function () { btn.textContent = o; }, 1500); };
+        var done = function () { announce(COPIED); var o = btn.textContent; btn.textContent = ${JSON.stringify(o.copied)}; setTimeout(function () { btn.textContent = o; }, 1500); };
         var fallback = function () { var ta = document.createElement('textarea'); ta.value = key; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); done(); };
         if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(key).then(done).catch(fallback); }
         else { fallback(); }
@@ -200,8 +208,20 @@ export function pageScript(o: PageScriptOpts): string {
         document.addEventListener('keydown', function (e) { if (e.key === 'Escape') picker.classList.remove('is-open'); });
       }
       nodeItems.forEach(function (it) {
-        it.addEventListener('click', function () { curTarget = it.getAttribute('data-target'); render(); });
+        it.addEventListener('click', function () { curTarget = it.getAttribute('data-target'); render(); if (nodeBtn) nodeBtn.focus(); });
       });
+      if (nodeBtn) {
+        nodeBtn.addEventListener('keydown', function (e) {
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+          e.preventDefault();
+          picker.classList.add('is-open');
+          nodeBtn.setAttribute('aria-expanded', 'true');
+          var items = [].slice.call(picker.querySelectorAll('.platform__item'));
+          var cur = items.findIndex(function (x) { return x.classList.contains('is-on'); });
+          var next = (cur + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+          if (items[next]) items[next].focus();
+        });
+      }
       appBtns.forEach(function (b) {
         b.addEventListener('click', function () { curApp = b.getAttribute('data-app'); render(); });
       });
@@ -213,11 +233,34 @@ export function pageScript(o: PageScriptOpts): string {
     // Transfer window.
     var overlay = document.querySelector('[data-transfer]');
     var openBtn = document.querySelector('[data-open-transfer]');
-    function closeTransfer() { if (overlay) overlay.classList.remove('is-open'); }
+    var lastFocus = null;
+    function closeTransfer() {
+      if (!overlay) return;
+      var wasOpen = overlay.classList.contains('is-open');
+      overlay.classList.remove('is-open');
+      document.body.style.overflow = '';
+      if (wasOpen && lastFocus && lastFocus.focus) lastFocus.focus();
+    }
+    function openTransfer() {
+      if (!overlay) return;
+      lastFocus = document.activeElement;
+      overlay.classList.add('is-open');
+      document.body.style.overflow = 'hidden';
+      var first = overlay.querySelector('[data-close-transfer]');
+      if (first) first.focus();
+    }
     if (overlay && openBtn) {
-      openBtn.addEventListener('click', function (e) { e.stopPropagation(); overlay.classList.add('is-open'); });
+      openBtn.addEventListener('click', function (e) { e.stopPropagation(); openTransfer(); });
       var closeBtn = overlay.querySelector('[data-close-transfer]');
       if (closeBtn) closeBtn.addEventListener('click', closeTransfer);
+      document.addEventListener('keydown', function (e) {
+        if (!overlay.classList.contains('is-open') || e.key !== 'Tab') return;
+        var focusable = [].slice.call(overlay.querySelectorAll('button, a[href], input')).filter(function (el) { return !el.disabled && el.getClientRects().length > 0; });
+        if (!focusable.length) return;
+        var first = focusable[0], last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      });
       // Anywhere outside the panel, and Escape. A modal with one way out is a
       // trap on a phone, where the close button is at the far corner.
       overlay.addEventListener('click', function (e) { if (e.target === overlay) closeTransfer(); });
@@ -227,6 +270,7 @@ export function pageScript(o: PageScriptOpts): string {
         mc.addEventListener('click', function () {
           var word = mc.querySelector('span');
           var done = function () {
+            announce(COPIED);
             if (!word) return;
             var o = word.textContent;
             word.textContent = ${JSON.stringify(o.copied)};
@@ -289,10 +333,27 @@ export function pageScript(o: PageScriptOpts): string {
         var open = picker.classList.toggle('is-open');
         pickerBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
       });
-      document.addEventListener('click', function () { picker.classList.remove('is-open'); });
-      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') picker.classList.remove('is-open'); });
+      pickerBtn.addEventListener('keydown', function (e) {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        picker.classList.add('is-open');
+        pickerBtn.setAttribute('aria-expanded', 'true');
+        var cur = items.findIndex(function (x) { return x.classList.contains('is-on'); });
+        var next = (cur + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        if (items[next]) items[next].focus();
+      });
+      document.addEventListener('click', function () { picker.classList.remove('is-open'); pickerBtn.setAttribute('aria-expanded', 'false'); });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { picker.classList.remove('is-open'); pickerBtn.setAttribute('aria-expanded', 'false'); } });
     }
-    items.forEach(function (it) { it.addEventListener('click', function () { show(it.getAttribute('data-pick')); }); });
+    items.forEach(function (it, idx) {
+      it.addEventListener('click', function () { show(it.getAttribute('data-pick')); if (pickerBtn) pickerBtn.focus(); });
+      it.addEventListener('keydown', function (e) {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+        e.preventDefault();
+        var next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (idx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        if (items[next]) items[next].focus();
+      });
+    });
 
     // Выбор клиента. Карточка загорается, и два первых шага начинают говорить
     // про НЕГО: куда идти за этим приложением и какой кнопкой отдать подписку
@@ -336,7 +397,7 @@ export function pageScript(o: PageScriptOpts): string {
         var text = btn.getAttribute('data-copy-text') || '';
         var original = word ? word.textContent : '';
         var say = function (s) { if (word) word.textContent = s; };
-        var done = function () { say(${JSON.stringify(o.copied)}); setTimeout(function () { say(original); }, 1500); };
+        var done = function () { announce(COPIED); say(${JSON.stringify(o.copied)}); setTimeout(function () { say(original); }, 1500); };
         var fallback = function () {
           var ta = document.createElement('textarea'); ta.value = text;
           ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -368,7 +429,7 @@ export function pageScript(o: PageScriptOpts): string {
         fetch(url, { credentials: 'omit' })
           .then(function (r) { return r.text(); })
           .then(function (body) { return navigator.clipboard.writeText(body); })
-          .then(function () { say(${JSON.stringify(o.copied)}); back(); })
+          .then(function () { announce(COPIED); say(${JSON.stringify(o.copied)}); back(); })
           // Say nothing false: the label goes back and the reader still has
           // the download button, which needs no clipboard permission at all.
           .catch(function () { say(original); });

@@ -115,6 +115,9 @@ export interface Labels {
   awg3Client: string;
   setup: string;
   scanTitle: string;
+  /** Native details summary for the QR block. */
+  showQr: string;
+  hideQr: string;
   /** Said BEFORE the code, not after: a person with three servers must learn
    *  it before they scan the first one they see. */
   oneTunnel: string;
@@ -296,6 +299,8 @@ export const L: Record<'ru' | 'en', Labels> = {
     awg3Client: 'AmneziaWG 3.1: needs AmneziaVPN 5.0.1.5 or newer.',
     setup: 'Set up',
     scanTitle: 'AmneziaWG keys',
+    showQr: 'Show QR code',
+    hideQr: 'Hide QR code',
     oneTunnel: 'One key is one tunnel to one server, not the whole subscription.',
     oneTunnelMany: 'One key is one tunnel to ONE server, not the whole subscription. Pick the server first, then scan: importing all of them gives you one connection each, not a set that switches.',
     support: 'Support',
@@ -481,6 +486,8 @@ export const L: Record<'ru' | 'en', Labels> = {
     awg3Client: 'AmneziaWG 3.1: нужен AmneziaVPN 5.0.1.5 или новее.',
     setup: 'Установка',
     scanTitle: 'Ключи AmneziaWG',
+    showQr: 'Показать QR-код',
+    hideQr: 'Скрыть QR-код',
     oneTunnel: 'Один ключ это один туннель до одного сервера, а не вся подписка.',
     oneTunnelMany: 'Один ключ это один туннель до ОДНОГО сервера, а не вся подписка. Сначала выберите сервер, потом сканируйте: если импортировать все, получится по отдельному подключению на каждый, а не набор с переключением.',
     support: 'Поддержка',
