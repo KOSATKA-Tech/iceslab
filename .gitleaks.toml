@@ -31,6 +31,12 @@ paths = [
 ]
 
 regexes = [
+  # SHA-256 checksums for pinned probe binaries (public upstream release
+  # artifacts, not credentials). The scanner's generic high-entropy rule
+  # misreads the hex digest as a token; allowed by value so a real token pasted
+  # anywhere else still trips the scan.
+  '''b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82''',
+  '''907ba8c9693edb104b20582681fb7dc15639d5b64a9cbb616a7b539190a86691''',
   # CI placeholders. They are deliberately long enough to satisfy the config
   # validator's minimum length, which is exactly what makes them look like keys.
   '''ci-jwt-secret-must-be-at-least-32-chars-long''',
