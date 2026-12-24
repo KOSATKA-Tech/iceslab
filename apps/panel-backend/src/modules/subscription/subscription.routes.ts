@@ -107,13 +107,17 @@ async function buildAutoXrayConfig(
     customDomainLists?: { direct: string[]; proxy: string[]; block: string[] };
     tlsFragment?: boolean;
     frame?: Frame;
+    // Host/format-filtered pool before the per-format door table: lets Auto
+    // carry Hysteria into the single xrayjson config too, while manual output
+    // keeps the door table untouched.
+    autoPool?: SubscriptionEndpoint[];
   },
 ): Promise<{ text: string; count: number } | null> {
   const settings = await getSubscriptionSettings();
   const policy = settings.autoOptimalPolicy;
   if (!policy.enabled) return null;
   const quality = await fetchAutoQuality();
-  const built = buildAutoCandidates(served.filter(isAutoOptimalEndpoint), policy, quality.samples);
+  const built = buildAutoCandidates((opts.autoPool ?? served).filter(isAutoOptimalEndpoint), policy, quality.samples);
   if (built.candidates.length === 0) return null;
   const text = buildXrayJson(
     built.candidates.map((c) => c.endpoint),
@@ -1168,13 +1172,14 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             // (VLESS Reality/TLS/XHTTP + HY2/HY2 R), filtered/ordered by the
             // declarative panel policy and optional server quality; final
             // route selection stays in the client's observatory/balancer.
-            const auto = await buildAutoXrayConfig(filtered, {
+            const auto = await buildAutoXrayConfig(served, {
               routingPreset,
               ownPresetRules,
               customRules: customRoutingRules,
               customDomainLists,
               tlsFragment,
               frame,
+              autoPool: filtered,
             });
             if (!auto) {
               return reply.code(404).send({ error: 'AUTO_UNAVAILABLE', message: 'No foreign Auto candidates match policy' });
@@ -1205,13 +1210,14 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           if (query.auto === '1') {
             // KOSATKA: one-element array carrying only the client-side
             // multi-protocol balancer config — the page's Auto download button.
-            const auto = await buildAutoXrayConfig(filtered, {
+            const auto = await buildAutoXrayConfig(served, {
               routingPreset,
               ownPresetRules,
               customRules: customRoutingRules,
               customDomainLists,
               tlsFragment,
               frame,
+              autoPool: filtered,
             });
             if (!auto) {
               return reply.code(404).send({ error: 'AUTO_UNAVAILABLE', message: 'No foreign Auto candidates match policy' });
@@ -1233,13 +1239,14 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           // when policy yields at least two foreign candidates; ?auto=0 keeps
           // the plain manual array for debugging.
           if (query.auto !== '0') {
-            const auto = await buildAutoXrayConfig(filtered, {
+            const auto = await buildAutoXrayConfig(served, {
               routingPreset,
               ownPresetRules,
               customRules: customRoutingRules,
               customDomainLists,
               tlsFragment,
               frame,
+              autoPool: filtered,
             });
             if (auto && auto.count >= 2) {
               manualConfigs.unshift(JSON.parse(auto.text) as unknown);
