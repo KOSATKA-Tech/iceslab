@@ -213,6 +213,7 @@ export const common = {
     subscriptionTemplates: '/ SUBSCRIPTION · TEMPLATES',
     insights: '/ SYSTEM · INSIGHTS',
     audit: '/ TOOLS · ACTIVITY LOG',
+    abuse: '/ TOOLS · ABUSE REPORTS',
     settings: '/ SETTINGS',
   },
 

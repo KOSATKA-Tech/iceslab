@@ -23,6 +23,7 @@ import { traffic } from './traffic';
 import { subscription } from './subscription';
 import { settings } from './settings';
 import { audit } from './audit';
+import { abuse } from './abuse';
 
 export default {
   ...common,
@@ -39,6 +40,7 @@ export default {
   ...subscription,
   ...settings,
   ...audit,
+  ...abuse,
 
   relays: {"title": "Релеи", "subtitle": "Декларативные входные релеи: панель сама применяет DNAT на entry-нодах и строит из них кандидатов Auto.", "add": "Новый релей", "edit": "Изменить", "name": "Название", "entry": "Входная нода", "target": "Целевая нода", "protocol": "Транспорт", "listenPort": "Порт входа", "targetPort": "Порт цели", "targetHost": "Host цели (необязательно)", "optional": "по адресу ноды", "priority": "Приоритет", "enabled": "Включён", "advertiseDirect": "Добавить прямого кандидата", "save": "Сохранить", "saved": "Релей сохранён и применён на ноде", "saveFailed": "Не удалось сохранить релей", "remove": "Удалить", "removeFailed": "Не удалось удалить релей", "cancel": "Отмена", "ports": "Порты", "status": "Статус", "off": "выкл", "empty": "Релеев пока нет"},
 

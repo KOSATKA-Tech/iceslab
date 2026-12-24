@@ -50,6 +50,7 @@ export const app = {
     insights: 'Insights',
     monitoring: 'Monitoring',
     auditLog: 'Activity log',
+    abuse: 'Abuse reports',
     updateAvailable: 'Update available: {{version}}',
   },
 

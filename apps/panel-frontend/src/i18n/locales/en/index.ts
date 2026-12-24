@@ -19,6 +19,7 @@ import { traffic } from './traffic';
 import { subscription } from './subscription';
 import { settings } from './settings';
 import { audit } from './audit';
+import { abuse } from './abuse';
 
 export default {
   ...common,
@@ -35,6 +36,7 @@ export default {
   ...subscription,
   ...settings,
   ...audit,
+  ...abuse,
 
   relays: {"title": "Relays", "subtitle": "Declarative ingress relays: the panel applies DNAT on entry nodes and uses them as Auto candidates.", "add": "New relay", "edit": "Edit", "name": "Name", "entry": "Entry node", "target": "Target node", "protocol": "Transport", "listenPort": "Listen port", "targetPort": "Target port", "targetHost": "Target host (optional)", "optional": "use node address", "priority": "Priority", "enabled": "Enabled", "advertiseDirect": "Also advertise direct", "save": "Save", "saved": "Relay saved and applied on the node", "saveFailed": "Could not save relay", "remove": "Delete", "removeFailed": "Could not delete relay", "cancel": "Cancel", "ports": "Ports", "status": "Status", "off": "off", "empty": "No relays yet"},
 

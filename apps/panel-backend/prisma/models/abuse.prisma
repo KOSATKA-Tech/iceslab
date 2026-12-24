@@ -1,0 +1,65 @@
+// Abuse intake and investigation (KOSATKA legal compliance).
+//
+// The panel is the single system of record for complaints about use of the
+// service. A report is deliberately small: the minimum needed to identify the
+// target, contact the reporter and keep an auditable chain of decisions.
+// User traffic content is never collected or stored here. An evidence snapshot
+// (when an admin freezes one) contains only operational metadata that the panel
+// already keeps for its own retention windows (subscription request history,
+// device IDs hashed, traffic counters).
+
+model AbuseReport {
+  id                 String    @id @default(uuid()) @db.Uuid
+  ref                String    @unique @db.VarChar(24)
+  category           String    @db.VarChar(32)
+  severity           String    @default("normal") @db.VarChar(16)
+  status             String    @default("new") @db.VarChar(24)
+  targetType         String    @map("target_type") @db.VarChar(32)
+  targetDisplay      String?   @map("target_display") @db.VarChar(255)
+  targetHash         String?   @map("target_hash") @db.Char(64)
+  targetUserId       String?   @map("target_user_id") @db.Uuid
+  targetTelegramId   BigInt?   @map("target_telegram_id")
+  reporterContact    String?   @map("reporter_contact") @db.VarChar(255)
+  summary            String
+  evidenceText       String?   @map("evidence_text")
+  evidenceJson       Json?     @map("evidence_json")
+  evidenceFrozenAt   DateTime? @map("evidence_frozen_at") @db.Timestamptz(6)
+  restriction        String    @default("none") @db.VarChar(32)
+  restrictionMeta    Json?     @map("restriction_meta")
+  restrictedAt       DateTime? @map("restricted_at") @db.Timestamptz(6)
+  liftedAt           DateTime? @map("lifted_at") @db.Timestamptz(6)
+  appealText         String?   @map("appeal_text")
+  appealedAt         DateTime? @map("appealed_at") @db.Timestamptz(6)
+  resolution         String?
+  accessTokenHash    String    @map("access_token_hash") @db.Char(64)
+  closedAt           DateTime? @map("closed_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  targetUser User?        @relation(fields: [targetUserId], references: [id], onDelete: SetNull)
+  events     AbuseEvent[]
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([category])
+  @@index([targetUserId])
+  @@index([targetHash])
+  @@map("abuse_reports")
+}
+
+model AbuseEvent {
+  id         BigInt   @id @default(autoincrement())
+  reportId   String   @map("report_id") @db.Uuid
+  at         DateTime @default(now()) @db.Timestamptz(6)
+  actorKind  String   @map("actor_kind") @db.VarChar(32)
+  actorLabel String   @map("actor_label") @db.VarChar(128)
+  action     String   @db.VarChar(48)
+  fromStatus String?  @map("from_status") @db.VarChar(24)
+  toStatus   String?  @map("to_status") @db.VarChar(24)
+  note       String?
+  metadata   Json?
+
+  report AbuseReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId, at])
+  @@map("abuse_events")
+}

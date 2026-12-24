@@ -248,6 +248,7 @@ export const common = {
     subscriptionTemplates: '/ ПОДПИСКА · ШАБЛОНЫ',
     insights: '/ СИСТЕМА · АНАЛИТИКА',
     audit: '/ ИНСТРУМЕНТЫ · ЖУРНАЛ ДЕЙСТВИЙ',
+    abuse: '/ ИНСТРУМЕНТЫ · ЖАЛОБЫ ABUSE',
     settings: '/ НАСТРОЙКИ',
   },
 

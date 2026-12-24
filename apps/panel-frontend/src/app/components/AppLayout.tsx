@@ -445,6 +445,7 @@ const BREADCRUMB_KEYS: Record<string, string> = {
   '/subscription/templates': 'breadcrumb.subscriptionTemplates',
   '/insights': 'breadcrumb.insights',
   '/audit': 'breadcrumb.audit',
+  '/abuse': 'breadcrumb.abuse',
   '/settings': 'breadcrumb.settings',
 };
 
@@ -956,6 +957,7 @@ function AppLayoutInner() {
               <NavItem to="/monitoring" label={t('sidebar.monitoring')} icon={<NavInsightsIcon />} />
               <NavItem to="/insights" label={t('sidebar.insights')} icon={<NavInsightsIcon />} />
               <NavItem to="/audit" label={t('sidebar.auditLog')} icon={<NavTemplateIcon />} />
+              <NavItem to="/abuse" label={t('sidebar.abuse')} icon={<NavShieldIcon />} />
               <NavItem
                 label={t('sidebar.hwidInspector')}
                 icon={<NavHwidIcon />}
