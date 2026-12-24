@@ -136,6 +136,11 @@ export type BulkUsersInput = z.infer<typeof BulkUsersSchema>;
 export const UpdateUserSchema = z.object({
   status: z.enum(['active', 'disabled']).optional(),             // expired/limited только cron'ом
   trafficLimitGb: z.number().int().positive().nullish(),
+  // Exact byte quota from the bot billing layer (e.g. 1 TiB = 1099511627776).
+  // BigInt column, serialized as a decimal string in JSON; null clears the cap.
+  trafficLimitBytes: z
+    .union([z.string().regex(/^\d+$/, 'bytes must be a non-negative integer'), z.number().int().nonnegative()])
+    .nullish(),
   trafficLimitStrategy: TrafficLimitStrategy.optional(),
   expireAt: z.iso.datetime().nullish(),                          // ISO 8601 string OR null
   // A-148: null = as the squads say, 0 = explicit no-limit, N >= 1 = the limit

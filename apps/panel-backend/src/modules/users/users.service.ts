@@ -312,6 +312,10 @@ export async function updateUser(
     data.trafficLimitBytes = gbToBytes(input.trafficLimitGb);
     changedFields.push('trafficLimitBytes');
   }
+  if (input.trafficLimitBytes !== undefined) {
+    data.trafficLimitBytes = input.trafficLimitBytes === null ? null : BigInt(input.trafficLimitBytes);
+    changedFields.push('trafficLimitBytes');
+  }
   if (input.trafficLimitStrategy !== undefined) {
     data.trafficLimitStrategy = input.trafficLimitStrategy;
     changedFields.push('trafficLimitStrategy');
