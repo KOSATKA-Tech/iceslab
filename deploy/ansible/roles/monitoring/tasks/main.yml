@@ -89,6 +89,33 @@
     group: root
     mode: "0755"
 
+- name: Copy the bot/panel metrics exporter script
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/monitoring/scripts/kosatka-vpn-metrics.sh"
+    dest: "/usr/local/bin/kosatka-vpn-metrics.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the metrics exporter units
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/monitoring/scripts/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - kosatka-metrics.service
+    - kosatka-metrics.timer
+  notify: monitoring reload systemd
+
+- name: Enable the metrics exporter timer
+  ansible.builtin.systemd:
+    name: kosatka-metrics.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
 - name: Render the stack environment
   ansible.builtin.template:
     src: monitoring.env.j2
