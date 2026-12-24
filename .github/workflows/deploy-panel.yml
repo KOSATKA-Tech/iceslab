@@ -52,4 +52,4 @@ jobs:
           chmod 600 ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            -o ConnectTimeout=20 bot@147.45.48.124 deploy < /tmp/panel-release.tgz
+            -o ConnectTimeout=20 bot@95.182.80.221 deploy < /tmp/panel-release.tgz
