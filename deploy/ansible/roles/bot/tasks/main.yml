@@ -119,6 +119,19 @@
       {{ bot_migrations.stdout }}
   when: not ansible_check_mode
 
+- name: Install the CI/CD deploy gateway scripts on the bot host
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/deploy/ci/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - kosatka-deploy-gateway
+    - kosatka-deploy-bot
+    - kosatka-deploy-landing
+    - kosatka-deploy-panel
+
 # ───── Monitoring ports for the bot network ─────
 # The application reads Prometheus and Alertmanager through the Docker gateway,
 # so those two ports are opened for the subnet compose actually created. The

@@ -37,6 +37,8 @@ kosatka_ufw_rules_from_sources:
   - {port: "{{ kosatka_ssh_port }}", proto: tcp, action: limit, sources: "{{ kosatka_ssh_allowlist }}"}
   # Grafana is bound to the management address and proxied by the panel.
   - {port: 3000, proto: tcp, action: allow, sources: ["{{ kosatka_mgmt_panel_network }}"]}
+  # Panel's Auto · Optimal server quality filter reads Prometheus over mon0.
+  - {port: 9090, proto: tcp, action: allow, sources: ["{{ kosatka_mgmt_panel_network }}"]}
 
 kosatka_ufw_rules_open: []
 

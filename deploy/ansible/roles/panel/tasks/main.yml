@@ -86,6 +86,27 @@
   no_log: true
   register: panel_env_file
 
+- name: Ensure rsync is installed for the panel deploy script
+  ansible.builtin.package:
+    name: rsync
+    state: present
+
+- name: Install the geo sanitizer used by the mirror refresh
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/scripts/kosatka-geo-sanitize.py"
+    dest: "/usr/local/bin/kosatka-geo-sanitize.py"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the panel deploy script
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/deploy/ci/kosatka-panel-deploy"
+    dest: "/usr/local/bin/kosatka-panel-deploy"
+    owner: root
+    group: root
+    mode: "0755"
+
 # ───── Stack ─────
 
 - name: Read the running panel containers

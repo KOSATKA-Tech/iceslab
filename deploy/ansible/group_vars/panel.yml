@@ -57,6 +57,9 @@ panel_env:
 
   # ───── Monitoring ─────
   GRAFANA_URL: "http://{{ kosatka_grafana_bind_address }}:3000/api/monitoring/grafana"
+  # Optional server-side Auto · Optimal quality filter; best-effort with a
+  # short timeout and client-only fallback when Prometheus is unreachable.
+  AUTO_PROMETHEUS_URL: "http://{{ kosatka_grafana_bind_address }}:9090"
   HWID_MAX_DEVICES_PER_USER: "1000"
 
 # Keys that are not in the panel's own example file but are read by the
