@@ -33,7 +33,7 @@ export const AutoOptimalPolicySchema = z.object({
   allowedRelays: z.array(z.string().min(1).max(128)).max(128).default([]),
   excludedRelays: z.array(z.string().min(1).max(128)).max(128).default([]),
   excludedCandidates: z.array(z.string().min(1).max(256)).max(512).default([]),
-  strategy: z.enum(AUTO_STRATEGIES).default('leastPing'),
+  strategy: z.enum(AUTO_STRATEGIES).default('leastLoad'),
   probeIntervalSec: z.number().int().min(3).max(120).default(10),
   probeUrl: z.string().url().default('https://www.gstatic.com/generate_204'),
   enableConcurrency: z.boolean().default(true),
@@ -79,9 +79,15 @@ export function autoProtocolOf(e: SubscriptionEndpoint): AutoProtocol | null {
 export interface AutoQualitySample {
   label: string;
   success: number | null;
+  /** 24h average success ratio (availability history). */
   successRate: number | null;
+  /** 1h average success ratio (recent stability, tie-breaker). */
+  recentSuccessRate?: number | null;
   ttfbMs: number | null;
   speedMbps: number | null;
+  /** 1h averages smooth out single jittery probes (anti-flapping). */
+  avgTtfbMs?: number | null;
+  avgSpeedMbps?: number | null;
   ageSec: number | null;
   fresh: boolean;
 }
@@ -119,15 +125,22 @@ function isFresh(q: AutoQualitySample, thresholds: AutoThresholds): boolean {
 
 function qualityExcludeReason(q: AutoQualitySample, thresholds: AutoThresholds): string | null {
   if (!isFresh(q, thresholds)) return null;
-  if (q.success === 0) return 'current probe failed';
-  if (thresholds.minSuccessRate > 0 && q.successRate !== null && q.successRate < thresholds.minSuccessRate) {
-    return `success rate ${(q.successRate * 100).toFixed(0)}% < ${(thresholds.minSuccessRate * 100).toFixed(0)}%`;
+  // Hysteresis: never exclude on a single failed/missing current probe. An
+  // outbound drops out only when its historical availability is below the
+  // operator threshold; otherwise a transient blip would reshuffle the
+  // subscription and make clients flap between routes. The client observatory
+  // still stops using a dead outbound immediately.
+  const rate = q.successRate ?? q.recentSuccessRate ?? null;
+  if (thresholds.minSuccessRate > 0 && rate !== null && rate < thresholds.minSuccessRate) {
+    return `success rate ${(rate * 100).toFixed(0)}% < ${(thresholds.minSuccessRate * 100).toFixed(0)}%`;
   }
-  if (thresholds.maxTtfbMs > 0 && q.ttfbMs !== null && q.ttfbMs > thresholds.maxTtfbMs) {
-    return `TTFB ${q.ttfbMs.toFixed(0)}ms > ${thresholds.maxTtfbMs}ms`;
+  const ttfb = q.avgTtfbMs ?? q.ttfbMs;
+  if (thresholds.maxTtfbMs > 0 && ttfb !== null && ttfb > thresholds.maxTtfbMs) {
+    return `TTFB ${ttfb.toFixed(0)}ms > ${thresholds.maxTtfbMs}ms`;
   }
-  if (thresholds.minSpeedMbps > 0 && q.speedMbps !== null && q.speedMbps < thresholds.minSpeedMbps) {
-    return `speed ${q.speedMbps.toFixed(1)} < ${thresholds.minSpeedMbps} Mbps`;
+  const speed = q.avgSpeedMbps ?? q.speedMbps;
+  if (thresholds.minSpeedMbps > 0 && speed !== null && speed < thresholds.minSpeedMbps) {
+    return `speed ${speed.toFixed(1)} < ${thresholds.minSpeedMbps} Mbps`;
   }
   return null;
 }
@@ -255,11 +268,11 @@ export function buildAutoCandidates(
       if (qa && !qb) return -1;
       if (!qa && qb) return 1;
       if (qa && qb) {
-        const sr = (qb.successRate ?? 1) - (qa.successRate ?? 1);
+        const sr = (qb.recentSuccessRate ?? qb.successRate ?? 1) - (qa.recentSuccessRate ?? qa.successRate ?? 1);
         if (Math.abs(sr) > 0.01) return sr;
-        const tt = (qa.ttfbMs ?? 1e9) - (qb.ttfbMs ?? 1e9);
+        const tt = (qa.avgTtfbMs ?? qa.ttfbMs ?? 1e9) - (qb.avgTtfbMs ?? qb.ttfbMs ?? 1e9);
         if (Math.abs(tt) > 1) return tt;
-        const sp = (qb.speedMbps ?? 0) - (qa.speedMbps ?? 0);
+        const sp = (qb.avgSpeedMbps ?? qb.speedMbps ?? 0) - (qa.avgSpeedMbps ?? qa.speedMbps ?? 0);
         if (Math.abs(sp) > 0.05) return sp;
       }
       return a.id.localeCompare(b.id);

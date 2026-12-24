@@ -487,7 +487,18 @@ export function buildXrayJson(
     ? [{
         tag: 'balancer-auto',
         selector: proxyTags,
-        strategy: { type: strategy },
+        strategy:
+          strategy === 'leastLoad'
+            ? {
+                type: strategy,
+                // Anti-flapping: burst observatory samples each outbound and
+                // leastLoad picks the one with the smallest RTT deviation
+                // (expected=1 avoids random per-connection switching between
+                // roughly equal routes); maxRTT/tolerance drop slow/unstable
+                // ones. Client-side only — server quality is a pre-filter.
+                settings: { expected: 1, maxRTT: '5s', tolerance: 0.2 },
+              }
+            : { type: strategy },
         // Requirement (Auto · Optimal): if every member is dead, keep the
         // operator-verified first outbound as the fallback instead of leaving
         // the balancer with no target. First proxy is foreign; never direct.

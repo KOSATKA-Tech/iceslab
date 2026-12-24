@@ -104,7 +104,7 @@ const DEFAULT_AUTO_POLICY: AutoOptimalPolicy = {
   allowedRelays: [],
   excludedRelays: [],
   excludedCandidates: [],
-  strategy: 'leastPing',
+  strategy: 'leastLoad',
   probeIntervalSec: 10,
   probeUrl: 'https://www.gstatic.com/generate_204',
   enableConcurrency: true,
