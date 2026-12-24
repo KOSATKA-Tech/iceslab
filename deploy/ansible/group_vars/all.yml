@@ -13,12 +13,11 @@ kosatka_repo_root: "{{ playbook_dir }}/../.."
 
 # ───── Panel: pinned code ─────
 iceslab_repo_url: "https://github.com/KOSATKA-Tech/iceslab.git"
-# Production runs commit 6c287181 ("Merge pull request #21 from
-# KOSATKA-Tech/feat/obfuscation-templates"), which is 63 commits after tag
-# v0.3.1 and is not a tag itself. The installer cannot clone an arbitrary
+# Production runs commit 66284d7b (merge PR #23: IaC docs, Auto probe 10s,
+# Prometheus bind), which is not a tag itself. The installer cannot clone an arbitrary
 # commit, so roles/panel creates the checkout at this commit itself and then
 # hands the installer an existing checkout.
-panel_ref_sha: "6c287181f2e681ee390b935a52701d7566f3c4a8"
+panel_ref_sha: "66284d7bcaaf94f3e9632190650eb2e9b0ad6f8e"
 # The branch the pinned commit must be reachable from. Used only for the
 # fetch; the checkout is verified against panel_ref_sha.
 panel_ref_branch: "main"
@@ -32,8 +31,8 @@ node_agent_ref_sha: "5db461a9bb486d67992abec21a69ee7e04ab7950"   # v0.3.1 tag co
 
 # ───── Bot: pinned code ─────
 bot_repo_url: "https://github.com/KOSATKA-Tech/under-behind.git"
-# Production runs f9a6635 on branch fix/setup-client-links.
-bot_ref_sha: "f9a6635f4dea51d2c3dcc792749d4393b9c73e66"
+# Production runs 134c6fc7 (merge PR #119: Harbor Glass polish, incidents).
+bot_ref_sha: "134c6fc76432560f178354c347ae29505a7b15a8"
 bot_ref_branch: "fix/setup-client-links"
 
 # ───── Public addresses other hosts need ─────
