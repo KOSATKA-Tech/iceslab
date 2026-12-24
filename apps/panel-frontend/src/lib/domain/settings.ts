@@ -73,8 +73,11 @@ export interface AutoQualitySample {
   label: string;
   success: number | null;
   successRate: number | null;
+  recentSuccessRate?: number | null;
   ttfbMs: number | null;
+  avgTtfbMs?: number | null;
   speedMbps: number | null;
+  avgSpeedMbps?: number | null;
   ageSec: number | null;
   fresh: boolean;
 }

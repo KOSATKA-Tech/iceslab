@@ -39,11 +39,14 @@ export async function fetchAutoQuality(force = false): Promise<AutoQualityResult
   if (!base) return { available: false, samples: {}, error: 'AUTO_PROMETHEUS_URL is not configured' };
   if (!force && cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.value;
   try {
-    const [successRows, rateRows, ttfbRows, speedRows, tsRows, globalTsRows] = await Promise.all([
+    const [successRows, rateRows, recentRateRows, ttfbRows, avgTtfbRows, speedRows, avgSpeedRows, tsRows, globalTsRows] = await Promise.all([
       promQuery(base, 'kosatka_vpn_probe_success'),
       promQuery(base, 'avg_over_time(kosatka_vpn_probe_success[24h])'),
+      promQuery(base, 'avg_over_time(kosatka_vpn_probe_success[1h])'),
       promQuery(base, 'kosatka_vpn_probe_ttfb_seconds'),
+      promQuery(base, 'avg_over_time(kosatka_vpn_probe_ttfb_seconds[1h])'),
       promQuery(base, 'kosatka_vpn_probe_speed_mbps'),
+      promQuery(base, 'avg_over_time(kosatka_vpn_probe_speed_mbps[1h])'),
       promQuery(base, 'time() - kosatka_vpn_probe_timestamp_seconds'),
       promQuery(base, 'time() - max(kosatka_vpn_probe_timestamp_seconds)'),
     ]);
@@ -65,8 +68,11 @@ export async function fetchAutoQuality(force = false): Promise<AutoQualityResult
           label,
           success: null,
           successRate: null,
+          recentSuccessRate: null,
           ttfbMs: null,
+          avgTtfbMs: null,
           speedMbps: null,
+          avgSpeedMbps: null,
           ageSec: globalAgeSec,
           fresh: false,
         };
@@ -84,16 +90,32 @@ export async function fetchAutoQuality(force = false): Promise<AutoQualityResult
       if (!label) continue;
       ensure(label).successRate = num(row.value?.[1]);
     }
+    for (const row of recentRateRows) {
+      const label = row.metric.label;
+      if (!label) continue;
+      ensure(label).recentSuccessRate = num(row.value?.[1]);
+    }
     for (const row of ttfbRows) {
       const label = row.metric.label;
       if (!label) continue;
       const v = num(row.value?.[1]);
       ensure(label).ttfbMs = v === null ? null : v * 1000;
     }
+    for (const row of avgTtfbRows) {
+      const label = row.metric.label;
+      if (!label) continue;
+      const v = num(row.value?.[1]);
+      ensure(label).avgTtfbMs = v === null ? null : v * 1000;
+    }
     for (const row of speedRows) {
       const label = row.metric.label;
       if (!label) continue;
       ensure(label).speedMbps = num(row.value?.[1]);
+    }
+    for (const row of avgSpeedRows) {
+      const label = row.metric.label;
+      if (!label) continue;
+      ensure(label).avgSpeedMbps = num(row.value?.[1]);
     }
     // Freshness is evaluated against the operator threshold in
     // buildAutoCandidates. Here 900s is only a generic default; ageSec carries

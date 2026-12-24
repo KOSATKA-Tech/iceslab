@@ -151,10 +151,44 @@ describe('Auto Optimal policy', () => {
     expect(cfg.outbounds.some((o: { protocol: string; streamSettings?: { finalmask?: unknown } }) => o.protocol === 'hysteria' && o.streamSettings?.finalmask)).toBe(true);
     expect(cfg.burstObservatory.pingConfig.interval).toBe('5s');
     expect(cfg.routing.balancers[0].strategy.type).toBe('leastLoad');
+    expect(cfg.routing.balancers[0].strategy.settings).toEqual({ expected: 1, maxRTT: '5s', tolerance: 0.2 });
     expect(cfg.routing.balancers[0].fallbackTag).toBeTruthy();
     expect(cfg.routing.rules.at(-1).balancerTag).toBe('balancer-auto');
     expect(cfg.routing.rules.at(-1).outboundTag).toBeUndefined();
     const empty = JSON.parse(buildXrayJson([], { bundle: 'balancer' }));
     expect(empty.routing.rules.at(-1).outboundTag).toBe('block');
+  });
+
+  it('defaults to anti-flap leastLoad and never excludes on one transient failed probe', () => {
+    expect(parseAutoOptimalPolicy({}).strategy).toBe('leastLoad');
+    const policy = parseAutoOptimalPolicy({ thresholds: { minSuccessRate: 0.5, maxTtfbMs: 5000, minSpeedMbps: 0, freshnessSec: 900 } });
+    const q = {
+      '🇩🇪 Frankfurt · Reality': {
+        label: '🇩🇪 Frankfurt · Reality',
+        success: 0,
+        successRate: 0.98,
+        recentSuccessRate: 0.9,
+        ttfbMs: 9000,
+        avgTtfbMs: 400,
+        speedMbps: 0.1,
+        avgSpeedMbps: 8,
+        ageSec: 30,
+        fresh: true,
+      },
+    };
+    const res = buildAutoCandidates([vlessReality], policy, q);
+    expect(res.candidates).toHaveLength(2);
+    // 1h averages are used for thresholds: bad instantaneous values do not drop it.
+    expect(res.excluded).toHaveLength(0);
+  });
+
+  it('excludes sustained low availability and uses averaged thresholds', () => {
+    const policy = parseAutoOptimalPolicy({ thresholds: { minSuccessRate: 0.5, maxTtfbMs: 1000, minSpeedMbps: 2, freshnessSec: 900 } });
+    const q = {
+      '🇩🇪 Frankfurt · Reality': { label: '🇩🇪 Frankfurt · Reality', success: 1, successRate: 0.4, recentSuccessRate: 0.3, ttfbMs: 100, avgTtfbMs: 1500, speedMbps: 10, avgSpeedMbps: 10, ageSec: 30, fresh: true },
+    };
+    const res = buildAutoCandidates([vlessReality], policy, q);
+    expect(res.candidates).toHaveLength(0);
+    expect(res.excluded.some((e) => e.reason.includes('success rate'))).toBe(true);
   });
 });
