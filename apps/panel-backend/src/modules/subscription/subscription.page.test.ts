@@ -287,14 +287,14 @@ describe('buildSubscriptionPage', () => {
   it('warns before the traffic runs out, and says what actually happens then', () => {
     // "Speed will drop" would be a lie here: the limit flips the user to
     // `limited` and the subscription stops answering (subscription.service.ts).
-    const gib = 1024 * 1024 * 1024;
+    const gb = 1_000_000_000;
     const html = buildSubscriptionPage(
       base({
         lang: 'ru',
-        user: { ...base().user, trafficLimitBytes: 200 * gib, trafficUsedBytes: 196 * gib },
+        user: { ...base().user, trafficLimitBytes: 200 * gb, trafficUsedBytes: 196 * gb },
       }),
     );
-    expect(html).toContain('Осталось 4.0 GiB из 200 GiB');
+    expect(html).toContain('Осталось 4.0 GB из 200 GB');
     expect(html).toContain('доступ остановится');
     expect(html).toContain('tile--warn');
   });
@@ -326,17 +326,17 @@ describe('buildSubscriptionPage', () => {
 
   it('states the traffic as a figure, with or without a limit', () => {
     // The progress bar is gone on purpose: the card is four tiles now, and a
-    // bar that is 25% full says less than "25 / 100 GiB" in the same space.
+    // bar that is 25% full says less than "25 / 100 GB" in the same space.
     const unlimited = buildSubscriptionPage(base({ user: { ...base().user, trafficLimitBytes: null } }));
     expect(unlimited).not.toContain('class="bar"');
     expect(unlimited).toContain('unlimited');
 
     const limited = buildSubscriptionPage(
       base({
-        user: { ...base().user, trafficLimitBytes: 100 * 1024 * 1024 * 1024, trafficUsedBytes: 25 * 1024 * 1024 * 1024 },
+        user: { ...base().user, trafficLimitBytes: 100_000_000_000, trafficUsedBytes: 25_000_000_000 },
       }),
     );
-    expect(limited).toContain('25.0 GiB / 100 GiB');
+    expect(limited).toContain('25.0 GB / 100 GB');
   });
 
   it('localizes labels by lang', () => {

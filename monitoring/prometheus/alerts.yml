@@ -86,7 +86,7 @@ groups:
           impact: "подключение через маршрут работает медленно"
           description: "Средняя задержка TCP-проверки {{ $labels.probe }} выше 1.2 с дольше 15 минут."
       - alert: VpnProbeStale
-        expr: time() - max(kosatka_vpn_probe_timestamp_seconds) > 1800
+        expr: time() - max(kosatka_vpn_probe_timestamp_seconds) > 1800 or absent(kosatka_vpn_probe_timestamp_seconds)
         for: 5m
         keep_firing_for: 5m
         labels: {severity: warning, scope: probe}
@@ -96,7 +96,33 @@ groups:
           impact: "мониторинг профилей ослеп и может не заметить новый отказ"
           current: "нет свежих проб"
           threshold: "обновление каждые 5 минут"
-          description: "Файл серверных VPN-проб не обновлялся дольше 30 минут."
+          description: "Файл серверных VPN-проб не обновлялся дольше 30 минут или метрика отсутствует."
+      - alert: VpnProbeRunFailed
+        expr: kosatka_vpn_probe_run_success == 0
+        for: 10m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: probe}
+        annotations:
+          summary: "Серверная VPN-проба не смогла получить подписку"
+          problem: "проба не получила список профилей"
+          impact: "профили не проверяются, возможен незамеченный отказ VPN"
+          current: "0"
+          threshold: "run_success = 1"
+          impact_note: "проверьте панель, сеть и /etc/kosatka-probe/sub_url на bot host"
+          description: "Серверная VPN-проба завершилась без получения подписки дольше 10 минут."
+      - alert: VpnExitMismatch
+        expr: kosatka_vpn_probe_exit_match == 0
+        for: 10m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: profile}
+        annotations:
+          summary: "VPN-профиль {{ $labels.label }} выходит не через ожидаемый узел"
+          problem: "фактический exit IP не совпал с адресом ожидаемого выходного узла"
+          current: "exit_match = 0"
+          threshold: "exit_match = 1"
+          impact: "возможна утечка мимо VPN или неверная маршрутизация; профиль помечен как нерабочий"
+          description: "Сквозная проба профиля {{ $labels.label }} ({{ $labels.profile }}) не подтвердила ожидаемый выходной IP дольше 10 минут."
+
   - name: kosatka-host-resources
     rules:
       - alert: HighCpuSteal
