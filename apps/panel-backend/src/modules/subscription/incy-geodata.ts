@@ -2,11 +2,16 @@
  * INCY's bundled geodata manifest, measured from the files the macOS app
  * actually loads (`.../group.llc.itdev.incy/geo_bcf6c8/`):
  *
- *   geosite.dat 68403 bytes  sha256 e0677a9d8e8cda8190490edcb5045f23734cc27cba7de229d83bea7aa0fe429f
+ *   geosite.dat 68139 bytes  sha256 9be94d259073bbe08a4605cc5dffc95aac2cb3ab3e893eeedeb4ba6d4b7836a4
+ *   (upstream RoscomVPN compact pack stripped of IP-check domains in
+ *   CATEGORY-RU and WHITELIST by scripts/kosatka-geo-sanitize.py)
  *   geoip.dat   436390 bytes sha256 20d436f31cd67179053a97e8680336e661da2589c52e346e88026bcd36926286
  *
- * It is a compact pack, not the full v2fly database: Xray refuses the whole
- * config when a routing/DNS rule names a category absent from these files.
+ * It is a sanitized compact pack derived from the RoscomVPN upstream pack,
+ * not the full v2fly database: Xray refuses the whole config when a
+ * routing/DNS rule names a category absent from these files. IP-detection
+ * domains (ipify.org, ifconfig.me, ip.sb, ...) are removed from the direct
+ * categories so IP-check services never bypass the tunnel.
  * Keep this manifest and the generator's allowlist in one place so CI can
  * reject any INCY config referencing a category outside it.
  */
@@ -19,7 +24,7 @@ export const INCY_GEODATA = {
   ],
   geoip: ['DIRECT', 'PRIVATE', 'WHITELIST'],
   files: {
-    'geosite.dat': { bytes: 68403, sha256: 'e0677a9d8e8cda8190490edcb5045f23734cc27cba7de229d83bea7aa0fe429f' },
+    'geosite.dat': { bytes: 68139, sha256: '9be94d259073bbe08a4605cc5dffc95aac2cb3ab3e893eeedeb4ba6d4b7836a4' },
     'geoip.dat': { bytes: 436390, sha256: '20d436f31cd67179053a97e8680336e661da2589c52e346e88026bcd36926286' },
   },
 } as const;
