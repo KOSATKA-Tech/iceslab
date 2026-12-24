@@ -28,3 +28,11 @@
 - `KOSATKA-Tech/kosatka-landing` run #51591432202 (workflow_dispatch, commit 5b029041) — success, production `/var/www/kosatka/.deploy-sha` = 5b029041…
 
 Скрипты в этом каталоге — копия установленных; при изменении обновлять файлы на хостах и проверять gateway вручную ключом из Secrets (или через тестовый workflow_dispatch).
+
+## Panel (KOSATKA-Tech/iceslab)
+
+- `KOSATKA-Tech/iceslab/.github/workflows/deploy-panel.yml` запускается после успешного workflow `CI` на push в `main` (или вручную `workflow_dispatch`), упаковывает `git archive` с `.deploy-sha` и отправляет через gateway в режиме `panel`.
+- На bot host: `/usr/local/bin/kosatka-deploy-panel` пересылает архив на panel host `62.60.187.171` ключом `/home/bot/.ssh/kosatka-panel-deploy` (на panel `authorized_keys`: `from="95.182.80.221"`, `command="/usr/local/bin/kosatka-panel-deploy"`).
+- На panel host `/usr/local/bin/kosatka-panel-deploy` (root): Python `tarfile` валидирует архив (только regular/dir, без traversal/symlink/hardlink), сохраняет снапшот исходников в `/opt/iceslab/backups/`, синхронизирует файлы с сохранением `.env.production`, `.git`, `backups/`, запускает age-бэкап БД при наличии `scripts/ops/backup-db-age.sh`, собирает `backend`/`frontend`, применяет `prisma migrate deploy` через сервис `migrate`, пересоздаёт контейнеры и проверяет `/health` на `127.0.0.1:8080`; при ошибке откатывает код приложения и пересобирает образы.
+- На panel host установлен пакет `rsync` (нужен deploy-скрипту и Ansible-роли).
+- Проверено ручным прогоном gateway на коммите `dda5035f`; после merge workflow запускается автоматически по завершении CI main.

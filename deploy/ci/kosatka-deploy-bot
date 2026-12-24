@@ -15,12 +15,21 @@ trap cleanup EXIT
 EXCLUDES=(--exclude=.git/ --exclude=.env --exclude='.env.bak*' --exclude=.venv/ --exclude=assets/ --exclude=vpn_configs/ --exclude=backups/ --exclude='*.bak*' --exclude=.pytest_cache/ --exclude=.ruff_cache/ --exclude=.mypy_cache/ --exclude=.coverage --exclude=__pycache__/ --exclude=.DS_Store)
 
 gzip -t "$ART"
-tar tzf "$ART" > /tmp/kosatka-bot-art.list.$$
-if grep -Eq '(^/|(^|/)\.\.(/|$))' /tmp/kosatka-bot-art.list.$$; then
-  echo "deploy-bot: unsafe path in artifact" >&2; rm -f /tmp/kosatka-bot-art.list.$$; exit 1
-fi
-rm -f /tmp/kosatka-bot-art.list.$$
-tar xzf "$ART" -C "$stage"
+# Reject symlinks/hardlinks/devices and any path traversal before extraction.
+python3 - "$ART" "$stage" <<'PYEOF'
+import os, sys, tarfile
+art, stage = sys.argv[1], sys.argv[2]
+with tarfile.open(art, 'r:gz') as tf:
+    members = tf.getmembers()
+    for m in members:
+        if not (m.isfile() or m.isdir()):
+            raise SystemExit(f'deploy-bot: unsafe member type {m.type!r}: {m.name}')
+        p = os.path.normpath(m.name)
+        if p.startswith('/') or p == '..' or p.startswith('../') or '/..' in p:
+            raise SystemExit(f'deploy-bot: unsafe path {m.name!r}')
+    for m in members:
+        tf.extract(m, stage, filter='data')
+PYEOF
 # Strip macOS AppleDouble/resource-fork and metadata files (bsdtar on APFS adds
 # ._* siblings that contain NUL bytes and break Python/Alembic imports).
 find "$stage" \( -name .DS_Store -o -name '._*' \) -type f -delete

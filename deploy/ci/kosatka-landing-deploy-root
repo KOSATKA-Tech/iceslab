@@ -16,6 +16,9 @@ tar tzf "$tmp" > "$list"
 if grep -Eq '(^/|(^|/)\.\.(/|$))' "$list"; then
   echo "landing-deploy: unsafe path in artifact" >&2; rm -f "$list"; exit 1
 fi
+if ! tar tvzf "$tmp" | awk 'NF==0 {next} {t=substr($1,1,1); if (t!="-" && t!="d") {print "landing-deploy: unsafe member type: "$0 > "/dev/stderr"; bad=1}} END {exit bad?1:0}'; then
+  rm -f "$list"; exit 1
+fi
 rm -f "$list"
 stage="$(mktemp -d "$STAGE_ROOT/.kosatka-landing-release.XXXXXX")"
 tar xzf "$tmp" -C "$stage"

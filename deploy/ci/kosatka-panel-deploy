@@ -1,0 +1,95 @@
+#!/bin/bash
+# Atomic panel deploy on the panel host (runs as root, forced command).
+# Validates archive with Python tarfile (regular files/dirs only, no traversal),
+# snapshots previous source, runs pre-migration age DB backup if available,
+# builds images, applies Prisma migrations, recreates backend/frontend, checks
+# /health, and rolls back app code on failure.
+set -euo pipefail
+REPO=/opt/iceslab
+BACKUP_DIR=/opt/iceslab/backups
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$BACKUP_DIR"
+ART="$(mktemp /tmp/kosatka-panel-artifact.XXXXXX.tgz)"
+STAGE="$(mktemp -d /tmp/kosatka-panel-stage.XXXXXX)"
+RB="$(mktemp -d /tmp/kosatka-panel-rollback.XXXXXX)"
+PREV="/tmp/kosatka-panel-prev.$$.tgz"
+cleanup() { rm -rf "$ART" "$STAGE" "$RB"; rm -f "$PREV"; }
+trap cleanup EXIT
+cat > "$ART"
+[ -s "$ART" ] || { echo "panel-deploy: empty artifact" >&2; exit 1; }
+
+python3 - "$ART" "$STAGE" <<'PYEOF'
+import sys, tarfile, os, re
+art, stage = sys.argv[1], sys.argv[2]
+with tarfile.open(art, 'r:gz') as tf:
+    members = tf.getmembers()
+    for m in members:
+        if not (m.isfile() or m.isdir()):
+            raise SystemExit(f'panel-deploy: unsafe member type {m.type!r}: {m.name}')
+        p = os.path.normpath(m.name)
+        if p.startswith('/') or p == '..' or p.startswith('../') or '/..' in p:
+            raise SystemExit(f'panel-deploy: unsafe path {m.name!r}')
+    for m in members:
+        tf.extract(m, stage, filter='data')
+sha = open(os.path.join(stage, '.deploy-sha')).read().strip()
+if not re.fullmatch(r'[0-9a-f]{40}', sha):
+    raise SystemExit('panel-deploy: invalid .deploy-sha')
+for req in ('package.json', 'pnpm-lock.yaml', 'docker-compose.prod.yml', 'apps/panel-backend', 'apps/panel-frontend'):
+    if not os.path.exists(os.path.join(stage, req)):
+        raise SystemExit(f'panel-deploy: missing {req}')
+print(sha)
+PYEOF
+SHA="$(python3 - "$STAGE/.deploy-sha" <<'PY'
+import sys; print(open(sys.argv[1]).read().strip())
+PY
+)"
+find "$STAGE" \( -name .DS_Store -o -name '._*' \) -type f -delete
+cd "$REPO"
+PREV_SHA="$(cat .deploy-sha 2>/dev/null || echo unknown)"
+echo "[panel-deploy] ${PREV_SHA} -> ${SHA}"
+EX=(--exclude=.git/ --exclude=.env.production --exclude=backups/ --exclude=node_modules/ --exclude='*.bak*' --exclude=.DS_Store --exclude='._*' --exclude=__pycache__/)
+tar czf "$PREV" --exclude='./.git' --exclude='./.env.production' --exclude='./backups' --exclude='*/node_modules' --exclude='*.bak*' --exclude='./.DS_Store' --exclude='._*' --exclude='*/__pycache__' -C "$REPO" . 2>/dev/null || true
+cp "$PREV" "$BACKUP_DIR/panel-src-${TS}-${PREV_SHA}.tgz"
+
+rsync -a --delete "${EX[@]}" "$STAGE/" "$REPO/"
+[ -f "$REPO/.env.production" ] || { echo "panel-deploy: .env.production missing" >&2; exit 1; }
+
+# Encrypted pre-deploy DB backup (age public key only; private key is offline).
+if [ -x scripts/ops/backup-db-age.sh ]; then
+  scripts/ops/backup-db-age.sh >/tmp/kosatka-panel-backup.log 2>&1 || echo "[panel-deploy] WARN pre-deploy DB backup failed (see /tmp/kosatka-panel-backup.log)" >&2
+fi
+
+healthy=0
+BUILD_OK=0
+MIG_OK=0
+if docker compose --env-file .env.production -f docker-compose.prod.yml build backend frontend >/tmp/kosatka-panel-build.log 2>&1; then
+  BUILD_OK=1
+  if docker compose --env-file .env.production -f docker-compose.prod.yml run --rm migrate >/tmp/kosatka-panel-migrate.log 2>&1; then
+    MIG_OK=1
+    if docker compose --env-file .env.production -f docker-compose.prod.yml up -d --no-deps backend frontend >/tmp/kosatka-panel-up.log 2>&1; then
+      for _ in $(seq 1 60); do
+        if curl -fsS -m 3 http://127.0.0.1:8080/health 2>/dev/null | grep -q '"status":"ok"'; then
+          healthy=1; break
+        fi
+        sleep 1
+      done
+    fi
+  fi
+fi
+if [ "$healthy" != 1 ]; then
+  echo "[panel-deploy] FAILED; logs:" >&2
+  tail -20 /tmp/kosatka-panel-build.log /tmp/kosatka-panel-migrate.log /tmp/kosatka-panel-up.log 2>/dev/null >&2 || true
+  docker logs --tail 30 iceslab-prod-backend 2>&1 >&2 || true
+  # App-code rollback (schema migrations are forward-only and must remain
+  # compatible with the previous app image; pre-deploy encrypted DB backup is
+  # in backups/ for a full manual restore if needed).
+  echo "[panel-deploy] rolling back app code to ${PREV_SHA} (migrations applied=${MIG_OK})" >&2
+  tar xzf "$PREV" -C "$RB" 2>/dev/null || true
+  rsync -a --delete "${EX[@]}" "$RB/" "$REPO/" || true
+  docker compose --env-file .env.production -f docker-compose.prod.yml build backend frontend >/dev/null 2>&1 || true
+  docker compose --env-file .env.production -f docker-compose.prod.yml up -d --no-deps backend frontend >/dev/null 2>&1 || true
+  exit 1
+fi
+echo "$SHA" > .deploy-sha
+ls -1t "$BACKUP_DIR"/panel-src-*.tgz 2>/dev/null | tail -n +6 | xargs -r rm -f
+echo "[panel-deploy] OK ${SHA} (previous ${PREV_SHA})"
