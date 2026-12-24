@@ -1,0 +1,18 @@
+[Unit]
+Description=KOSATKA under-behind encrypted Postgres backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+Environment=BACKUP_DIR={{ bot_backup_dir }}
+Environment=PG_CONTAINER={{ bot_backup_container }}
+Environment=AGE_RECIPIENT_FILE={{ kosatka_backup_recipient_file }}
+Environment=RETENTION_DAYS={{ kosatka_backup_retention_days }}
+EnvironmentFile=-{{ kosatka_backup_env_file }}
+# The script comes from the pinned bot checkout.
+ExecStart=/usr/bin/env bash {{ bot_backup_script }}

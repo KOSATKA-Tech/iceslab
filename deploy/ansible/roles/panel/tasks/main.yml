@@ -1,0 +1,189 @@
+---
+# Panel host: pinned checkout, rendered .env.production, the stack brought up
+# by the repository's own installer, and the encrypted backup timer.
+#
+# The installer (scripts/install-iceslab.sh) is the primitive: it installs
+# Docker from the official apt repository, builds the images, runs the Prisma
+# migration one-shot, starts the stack and writes the host Caddyfile. This role
+# does not reimplement any of it.
+
+- name: Refuse to run without the secret variables
+  ansible.builtin.assert:
+    that:
+      - panel_secrets is defined
+      - panel_secrets is mapping
+      - "'REPLACE_ME' not in (panel_secrets | string)"
+    fail_msg: >-
+      panel_secrets не заданы или содержат REPLACE_ME. Заполни их в
+      зашифрованном файле (см. secrets.example.yml) и передай его через
+      --extra-vars или group_vars.
+
+- name: Refuse to run with placeholders in the rendered environment
+  ansible.builtin.assert:
+    that:
+      - "'REPLACE_ME' not in (item.value | string)"
+    fail_msg: "Переменная {{ item.key }} всё ещё REPLACE_ME."
+  loop: "{{ (panel_env | dict2items) + (panel_env_extra | dict2items) }}"
+
+- name: Check that the age recipient exists
+  ansible.builtin.stat:
+    path: "{{ kosatka_backup_recipient_file }}"
+  register: panel_recipient
+
+- name: Refuse to run without the backup recipient
+  ansible.builtin.assert:
+    that:
+      - panel_recipient.stat.exists
+    fail_msg: >-
+      На хосте нет {{ kosatka_backup_recipient_file }}. Публичный ключ age для
+      бэкапов кладётся туда вручную: приватный ключ не должен появляться на
+      сервере, который делает бэкапы.
+
+# ───── Pinned checkout ─────
+
+- name: Create the checkout directory
+  ansible.builtin.file:
+    path: "{{ panel_repo_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Check out the pinned panel commit
+  ansible.builtin.git:
+    repo: "{{ iceslab_repo_url }}"
+    dest: "{{ panel_repo_dir }}"
+    version: "{{ panel_ref_sha }}"
+    force: true
+    accept_hostkey: true
+  register: panel_checkout
+
+- name: Read the checked out commit
+  ansible.builtin.command: git -C {{ panel_repo_dir }} rev-parse HEAD
+  changed_when: false
+  check_mode: false
+  register: panel_head
+
+- name: Refuse to continue when the checkout is not the pinned commit
+  ansible.builtin.assert:
+    that:
+      - panel_head.stdout | trim == panel_ref_sha
+    fail_msg: >-
+      В {{ panel_repo_dir }} сейчас {{ panel_head.stdout | trim }}, а закреплён
+      {{ panel_ref_sha }}. Проверь, что коммит доступен из
+      {{ panel_ref_branch }}.
+
+# ───── Configuration ─────
+
+- name: Render .env.production
+  ansible.builtin.template:
+    src: env.production.j2
+    dest: "{{ panel_repo_dir }}/.env.production"
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+  no_log: true
+  register: panel_env_file
+
+# ───── Stack ─────
+
+- name: Read the running panel containers
+  ansible.builtin.command: docker ps --format {{ '{{.Names}}' }}
+  changed_when: false
+  check_mode: false
+  register: panel_running
+  failed_when: false
+
+- name: Converge the panel with the pinned installer
+  ansible.builtin.command: "/bin/bash {{ panel_repo_dir }}/scripts/install-iceslab.sh"
+  args:
+    chdir: "{{ panel_repo_dir }}"
+  environment:
+    ICESLAB_DIR: "{{ panel_repo_dir }}"
+    ICESLAB_REPO: "{{ iceslab_repo_url }}"
+    # The installer clones a branch or a tag, never a bare commit, so the
+    # checkout above is what makes an exact pin possible. On an existing
+    # checkout the installer checks the same commit out again and verifies it
+    # against ICESLAB_REF_SHA.
+    ICESLAB_REF: "{{ panel_ref_sha }}"
+    ICESLAB_REF_SHA: "{{ panel_ref_sha }}"
+    PANEL_DOMAIN: "{{ panel_domain }}"
+    CORS_ORIGIN: "{{ panel_env.CORS_ORIGIN }}"
+    PUBLIC_URL: "{{ panel_env.PUBLIC_URL }}"
+    FRONTEND_PORT: "{{ panel_env.FRONTEND_PORT }}"
+    # The firewall belongs to roles/common, and the installer would otherwise
+    # open 22/tcp to the world and enable ufw with its own defaults.
+    SKIP_FIREWALL: "1"
+    DO_OS_UPGRADE: "0"
+  when:
+    - panel_use_installer | bool
+    - >-
+      panel_force_deploy | bool
+      or panel_env_file.changed
+      or panel_checkout.changed
+      or 'iceslab-prod-backend' not in (panel_running.stdout | default(''))
+  changed_when: true
+
+# ───── Encrypted backups ─────
+
+- name: Find the age binary
+  ansible.builtin.command: command -v age
+  changed_when: false
+  check_mode: false
+  register: panel_age_lookup
+
+- name: Refuse to continue without age
+  ansible.builtin.assert:
+    that:
+      - panel_age_lookup.rc == 0
+      - panel_age_lookup.stdout | trim | length > 0
+    fail_msg: "На хосте нет age. Установи пакет age (он есть в common_packages)."
+
+- name: Create the backup directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ panel_backup_dir }}"
+    - "{{ kosatka_backup_recipient_file | dirname }}"
+
+- name: Install the backup script
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/scripts/ops/backup-db-age.sh"
+    dest: "{{ panel_backup_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the backup units
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/scripts/ops/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - "{{ panel_backup_service }}"
+    - "{{ panel_backup_timer }}"
+  notify: panel reload systemd
+
+- name: Render the backup environment file
+  ansible.builtin.template:
+    src: backup.env.j2
+    dest: "{{ kosatka_backup_env_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    panel_age_bin: "{{ panel_age_lookup.stdout | trim }}"
+
+- name: Enable the backup timer
+  ansible.builtin.systemd:
+    name: "{{ panel_backup_timer }}"
+    enabled: true
+    state: started
+    daemon_reload: true

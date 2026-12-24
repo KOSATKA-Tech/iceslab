@@ -1,0 +1,187 @@
+---
+# Monitoring host: the stack from monitoring/ in this repository, the probe
+# binaries and the probe timer.
+#
+# The compose file is copied as is and is not templated. Two consequences the
+# role has to live with:
+#   * Grafana binds the management address literally, so the role refuses to
+#     start when the host does not have that address;
+#   * the scrape targets in prometheus.yml are literal addresses, so adding a
+#     node is an edit of that file, not of the inventory. See
+#     docs/OPERATIONS.md.
+
+- name: Refuse to run without the secret variables
+  ansible.builtin.assert:
+    that:
+      - monitoring_secrets is defined
+      - monitoring_secrets is mapping
+      - "'REPLACE_ME' not in (monitoring_secrets | string)"
+    fail_msg: >-
+      monitoring_secrets не заданы или содержат REPLACE_ME. Заполни их в
+      зашифрованном файле (см. secrets.example.yml).
+
+- name: Refuse to run with placeholders in the rendered environment
+  ansible.builtin.assert:
+    that:
+      - "'REPLACE_ME' not in (item.value | string)"
+    fail_msg: "Переменная {{ item.key }} всё ещё REPLACE_ME."
+  loop: "{{ (monitoring_env | default({}) | dict2items) + (monitoring_secrets | dict2items) }}"
+
+- name: Read the addresses of the host
+  ansible.builtin.command: ip -4 -o addr show
+  changed_when: false
+  check_mode: false
+  register: monitoring_addresses
+
+- name: Refuse to start when the Grafana bind address is missing
+  ansible.builtin.assert:
+    that:
+      - kosatka_grafana_bind_address in monitoring_addresses.stdout
+    fail_msg: >-
+      На хосте нет адреса {{ kosatka_grafana_bind_address }}, а
+      monitoring/docker-compose.yml привязывает к нему Grafana. Подними
+      интерфейс управления (mon0) до запуска стека.
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ monitoring_dir }}"
+    - "{{ probe_dir }}"
+    - "{{ probe_sub_url_file | dirname }}"
+
+# ───── Stack assets ─────
+
+- name: Copy the monitoring assets
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/monitoring/{{ item }}"
+    dest: "{{ monitoring_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+  loop:
+    - docker-compose.yml
+    - prometheus
+    - alertmanager
+    - blackbox
+    - grafana
+  notify: monitoring restart stack
+
+- name: Copy the Telegram bridge
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/monitoring/telegram-bridge/bridge.py"
+    dest: "{{ monitoring_dir }}/telegram-bridge/bridge.py"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: monitoring restart stack
+
+- name: Copy the probe script
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/monitoring/scripts/kosatka-vpn-probe.py"
+    dest: "{{ monitoring_dir }}/scripts/kosatka-vpn-probe.py"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render the stack environment
+  ansible.builtin.template:
+    src: monitoring.env.j2
+    dest: "{{ monitoring_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: monitoring restart stack
+
+# ───── Stack ─────
+
+- name: Validate the compose file
+  ansible.builtin.command: docker compose -f {{ monitoring_compose_file }} config -q
+  args:
+    chdir: "{{ monitoring_dir }}"
+  changed_when: false
+  check_mode: false
+
+- name: Bring the monitoring stack up
+  ansible.builtin.command: docker compose -f {{ monitoring_compose_file }} up -d
+  args:
+    chdir: "{{ monitoring_dir }}"
+  register: monitoring_compose_up
+  # An unchanged run prints only "Running" lines; anything that says a
+  # container was created, started or recreated is a real change.
+  changed_when: monitoring_compose_up.stdout | regex_search('(Created|Started|Recreated)') is not none
+
+# ───── End-to-end probe ─────
+
+- name: Download the pinned Xray release for the probe
+  ansible.builtin.get_url:
+    url: "{{ probe_xray_url }}"
+    dest: "{{ probe_dir }}/xray-{{ probe_xray_version }}.zip"
+    checksum: "sha256:{{ probe_xray_sha256 }}"
+    mode: "0644"
+
+- name: Unpack the probe Xray
+  ansible.builtin.unarchive:
+    src: "{{ probe_dir }}/xray-{{ probe_xray_version }}.zip"
+    dest: "{{ probe_dir }}/xray-{{ probe_xray_version }}"
+    remote_src: true
+    creates: "{{ probe_dir }}/xray-{{ probe_xray_version }}/xray"
+
+- name: Link the stable probe Xray path
+  ansible.builtin.file:
+    src: "{{ probe_dir }}/xray-{{ probe_xray_version }}/xray"
+    dest: "{{ probe_dir }}/xray"
+    state: link
+    force: true
+
+- name: Download the pinned Hysteria binary for the probe
+  ansible.builtin.get_url:
+    url: "{{ probe_hysteria_url }}"
+    dest: "{{ probe_dir }}/hysteria-{{ probe_hysteria_version }}"
+    checksum: "sha256:{{ probe_hysteria_sha256 }}"
+    mode: "0755"
+
+- name: Link the stable probe Hysteria path
+  ansible.builtin.file:
+    src: "{{ probe_dir }}/hysteria-{{ probe_hysteria_version }}"
+    dest: "{{ probe_dir }}/hysteria"
+    state: link
+    force: true
+
+- name: Check that the probe subscription URL exists
+  ansible.builtin.stat:
+    path: "{{ probe_sub_url_file }}"
+  register: monitoring_probe_sub
+
+- name: Refuse to enable the probe without a subscription URL
+  ansible.builtin.assert:
+    that:
+      - monitoring_probe_sub.stat.exists
+    fail_msg: >-
+      Нет {{ probe_sub_url_file }}. Положи туда ссылку подписки пробного
+      пользователя (0600, root). Ссылка содержит токен, поэтому она не
+      создаётся из Git и не попадает в инвентарь.
+
+- name: Install the probe units
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/monitoring/scripts/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - "{{ probe_service }}"
+    - "{{ probe_timer }}"
+
+- name: Enable the probe timer
+  ansible.builtin.systemd:
+    name: "{{ probe_timer }}"
+    enabled: true
+    state: started
+    daemon_reload: true

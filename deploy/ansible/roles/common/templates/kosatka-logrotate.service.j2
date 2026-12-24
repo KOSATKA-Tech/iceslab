@@ -1,0 +1,7 @@
+[Unit]
+Description=Rotate KOSATKA logs
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate /etc/logrotate.d/kosatka

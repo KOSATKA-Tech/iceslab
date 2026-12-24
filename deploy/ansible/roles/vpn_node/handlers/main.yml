@@ -1,0 +1,6 @@
+---
+- name: vpn_node restart management interface
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ node_mgmt_interface }}"
+    state: restarted
+    daemon_reload: true

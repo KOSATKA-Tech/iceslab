@@ -1,0 +1,72 @@
+---
+# Node-agent installation through scripts/install-iceslab-node.sh.
+#
+# The bootstrap token is written to a 0600 file and passed with
+# --bootstrap-file, never on the command line: a token in argv is readable by
+# any local process through /proc/<pid>/cmdline for the whole install.
+#
+# SKIP_FIREWALL=1: the installer hardcodes 22/tcp in its own firewall step,
+# while the fleet runs SSH on another port. roles/common owns the firewall.
+# SSH_PORT is exported anyway, so the installer's fail2ban jail gets the real
+# port when --fail2ban is used.
+
+- name: Refuse to run without a bootstrap token
+  ansible.builtin.assert:
+    that:
+      - node_bootstrap_token is defined
+      - node_bootstrap_token | string | length > 0
+    fail_msg: >-
+      Нет node_bootstrap_token. Выпусти токен в панели (Nodes → Refresh
+      bootstrap, или POST /api/nodes/<id>/bootstrap) и передай его через
+      --extra-vars. Токен живёт 15 минут и одноразовый.
+
+- name: Download the installer of the pinned ref
+  ansible.builtin.get_url:
+    url: "{{ node_installer_url }}"
+    dest: "{{ node_installer_path }}"
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Build the installer arguments
+  ansible.builtin.set_fact:
+    node_installer_argv: >-
+      {{ ['/bin/bash', node_installer_path,
+          '--panel-url', node_panel_url,
+          '--bootstrap-file', node_bootstrap_token_file,
+          '--panel-ip', node_panel_ips_arg,
+          '--port', node_mtls_port | string,
+          '--engines', node_engines_arg]
+         + (['--fail2ban'] if node_installer_fail2ban | bool else [])
+         + (['--harden-ufw'] if node_installer_harden_ufw | bool else [])
+         + (['--realistic-fallback'] if node_installer_realistic_fallback | bool else [])
+         + (['--reset'] if node_installer_reset | bool else []) }}
+
+- name: Install the node agent and its cores
+  block:
+    - name: Write the bootstrap token file
+      ansible.builtin.copy:
+        content: "{{ node_bootstrap_token }}"
+        dest: "{{ node_bootstrap_token_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Run the installer
+      ansible.builtin.command:
+        argv: "{{ node_installer_argv }}"
+      environment:
+        ICESLAB_NODE_DIR: "{{ node_repo_dir }}"
+        ICESLAB_NODE_REPO: "{{ iceslab_repo_url }}"
+        ICESLAB_NODE_REF: "{{ node_agent_ref }}"
+        ICESLAB_NODE_REF_SHA: "{{ node_agent_ref_sha }}"
+        SKIP_FIREWALL: "1"
+        SSH_PORT: "{{ kosatka_ssh_port }}"
+      register: vpn_node_install
+      changed_when: true
+  always:
+    - name: Remove the bootstrap token file
+      ansible.builtin.file:
+        path: "{{ node_bootstrap_token_file }}"
+        state: absent

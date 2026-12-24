@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily KOSATKA log rotation
+
+[Timer]
+OnCalendar=*-*-* 02:20:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+Unit=kosatka-logrotate.service
+
+[Install]
+WantedBy=timers.target

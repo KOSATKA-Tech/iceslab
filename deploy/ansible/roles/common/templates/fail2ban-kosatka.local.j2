@@ -1,0 +1,13 @@
+# Managed by Ansible (roles/common).
+#
+# The jail reads journald, so no log files have to exist: minimal Ubuntu
+# images have no rsyslog and no /var/log/auth.log.
+[DEFAULT]
+backend  = systemd
+bantime  = 1h
+findtime = 10m
+maxretry = 5
+
+[sshd]
+enabled  = true
+port     = {{ kosatka_ssh_port }}

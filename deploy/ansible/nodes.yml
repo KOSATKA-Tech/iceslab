@@ -1,0 +1,34 @@
+---
+# Converges the VPN nodes that are already in the fleet: management interface,
+# SSH, firewall, exporters, log rotation. The node-agent is left alone; a new
+# node goes through provision-node.yml.
+#
+# serial: 1 because the play touches sshd and the firewall. One node at a time
+# means a mistake costs one node, not the whole fleet.
+- name: VPN nodes
+  hosts: vpn_nodes
+  gather_facts: true
+  serial: 1
+
+  pre_tasks:
+    - name: Refuse to run when a required variable is empty or still a placeholder
+      ansible.builtin.assert:
+        that:
+          - lookup('vars', item, default='') | string | length > 0
+          - "'REPLACE_ME' not in (lookup('vars', item, default='') | string)"
+        fail_msg: >-
+          Переменная {{ item }} пустая или всё ещё REPLACE_ME. Заполни её в
+          инвентаре, group_vars или host_vars.
+      loop: "{{ kosatka_required_vars }}"
+
+    - name: Refuse to reinstall an agent from this play
+      ansible.builtin.assert:
+        that:
+          - not (node_install_agent | bool)
+        fail_msg: >-
+          nodes.yml не устанавливает node-agent. Для установки используй
+          provision-node.yml с bootstrap-токеном.
+
+  roles:
+    - role: common
+    - role: vpn_node

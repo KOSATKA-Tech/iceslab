@@ -1,0 +1,112 @@
+# Production inventory of the KOSATKA fleet.
+#
+# What belongs here: hostnames, addresses, roles, per-host facts that a role
+# must not hardcode. What does not: any secret. Secrets live in a vault file
+# (see secrets.example.yml) and are referenced by name.
+#
+# Addresses below were taken from monitoring/prometheus/prometheus.yml, where
+# each scrape target carries its host label, and from the exit numbering in
+# scripts/kosatka-observe.py (EXIT_NUMBERS = 3, 4, 5, 6, 7, 11, 12). Verify a
+# host before touching it: a stale address here is an outage, not a warning.
+#
+# Every value marked REPLACE_ME is not verifiable from this repository and has
+# to be filled from the running hosts. The playbooks refuse to start while any
+# of them is still a placeholder.
+
+all:
+  vars:
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+
+  children:
+
+    # ───── Control plane ─────
+    panel:
+      hosts:
+        panel-01:
+          # SSH port on the panel is not confirmed anywhere in the repository.
+          # Check with `ss -lntp | grep sshd` before the first run.
+          ansible_host: panel.kosatka.tech
+          ansible_port: 22
+          panel_public_ip: "62.60.187.171"
+
+    # The Telegram bot and the monitoring stack share one host.
+    bot:
+      hosts:
+        bot-01:
+          # No FQDN for this host exists in the repository; only the
+          # monitoring label `host: bot` and the 2222/tcp blackbox probe.
+          ansible_host: "95.182.80.221"
+          ansible_port: 2222
+          bot_public_ip: "95.182.80.221"
+
+    monitoring:
+      hosts:
+        bot-01:
+
+    # ───── VPN fleet ─────
+    vpn_nodes:
+      children:
+        entry:
+          hosts:
+            exit3:
+              ansible_host: 31.56.28.130        # monitoring label: riga / entry-lv
+              node_role: entry
+              node_country: lv
+              node_engines: [xray, hysteria, amneziawg]
+              node_mgmt_address: "10.77.0.13/24"
+              ssh_allow_tcp_forwarding: false
+            exit4:
+              ansible_host: 95.182.87.12        # monitoring label: prague / entry-cz
+              node_role: entry
+              node_country: cz
+              node_engines: [xray, hysteria]
+              node_mgmt_address: "10.77.0.14/24"
+              ssh_allow_tcp_forwarding: false
+        transit:
+          hosts:
+            exit5:
+              ansible_host: 78.153.149.192      # monitoring label: novosibirsk / transit-ru
+              node_role: transit
+              node_country: ru
+              node_engines: [xray, hysteria]
+              # Management WireGuard is not deployed on this node yet (documented gap).
+              node_mgmt_enabled: false
+              ssh_allow_tcp_forwarding: false
+            exit11:
+              ansible_host: 157.22.241.34       # monitoring label: moscow / transit-ru-moscow
+              node_role: transit
+              node_country: ru
+              node_engines: [xray]
+              node_mgmt_address: "10.77.0.1/24"
+              ssh_allow_tcp_forwarding: false
+        exit:
+          hosts:
+            exit6:
+              ansible_host: 62.133.63.41        # monitoring label: istanbul / exit-tr
+              node_role: exit
+              node_country: tr
+              node_engines: [xray, hysteria, amneziawg]
+              # Management WireGuard is not deployed on this node yet (documented gap).
+              node_mgmt_enabled: false
+              ssh_allow_tcp_forwarding: false
+            exit7:
+              ansible_host: 132.243.160.174     # monitoring label: frankfurt / exit-de
+              node_role: exit
+              node_country: de
+              node_engines: [xray, hysteria, amneziawg]
+              # Management WireGuard is not deployed on this node yet (documented gap).
+              node_mgmt_enabled: false
+              # Reverse control tunnels are allowed here and on the panel only.
+              ssh_allow_tcp_forwarding: true
+            exit12:
+              ansible_host: 62.133.61.239       # monitoring label: netherlands / exit-nl
+              node_role: exit
+              node_country: nl
+              node_engines: [xray, hysteria, amneziawg]
+              # Management WireGuard is not deployed on this node yet (documented gap).
+              node_mgmt_enabled: false
+              ssh_allow_tcp_forwarding: false
+
+      vars:
+        ansible_port: 2222

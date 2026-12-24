@@ -1,0 +1,6 @@
+---
+- name: monitoring restart stack
+  ansible.builtin.command: docker compose -f {{ monitoring_compose_file }} up -d
+  args:
+    chdir: "{{ monitoring_dir }}"
+  changed_when: true

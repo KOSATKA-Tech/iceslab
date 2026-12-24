@@ -1,0 +1,52 @@
+# Monitoring host (the bot host). The stack itself is
+# monitoring/docker-compose.yml in this repository; the role copies it as is.
+#
+# Two facts about that compose file shape this role:
+#   1. Grafana binds kosatka_grafana_bind_address literally, so the role
+#      refuses to start when the host does not have that address.
+#   2. Prometheus and Alertmanager listen on 0.0.0.0 and rely on ufw to keep
+#      them private, so the role owns those firewall rules.
+
+monitoring_dir: "/opt/kosatka-monitoring"
+monitoring_compose_file: "docker-compose.yml"
+monitoring_env: {}      # non-secret additions, rendered into .env
+# monitoring_secrets comes from the vault file: GRAFANA_ADMIN_PASSWORD,
+# TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
+
+# ───── End-to-end VPN probe ─────
+probe_dir: "/opt/kosatka-probe"
+probe_sub_url_file: "/etc/kosatka-probe/sub_url"
+# The probe script has /opt/kosatka-probe/xray and /opt/kosatka-probe/hysteria
+# baked in, so the role installs the pinned binaries under versioned names and
+# links the stable names to them.
+probe_xray_version: "26.11.9"
+probe_xray_url: "https://github.com/XTLS/Xray-core/releases/download/v{{ probe_xray_version }}/Xray-linux-64.zip"
+probe_xray_sha256: "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
+probe_hysteria_version: "2.13.0"
+probe_hysteria_url: "https://github.com/apernet/hysteria/releases/download/app/v2.13.0/hysteria-linux-amd64"
+probe_hysteria_sha256: "907ba8c9693edb104b20582681fb7dc15639d5b64a9cbb616a7b539190a86691"
+
+probe_service: "kosatka-vpn-probe.service"
+probe_timer: "kosatka-vpn-probe.timer"
+
+# ───── Firewall ─────
+# Grafana is reached from the panel over the management network only.
+# The host that runs this stack is also in the `bot` group, and the firewall
+# rules for it live in group_vars/bot.yml under kosatka_ufw_rules_*: a variable
+# defined in two groups of one host resolves unpredictably, so it is defined
+# once, for the union of what the host needs.
+#
+# Prometheus (9090) and Alertmanager (9093) listen on 0.0.0.0 and are kept
+# private by ufw. The bot application reaches them through the Docker gateway,
+# so the rule for those two ports is added by roles/bot after compose created
+# the network and the role knows its subnet.
+
+kosatka_required_vars:
+  - kosatka_bot_public_ips
+  - kosatka_panel_public_ips
+  - probe_xray_sha256
+  - probe_hysteria_version
+  - probe_hysteria_url
+  - probe_hysteria_sha256
+  - node_exporter_version
+  - node_exporter_sha256_amd64

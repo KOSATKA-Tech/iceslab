@@ -1,0 +1,17 @@
+# Managed by Ansible (roles/common). Do not edit by hand: the next run
+# overwrites this file.
+#
+# `Port` is deliberately absent. The role asserts that sshd already listens on
+# the port the inventory connects on and never rewrites it, because a wrong
+# port here locks everybody out of the machine.
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+X11Forwarding no
+AllowAgentForwarding {{ 'yes' if ssh_allow_agent_forwarding | default(false) | bool else 'no' }}
+AllowTcpForwarding {{ 'yes' if ssh_allow_tcp_forwarding | default(false) | bool else 'no' }}
+MaxAuthTries 3
+MaxSessions 5
+ClientAliveInterval 300
+ClientAliveCountMax 2
