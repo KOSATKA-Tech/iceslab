@@ -9,7 +9,7 @@
 // device IDs hashed, traffic counters).
 
 model AbuseReport {
-  id                 String    @id @default(uuid()) @db.Uuid
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   ref                String    @unique @db.VarChar(24)
   category           String    @db.VarChar(32)
   severity           String    @default("normal") @db.VarChar(16)
@@ -34,7 +34,7 @@ model AbuseReport {
   accessTokenHash    String    @map("access_token_hash") @db.Char(64)
   closedAt           DateTime? @map("closed_at") @db.Timestamptz(6)
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   targetUser User?        @relation(fields: [targetUserId], references: [id], onDelete: SetNull)
   events     AbuseEvent[]
