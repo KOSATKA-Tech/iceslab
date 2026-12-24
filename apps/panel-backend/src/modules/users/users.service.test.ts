@@ -258,6 +258,25 @@ describe('updateUser', () => {
     expect(repo.updateById).not.toHaveBeenCalled();
   });
 
+  it('accepts exact trafficLimitBytes (1 TiB string) and clears with null', async () => {
+    vi.mocked(repo.findActiveById).mockResolvedValue(makeFakeUser());
+    vi.mocked(repo.updateById).mockResolvedValue(makeFakeUser({ trafficLimitBytes: 1099511627776n }));
+
+    await updateUser(FAKE_ID, {
+      trafficLimitBytes: '1099511627776',
+      trafficLimitStrategy: 'month',
+      hwidDeviceLimit: 6,
+    });
+    const arg = vi.mocked(repo.updateById).mock.calls[0]![1]!;
+    expect(arg.trafficLimitBytes).toBe(1099511627776n);
+    expect(arg.trafficLimitStrategy).toBe('month');
+    expect(arg.hwidDeviceLimit).toBe(6);
+
+    vi.mocked(repo.updateById).mockClear();
+    await updateUser(FAKE_ID, { trafficLimitBytes: null });
+    expect(vi.mocked(repo.updateById).mock.calls[0]![1]!.trafficLimitBytes).toBeNull();
+  });
+
   it('emits user.updated with changed field names', async () => {
     vi.mocked(repo.findActiveById).mockResolvedValue(makeFakeUser());
     vi.mocked(repo.updateById).mockResolvedValue(makeFakeUser({ tag: 'vip' }));
