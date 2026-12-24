@@ -476,7 +476,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "Mbps",
+          "unit": "Mbits",
           "custom": {
             "drawStyle": "line",
             "lineWidth": 1,
@@ -902,7 +902,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "Mbps",
+          "unit": "Mbits",
           "custom": {
             "drawStyle": "line",
             "lineWidth": 1,

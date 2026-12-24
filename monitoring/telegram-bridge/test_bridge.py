@@ -121,3 +121,69 @@ def test_info_events_are_queued_for_daily_digest():
         assert bridge.flush_info_digest(force=False, now=datetime(2026, 12, 23, 2, 0, tzinfo=timezone.utc))
         assert len(bridge.sent) == 1 and "Информационная сводка" in bridge.sent[0]["html"]
         assert bridge.sent[0]["silent"] is True
+
+
+def test_daily_summary_at_0900_nsk_once_and_not_before(monkeypatch):
+    with tempfile.TemporaryDirectory() as td:
+        _reset(td)
+        calls = []
+
+        def fake_prom(expr, strict=False):
+            calls.append(expr)
+            if 'up{job="node"}' in expr and 'sum' in expr:
+                return [({}, 8.0)]
+            if 'count(up{job="node"})' in expr:
+                return [({}, 8.0)]
+            if 'kosatka_vpn_probe_success' in expr and 'sum' in expr:
+                return [({}, 19.0)]
+            if 'count(kosatka_vpn_probe_success)' in expr:
+                return [({}, 19.0)]
+            if 'exit_match' in expr and 'sum' in expr:
+                return [({}, 19.0)]
+            if 'count(kosatka_vpn_probe_exit_match)' in expr:
+                return [({}, 19.0)]
+            if 'kosatka_traffic_bytes' in expr:
+                return [({}, 123_000_000_000.0)]
+            if 'ALERTS' in expr and 'severity="critical"' in expr:
+                return [({}, 0.0)]
+            if 'ALERTS' in expr:
+                return [({}, 2.0)]
+            if 'topk' in expr:
+                return [({'user': 'alice'}, 5_000_000_000.0)]
+            return []
+
+        old = bridge.prom_query
+        bridge.prom_query = fake_prom
+        try:
+            # 08:59 Nsk = 01:59 UTC
+            assert not bridge.flush_daily_summary(now=datetime(2026, 12, 23, 1, 59, tzinfo=timezone.utc))
+            # 09:00 Nsk = 02:00 UTC
+            assert bridge.flush_daily_summary(now=datetime(2026, 12, 23, 2, 0, tzinfo=timezone.utc))
+            assert len(bridge.sent) == 1
+            html = bridge.sent[0]["html"]
+            assert "Ежедневная сводка KOSATKA" in html and "8/8" in html and "19/19" in html
+            assert "alice" in html and "Трафик" in html and "Инциденты" in html
+            assert bridge.sent[0]["silent"] is True
+            # repeat on the same day is suppressed
+            assert not bridge.flush_daily_summary(now=datetime(2026, 12, 23, 2, 1, tzinfo=timezone.utc))
+            assert len(bridge.sent) == 1
+        finally:
+            bridge.prom_query = old
+
+
+def test_daily_summary_reports_monitoring_unavailable_not_green(monkeypatch):
+    with tempfile.TemporaryDirectory() as td:
+        _reset(td)
+
+        def failing(expr, strict=False):
+            raise RuntimeError("connection refused")
+
+        old = bridge.prom_query
+        bridge.prom_query = failing
+        try:
+            assert bridge.flush_daily_summary(now=datetime(2026, 12, 23, 2, 0, tzinfo=timezone.utc))
+            assert len(bridge.sent) == 1
+            assert "Мониторинг недоступен" in bridge.sent[0]["html"]
+            assert "8/8" not in bridge.sent[0]["html"]
+        finally:
+            bridge.prom_query = old
