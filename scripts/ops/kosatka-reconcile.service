@@ -1,0 +1,9 @@
+[Unit]
+Description=KOSATKA positive user-reconcile (re-push active users to online nodes)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash /opt/iceslab/scripts/ops/kosatka-reconcile.sh
+Nice=10

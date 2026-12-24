@@ -187,3 +187,44 @@
     enabled: true
     state: started
     daemon_reload: true
+
+# ───── Operational maintenance timers (formerly production-only) ─────
+
+- name: Install KOSATKA operational scripts from the pinned checkout
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/scripts/ops/{{ item }}"
+    dest: "/opt/iceslab/scripts/ops/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - kosatka-reconcile.sh
+    - docker-prune-safe.sh
+    - refresh-happ-geo.sh
+
+- name: Install KOSATKA operational unit files
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/scripts/ops/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - kosatka-reconcile.service
+    - kosatka-reconcile.timer
+    - docker-prune-safe.service
+    - docker-prune-safe.timer
+    - refresh-happ-geo.service
+    - refresh-happ-geo.timer
+  notify: panel reload systemd
+
+- name: Enable KOSATKA operational timers
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
+    - kosatka-reconcile.timer
+    - docker-prune-safe.timer
+    - refresh-happ-geo.timer

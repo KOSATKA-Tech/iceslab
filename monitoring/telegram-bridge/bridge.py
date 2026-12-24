@@ -158,17 +158,17 @@ ALERT_META = {
         "dashboard": "kosatka-incident",
         "panel": 8,
     },
-    "ClientRostelecomProfileDown": {
-        "problem": "профиль недоступен из клиентской сети Ростелекома",
-        "impact": "абоненты Ростелекома не могут подключиться через этот профиль",
-        "scope": "client",
+    "ExternalProbeProfileDown": {
+        "problem": "профиль недоступен из внешней сети (опциональная проба)",
+        "impact": "клиенты в этой внешней сети не могут подключиться через профиль",
+        "scope": "external",
         "dashboard": "kosatka-incident",
         "panel": 5,
     },
-    "ClientRostelecomMassFailure": {
-        "problem": "массовый отказ профилей из клиентской сети Ростелекома",
-        "impact": "абоненты Ростелекома не могут подключиться через несколько профилей",
-        "scope": "client",
+    "ExternalProbeMassFailure": {
+        "problem": "массовый отказ профилей из внешней сети (опциональная проба)",
+        "impact": "клиенты в этой внешней сети не могут подключиться через несколько профилей",
+        "scope": "external",
         "dashboard": "kosatka-incident",
         "panel": 5,
     },
@@ -178,13 +178,6 @@ ALERT_META = {
         "scope": "probe",
         "dashboard": "kosatka-incident",
         "panel": 6,
-    },
-    "ClientProbeStale": {
-        "problem": "клиентская проба Ростелекома не обновляется",
-        "impact": "не видно фактическую доступность профилей с абонентского пути",
-        "scope": "probe",
-        "dashboard": "kosatka-incident",
-        "panel": 5,
     },
 }
 
@@ -286,7 +279,7 @@ def _problem(name: str, labels: dict, ann: dict) -> str:
     if name in ("HighCpuSteal", "HighCpuUsage", "HighLoadAverage", "LowMemoryAvailable", "DiskAlmostFull"):
         host = host_display(labels)[0]
         return f"{base} · {host}"
-    if name in ("VpnProfileUnavailable", "ClientRostelecomProfileDown") and labels.get("label"):
+    if name in ("VpnProfileUnavailable", "ExternalProbeProfileDown") and labels.get("label"):
         return f"{base} · {labels['label']}"
     return base
 
@@ -384,19 +377,19 @@ def _enrich_affected(name: str, alerts: list[dict]) -> tuple[list[dict], str]:
         note = "Проверка: серверные пробы с Bot. Это источник пробы, а не затронутый сервер."
         return rows, note
 
-    if name in ("ClientRostelecomProfileDown", "ClientRostelecomMassFailure"):
-        failed = prom_query('kosatka_client_probe_success{source="rostel"} == 0')
+    if name in ("ExternalProbeProfileDown", "ExternalProbeMassFailure"):
+        failed = prom_query('kosatka_external_probe_success == 0')
         if failed:
             for metric, _ in sorted(failed, key=lambda x: _profile_display(x[0])):
                 rows.append({"target": _profile_display(metric), "current": "не отвечает", "threshold": "проверка = 1"})
         if not rows:
             for a in alerts:
                 labels = a.get("labels") or {}
-                if name == "ClientRostelecomProfileDown":
+                if name == "ExternalProbeProfileDown":
                     rows.append({"target": _profile_display(labels), "current": "не отвечает", "threshold": "проверка = 1"})
             if not rows:
-                rows.append({"target": "несколько профилей", "current": "отказ из Ростелекома", "threshold": "3 профиля"})
-        note = "Проверка: клиентская проба Ростелекома (Mac, en0). Это источник пробы, а не затронутый сервер."
+                rows.append({"target": "несколько профилей", "current": "отказ из внешней сети", "threshold": "3 профиля"})
+        note = "Проверка: опциональный внешний probe-агент. Это источник пробы, а не затронутый сервер."
         return rows, note
 
     # Host / relay alerts: each alert is an affected target on its own host.

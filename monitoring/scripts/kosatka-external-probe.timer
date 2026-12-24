@@ -1,0 +1,11 @@
+[Unit]
+Description=Run optional KOSATKA external probe agent every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=300s
+RandomizedDelaySec=15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

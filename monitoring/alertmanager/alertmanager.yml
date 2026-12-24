@@ -54,9 +54,9 @@ inhibit_rules:
     equal: ['scope']
   # Client-path mass outage suppresses per-profile client warnings.
   - source_matchers:
-      - alertname="ClientRostelecomMassFailure"
+      - alertname="ExternalProbeMassFailure"
     target_matchers:
-      - alertname="ClientRostelecomProfileDown"
+      - alertname="ExternalProbeProfileDown"
     equal: ['scope']
   # A degraded relay entry explains its individual route symptoms.
   - source_matchers:

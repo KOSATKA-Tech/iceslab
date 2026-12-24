@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly safe Docker prune
+
+[Timer]
+OnCalendar=Sun *-*-* 05:30:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

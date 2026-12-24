@@ -97,18 +97,6 @@ groups:
           current: "нет свежих проб"
           threshold: "обновление каждые 5 минут"
           description: "Файл серверных VPN-проб не обновлялся дольше 30 минут."
-      - alert: ClientProbeStale
-        expr: time() - max(kosatka_client_probe_timestamp_seconds{source="rostel"}) > 1200
-        for: 5m
-        keep_firing_for: 5m
-        labels: {severity: warning, scope: probe}
-        annotations:
-          summary: "Клиентская проба Ростелекома не обновляется"
-          problem: "клиентская проба Ростелекома не обновляется"
-          impact: "не видно фактическую доступность профилей с абонентского пути"
-          current: "нет свежих проб"
-          threshold: "обновление каждые 5 минут"
-          description: "Клиентская проба с en0 не обновляла метрики дольше 20 минут."
   - name: kosatka-host-resources
     rules:
       - alert: HighCpuSteal
@@ -221,27 +209,30 @@ groups:
           threshold: "30% от baseline (≤ 0.3×)"
           impact: "медленная загрузка и обрывы у абонентов"
           description: "Средняя скорость профиля {{ $labels.label }} ({{ $labels.profile }}) ниже 30% от его индивидуального baseline дольше 30 минут."
-      - alert: ClientRostelecomProfileDown
-        expr: kosatka_client_probe_success{source="rostel"} == 0
+      # Optional external probe agents. Data is evaluated only while fresh
+      # (timestamp newer than 20 minutes); absent/stale agent = no metrics =
+      # no alert. There is intentionally no stale-agent alert.
+      - alert: ExternalProbeProfileDown
+        expr: kosatka_external_probe_success == 0 and on(agent, source) (kosatka_external_probe_timestamp_seconds > time() - 1200)
         for: 15m
         keep_firing_for: 10m
-        labels: {severity: warning, scope: client}
+        labels: {severity: warning, scope: external}
         annotations:
-          summary: "Ростелеком: профиль {{ $labels.label }} недоступен"
-          problem: "профиль недоступен из клиентской сети Ростелекома"
+          summary: "Внешняя проба ({{ $labels.source }}): профиль {{ $labels.label }} недоступен"
+          problem: "профиль недоступен из внешней сети"
           current: "0"
           threshold: "успешная проверка = 1"
-          impact: "абоненты Ростелекома не могут подключиться через этот профиль"
-          description: "Клиентская проба с Rostelecom (en0) не может подключиться к {{ $labels.label }} дольше 15 минут."
-      - alert: ClientRostelecomMassFailure
-        expr: count(kosatka_client_probe_success{source="rostel"} == 0) >= 3 and (time() - max(kosatka_client_probe_timestamp_seconds{source="rostel"})) < 1200
+          impact: "подключение через этот профиль из данной внешней сети не проходит"
+          description: "Опциональный внешний probe-агент {{ $labels.agent }} ({{ $labels.source }}) не может подключиться к {{ $labels.label }} дольше 15 минут."
+      - alert: ExternalProbeMassFailure
+        expr: count by(agent, source) (kosatka_external_probe_success == 0 and on(agent, source) (kosatka_external_probe_timestamp_seconds > time() - 1200)) >= 3
         for: 10m
         keep_firing_for: 10m
-        labels: {severity: critical, scope: client}
+        labels: {severity: critical, scope: external}
         annotations:
-          summary: "Ростелеком: недоступны {{ $value }} VPN-профиля"
-          problem: "массовый отказ профилей из клиентской сети Ростелекома"
+          summary: "Внешняя проба ({{ $labels.source }}): недоступны {{ $value }} VPN-профиля"
+          problem: "массовый отказ профилей из внешней сети"
           current: "{{ $value }} профилей недоступны"
           threshold: "3 профиля"
-          impact: "абоненты Ростелекома не могут подключиться через несколько профилей"
-          description: "Клиентская проба с Rostelecom (en0) фиксирует отказ минимум трёх профилей дольше 10 минут."
+          impact: "клиенты в данной внешней сети не могут подключиться через несколько профилей"
+          description: "Опциональный внешний probe-агент {{ $labels.agent }} ({{ $labels.source }}) фиксирует отказ минимум трёх профилей дольше 10 минут."

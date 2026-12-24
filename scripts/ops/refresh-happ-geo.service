@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh Happ routing geo mirror
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash /opt/iceslab/scripts/ops/refresh-happ-geo.sh
+Nice=10
