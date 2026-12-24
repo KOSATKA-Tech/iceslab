@@ -1,0 +1,10 @@
+#!/bin/bash
+# Forwards a landing artifact from the bot host to exit5 (landing host).
+# Uses the dedicated gateway key; exit5 forces a single deploy command.
+set -euo pipefail
+ART="${1:?artifact path}"
+gzip -t "$ART"
+exec ssh -i /home/bot/.ssh/kosatka-exit5-deploy \
+  -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
+  -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/home/bot/.ssh/known_hosts \
+  exit@78.153.149.192 deploy-landing < "$ART"

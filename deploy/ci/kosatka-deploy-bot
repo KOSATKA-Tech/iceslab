@@ -1,0 +1,100 @@
+#!/bin/bash
+# Deploy a CI-verified under-behind artifact on the bot host (runs as bot).
+# Preserves .env/.git/.venv/runtime mounts; snapshots previous source; builds,
+# migrates, recreates app, verifies startup; rolls back safely on failure.
+set -euo pipefail
+ART="${1:?artifact path}"
+REPO=/home/bot/under-behind
+BACKUP_DIR=/home/bot/deploy-backups
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$BACKUP_DIR"
+stage="$(mktemp -d /tmp/kosatka-bot-release.XXXXXX)"
+prev_tar="$(mktemp /tmp/kosatka-bot-prev.XXXXXX.tgz)"
+cleanup() { rm -rf "$stage" "$prev_tar"; }
+trap cleanup EXIT
+EXCLUDES=(--exclude=.git/ --exclude=.env --exclude='.env.bak*' --exclude=.venv/ --exclude=assets/ --exclude=vpn_configs/ --exclude=backups/ --exclude='*.bak*' --exclude=.pytest_cache/ --exclude=.ruff_cache/ --exclude=.mypy_cache/ --exclude=.coverage --exclude=__pycache__/ --exclude=.DS_Store)
+
+gzip -t "$ART"
+tar tzf "$ART" > /tmp/kosatka-bot-art.list.$$
+if grep -Eq '(^/|(^|/)\.\.(/|$))' /tmp/kosatka-bot-art.list.$$; then
+  echo "deploy-bot: unsafe path in artifact" >&2; rm -f /tmp/kosatka-bot-art.list.$$; exit 1
+fi
+rm -f /tmp/kosatka-bot-art.list.$$
+tar xzf "$ART" -C "$stage"
+# Strip macOS AppleDouble/resource-fork and metadata files (bsdtar on APFS adds
+# ._* siblings that contain NUL bytes and break Python/Alembic imports).
+find "$stage" \( -name .DS_Store -o -name '._*' \) -type f -delete
+find "$stage" -name __pycache__ -type d -prune -exec rm -rf {} +
+sha="$(tr -d '[:space:]' < "$stage/.deploy-sha" 2>/dev/null || true)"
+if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+  echo "deploy-bot: invalid .deploy-sha" >&2; exit 1
+fi
+for req in pyproject.toml uv.lock Dockerfile docker-compose.yml src alembic; do
+  [ -e "$stage/$req" ] || { echo "deploy-bot: missing $req" >&2; exit 1; }
+done
+
+cd "$REPO"
+prev_sha="$(cat .deploy-sha 2>/dev/null || echo unknown)"
+tar czf "$prev_tar" \
+  --exclude=.git --exclude=.env --exclude='.env.bak*' --exclude=.venv \
+  --exclude=assets --exclude=vpn_configs --exclude=backups --exclude='*.bak*' \
+  --exclude=.pytest_cache --exclude=.ruff_cache --exclude=.mypy_cache --exclude=.coverage \
+  --exclude=__pycache__ --exclude=.DS_Store --exclude='._*' -C "$REPO" . 2>/dev/null || true
+cp "$prev_tar" "$BACKUP_DIR/bot-${STAMP}-${prev_sha}.tgz"
+
+echo "[deploy-bot] ${prev_sha} -> ${sha}"
+rsync -a --delete "${EXCLUDES[@]}" "$stage/" "$REPO/"
+[ -f "$REPO/.env" ] || { echo "deploy-bot: .env disappeared" >&2; exit 1; }
+# Compose bind-mounts the repo over /app; image build compiles .po->.mo into
+# the image layer which the mount hides, so compile host-side (stdlib only).
+rm -f locales/*/LC_MESSAGES/messages.mo
+python3 - <<'PYEOF'
+import sys
+from pathlib import Path
+sys.path.insert(0, "src")
+from infrastructure.i18n.translator import _compile_po_files
+_compile_po_files(Path("locales"))
+PYEOF
+
+healthy=0
+if docker compose build app migrations >/tmp/kosatka-bot-build.log 2>&1; then
+  if docker compose run --rm --no-deps --entrypoint alembic migrations upgrade head >/tmp/kosatka-bot-migrate.log 2>&1; then
+    if docker compose up -d --no-deps app >/tmp/kosatka-bot-up.log 2>&1; then
+      cid="$(docker compose ps -q app | head -1)"
+      for _ in $(seq 1 45); do
+        if [ -n "$cid" ] && [ "$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null)" = "true" ]; then
+          if docker exec "$cid" /app/.venv/bin/python -c "import socket; s=socket.create_connection(('127.0.0.1',8000),2); s.close()" >/dev/null 2>&1; then
+            healthy=1; break
+          fi
+        fi
+        sleep 1
+      done
+    fi
+  fi
+fi
+
+if [ "$healthy" != 1 ]; then
+  echo "[deploy-bot] FAILED; last logs:" >&2
+  tail -20 /tmp/kosatka-bot-build.log /tmp/kosatka-bot-migrate.log /tmp/kosatka-bot-up.log 2>/dev/null >&2 || true
+  docker logs --tail 30 under-behind-app-1 2>&1 >&2 || true
+  echo "[deploy-bot] rolling back to ${prev_sha}" >&2
+  rb="$(mktemp -d /tmp/kosatka-bot-rollback.XXXXXX)"
+  tar xzf "$prev_tar" -C "$rb" || true
+  rsync -a --delete "${EXCLUDES[@]}" "$rb/" "$REPO/" || true
+  rm -rf "$rb"
+  rm -f locales/*/LC_MESSAGES/messages.mo
+  python3 - <<'PYEOF' || true
+import sys
+from pathlib import Path
+sys.path.insert(0, "src")
+from infrastructure.i18n.translator import _compile_po_files
+_compile_po_files(Path("locales"))
+PYEOF
+  docker compose build app migrations >/dev/null 2>&1 || true
+  docker compose up -d --no-deps app >/dev/null 2>&1 || true
+  exit 1
+fi
+
+echo "$sha" > .deploy-sha
+ls -1t "$BACKUP_DIR"/bot-*.tgz 2>/dev/null | tail -n +6 | xargs -r rm -f
+echo "[deploy-bot] OK ${sha} (previous ${prev_sha})"

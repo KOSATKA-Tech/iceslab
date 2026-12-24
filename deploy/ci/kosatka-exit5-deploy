@@ -1,0 +1,8 @@
+#!/bin/bash
+# Forced command for the relay deploy key on the landing host (runs as exit).
+set -euo pipefail
+if [ "${SSH_ORIGINAL_COMMAND:-}" != "deploy-landing" ]; then
+  echo "denied" >&2
+  exit 1
+fi
+exec sudo -n /usr/local/bin/kosatka-landing-deploy-root

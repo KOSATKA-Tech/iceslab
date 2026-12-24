@@ -1,0 +1,21 @@
+#!/bin/bash
+# GitHub Actions deploy gateway (bot host, forced command via authorized_keys).
+# Usage: forced command "/usr/local/bin/kosatka-deploy-gateway bot|landing"
+# Reads a gzipped release artifact from stdin; executes only the fixed handler.
+set -euo pipefail
+mode="${1:-}"
+case "$mode" in
+  bot|landing) ;;
+  *) echo "deploy-gateway: invalid mode" >&2; exit 2 ;;
+esac
+tmp=$(mktemp /tmp/kosatka-deploy-artifact.XXXXXX.tgz)
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+if [ ! -s "$tmp" ]; then
+  echo "deploy-gateway: empty artifact" >&2
+  exit 1
+fi
+if [ "$mode" = "bot" ]; then
+  exec /usr/local/bin/kosatka-deploy-bot "$tmp"
+fi
+exec /usr/local/bin/kosatka-deploy-landing "$tmp"

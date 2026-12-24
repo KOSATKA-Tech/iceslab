@@ -1,0 +1,33 @@
+#!/bin/bash
+# Atomic landing static deploy on exit5 (runs as root via sudo from forced cmd).
+set -euo pipefail
+WEB_ROOT=/var/www/kosatka
+STAGE_ROOT=/var/www
+tmp="$(mktemp /tmp/kosatka-landing-artifact.XXXXXX.tgz)"
+stage=""
+cleanup() { rm -f "$tmp"; if [ -n "${stage:-}" ]; then rm -rf "$stage"; fi; }
+trap cleanup EXIT
+cat > "$tmp"
+if [ ! -s "$tmp" ] || ! gzip -t "$tmp"; then
+  echo "landing-deploy: bad artifact" >&2; exit 1
+fi
+list="$(mktemp /tmp/kosatka-landing-list.XXXXXX)"
+tar tzf "$tmp" > "$list"
+if grep -Eq '(^/|(^|/)\.\.(/|$))' "$list"; then
+  echo "landing-deploy: unsafe path in artifact" >&2; rm -f "$list"; exit 1
+fi
+rm -f "$list"
+stage="$(mktemp -d "$STAGE_ROOT/.kosatka-landing-release.XXXXXX")"
+tar xzf "$tmp" -C "$stage"
+sha="$(tr -d '[:space:]' < "$stage/.deploy-sha" 2>/dev/null || true)"
+if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+  echo "landing-deploy: invalid .deploy-sha" >&2; exit 1
+fi
+[ -f "$stage/index.html" ] && [ -d "$stage/assets" ] || { echo "landing-deploy: incomplete artifact" >&2; exit 1; }
+chown -R root:root "$stage"
+chmod -R u+rwX,go+rX "$stage"
+rm -rf "$WEB_ROOT.prev"
+if [ -d "$WEB_ROOT" ]; then mv "$WEB_ROOT" "$WEB_ROOT.prev"; fi
+mv "$stage" "$WEB_ROOT"
+stage=""
+echo "landing-deploy: OK ${sha}"
