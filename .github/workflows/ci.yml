@@ -1236,7 +1236,8 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          ref="ghcr.io/${{ github.repository_owner }}/iceslab-backend:sha-$(echo "${{ github.sha }}" | cut -c1-7)"
+          owner="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          ref="ghcr.io/${owner}/iceslab-backend:sha-$(echo "${{ github.sha }}" | cut -c1-7)"
           docker pull "$ref"
           docker tag "$ref" iceslab-backend:smoke
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
@@ -1348,7 +1349,8 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          ref="ghcr.io/${{ github.repository_owner }}/iceslab-frontend:sha-$(echo "${{ github.sha }}" | cut -c1-7)"
+          owner="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          ref="ghcr.io/${owner}/iceslab-frontend:sha-$(echo "${{ github.sha }}" | cut -c1-7)"
           docker pull "$ref"
           docker tag "$ref" iceslab-frontend:proxy
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
