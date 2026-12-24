@@ -618,4 +618,25 @@ describe('the refusal page', () => {
     expect(html).toContain('Happ');
     expect(html).not.toContain('The link does not change');
   });
+
+  it('folds the AWG QR behind a native details toggle and keeps copy feedback in a live region', () => {
+    const html = buildSubscriptionPage(
+      base({ protocols: ['amneziawg'], awgNodes: [{ nodeName: 'awg', vpnKey: 'vpn://one' }] }),
+    );
+    expect(html).toContain('<details class="scan__fold">');
+    expect(html).toContain('<summary class="scan__summary">');
+    expect(html).not.toContain('<details class="scan__fold" open');
+    expect(html).toContain('Show QR code');
+    expect(html).toContain('Hide QR code');
+    // Copy actions tell assistive tech what happened instead of relying on a
+    // button label that resets after 1.5 seconds.
+    expect(html).toContain('class="sr" role="status" aria-live="polite" data-live');
+    expect(html).toContain("querySelector('[data-live]')");
+    expect(html).toContain('announce(COPIED)');
+    const ru = buildSubscriptionPage(
+      base({ lang: 'ru', protocols: ['amneziawg'], awgNodes: [{ nodeName: 'awg', vpnKey: 'vpn://one' }] }),
+    );
+    expect(ru).toContain('Показать QR-код');
+    expect(ru).toContain('Скрыть QR-код');
+  });
 });

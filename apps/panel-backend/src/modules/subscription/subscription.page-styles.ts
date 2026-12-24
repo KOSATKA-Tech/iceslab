@@ -16,7 +16,7 @@ export const PAGE_CSS = String.raw`
     --ground:#0A0F16; --card:#0E1621; --card2:#111B27; --tile:#131E2B;
     --sunk:#0B121B; --hair:#1E2936; --hair2:#23303F;
     --edge-accent:#2B7A8C; --edge-accent2:#2B5A66;
-    --snow:#F0F5FA; --mist:#7E8EA0; --faint:#5B6B80;
+    --snow:#F0F5FA; --mist:#93A4B7; --faint:#7E8EA0;
     --cyan:#4FD1C5; --cyan-bg:#0D1A21; --brand:#7DD3FC;
     --warn:#F2B355; --warn-ink:#C9A56A; --warn-bg:#1C1810; --warn-edge:#4A3A1E;
     --bad:#F87171;  --bad-ink:#C98A8A;  --bad-bg:#1C1418;  --bad-edge:#4A2229;
@@ -39,6 +39,8 @@ export const PAGE_CSS = String.raw`
     -moz-osx-font-smoothing:grayscale; overflow-wrap:anywhere; min-height:100vh;
   }
   button{font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer;}
+  a,button,input,summary{ -webkit-tap-highlight-color:transparent; }
+  a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--cyan); outline-offset:2px;}
   svg{flex-shrink:0;}
   .sr{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap;}
   /* Ambient: a faint blueprint grid + one calm cyan glow up top. */
@@ -53,7 +55,7 @@ export const PAGE_CSS = String.raw`
     -webkit-mask-image:radial-gradient(closest-side at 50% 18%, #000 60%, transparent 100%);
             mask-image:radial-gradient(closest-side at 50% 18%, #000 60%, transparent 100%);
   }
-  .page{display:flex; flex-direction:column; align-items:center; min-height:100vh;}
+  .page{display:flex; flex-direction:column; align-items:center; min-height:100vh; min-height:100dvh; padding-left:env(safe-area-inset-left, 0px); padding-right:env(safe-area-inset-right, 0px);}
   /* Колонка ровно --col ШИРИНОЙ СОДЕРЖИМОГО, а не вместе с полями.
      Полоса кнопок в шапке ограничена --col без полей и выходила 740, а
      карточки под ней 708: два края, разъехавшиеся на 32 px, и пропорция
@@ -80,7 +82,7 @@ export const PAGE_CSS = String.raw`
      в обёртке с полем 4 и рамкой, и именно она отделяла их от карточки под
      ними. Обёртку убрали, воздух ушёл вместе с ней, и кнопки слиплись с
      карточкой. Здесь он возвращён явно, тем же числом, что и зазор колонки. */
-  .head{width:100%; display:flex; flex-direction:column; align-items:center; gap:18px; padding:30px 16px 24px;}
+  .head{width:100%; display:flex; flex-direction:column; align-items:center; gap:18px; padding:30px 16px 24px; padding-top:max(30px, env(safe-area-inset-top, 0px) + 14px);}
   .head__brand{display:flex; align-items:center; gap:10px;}
   .head__title{font-size:19px; font-weight:700; line-height:24px; letter-spacing:-.01em; color:var(--brand);}
   .head__brand .ic{width:20px; height:20px; color:var(--brand);}
@@ -100,7 +102,9 @@ export const PAGE_CSS = String.raw`
   .hbtn .ic{width:14px; height:14px;}
   .hbtn > span{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
   .hbtn--qr{background:var(--cyan-bg); border-color:var(--edge-accent); color:var(--cyan);}
-  .hbtn:hover{border-color:var(--edge-accent2);}
+  .hbtn:hover{border-color:var(--edge-accent2); background:#162331;}
+  .hbtn:active{transform:translateY(1px);}
+  .hbtn:focus-visible{outline:2px solid var(--cyan); outline-offset:2px;}
   .hbtn__short{display:none;}
 
   /* Cards */
@@ -139,26 +143,30 @@ export const PAGE_CSS = String.raw`
   .tile--warn .tile__label{color:var(--warn-ink);}
   .tile--bad .tile__label{color:var(--bad-ink);}
   .tile__value{font-size:15px; font-weight:700; line-height:19px; color:var(--snow); overflow-wrap:anywhere;}
-  .lbl{color:var(--mist); font-family:var(--mono); font-size:10px; text-transform:uppercase;
+  .lbl{color:var(--mist); font-family:var(--mono); font-size:11px; text-transform:uppercase;
     letter-spacing:.16em; margin-bottom:12px;}
 
   .protos{display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;}
-  .proto{font-family:var(--mono); font-size:10px; text-transform:uppercase; letter-spacing:.08em;
+  .proto{font-family:var(--mono); font-size:11px; text-transform:uppercase; letter-spacing:.08em;
     color:var(--cyan); background:rgba(125,211,252,.07); border:1px solid rgba(125,211,252,.18);
-    border-radius:6px; padding:3px 8px;}
+    border-radius:6px; padding:4px 9px; line-height:16px;}
   /* The protocols switcher: the same chip, pressable. Off is dim, on is the
      chip as it always looked, so a page with no narrowing reads as before. */
-  a.proto--pick{text-decoration:none; cursor:pointer; opacity:.45; min-height:24px; display:inline-flex; align-items:center;}
+  a.proto--pick{text-decoration:none; cursor:pointer; opacity:.62; min-height:34px; display:inline-flex; align-items:center;}
+  a.proto--pick:hover{opacity:.9;}
+  a.proto--pick:active{transform:translateY(1px);}
   a.proto--pick.is-on{opacity:1; border-color:rgba(125,211,252,.55);}
   a.proto--pick:focus-visible{outline:2px solid var(--cyan); outline-offset:2px;}
   .protos__hint{margin-top:8px; font-size:12px; color:var(--dim); line-height:1.4;}
 
   /* Subscription link */
   .linkrow{display:flex; gap:8px;}
-  input.link{flex:1; min-width:0; background:var(--ground2); border:1px solid var(--hair); color:var(--snow);
+  input.link{flex:1; min-width:0; min-height:44px; background:var(--ground2); border:1px solid var(--hair); color:var(--snow);
     border-radius:9px; padding:11px 12px; font-family:var(--mono); font-size:12px;}
-  .copy{cursor:pointer; border:none; border-radius:9px; padding:0 16px; font-weight:600; font-size:13px;
+    .copy{cursor:pointer; border:none; border-radius:9px; padding:0 16px; min-height:40px; font-weight:600; font-size:13px;
     background:var(--cyan2); color:var(--ground); white-space:nowrap;}
+  .copy:hover{filter:brightness(1.08);}
+  .copy:focus-visible{outline:2px solid var(--snow); outline-offset:2px;}
   .copy:active{transform:translateY(1px);}
 
   /* Install block: the platform lives in the heading now. Eight of them do not
@@ -169,7 +177,7 @@ export const PAGE_CSS = String.raw`
   .install__title{flex:1 1 0; min-width:0; margin:0; font-size:20px; font-weight:700; line-height:24px; overflow-wrap:anywhere;}
   .platform{position:relative; flex-shrink:0; min-width:0; max-width:min(100%, 380px);}
   .scan .platform{max-width:min(100%, 360px);}
-  .platform__btn{display:flex; align-items:center; gap:10px; height:36px; padding:0 14px;
+  .platform__btn{display:flex; align-items:center; gap:10px; min-height:40px; padding:0 14px;
     max-width:100%; min-width:0; border-radius:11px; background:var(--card2); border:1px solid var(--edge-accent);
     font-size:13px; font-weight:500; color:var(--snow); text-align:left;}
   .platform__btn > span:not([data-platform-icon]){flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
@@ -180,7 +188,7 @@ export const PAGE_CSS = String.raw`
     border-radius:12px; background:var(--card2); border:1px solid var(--hair2);
     box-shadow:0 18px 40px rgba(4,8,13,.55);}
   .platform.is-open .platform__menu{display:flex;}
-  .platform__item{display:flex; align-items:center; gap:10px; min-height:34px; padding:7px 10px;
+  .platform__item{display:flex; align-items:center; gap:10px; min-height:40px; padding:8px 10px;
     border-radius:8px; font-size:13px; color:#C8D4E3; text-align:left; max-width:100%;}
   .platform__item > span{min-width:0; overflow-wrap:anywhere;}
   .platform__item .ic{width:15px; height:15px;}
@@ -244,13 +252,14 @@ export const PAGE_CSS = String.raw`
   .all-apps__count{padding:0 8px; height:20px; display:inline-flex; align-items:center;
     border-radius:999px; background:#1A2534; font-family:var(--mono); font-size:11px;
     line-height:14px; color:var(--mist);}
-  .all-apps__toggle{margin-left:auto; display:flex; align-items:center; gap:8px;
+  .all-apps__toggle{margin-left:auto; display:inline-flex; align-items:center; justify-content:flex-end; gap:8px; min-height:36px; padding:0 4px; margin-right:-4px;
     font-size:12px; line-height:16px; color:var(--mist);}
+  .all-apps__toggle:hover{color:var(--snow);}
   .all-apps__toggle svg{transition:transform .15s;}
   .all-apps__note{font-size:12px; line-height:17px; color:var(--mist);}
   .all-apps__body{display:flex; flex-direction:column; gap:16px;}
   .all-apps:not(.is-open) .all-apps__body{display:none;}
-  .all-apps:not(.is-open) .all-apps__toggle svg{transform:rotate(180deg);}
+  .all-apps.is-open .all-apps__toggle svg{transform:rotate(180deg);}
   /* Without a script there is nobody to open it, so it starts open. */
   .nojs .all-apps__body{display:flex;}
   .nojs .all-apps__toggle{display:none;}
@@ -306,13 +315,22 @@ export const PAGE_CSS = String.raw`
   /* AmneziaWG keys. The card repeats "Set up": same heading, same server
      control. Two selectors behaving differently on one page is a cost the
      reader pays. */
-  .scan{display:flex; flex-direction:column; gap:18px;}
+  .scan{display:flex; flex-direction:column; gap:16px;}
   .scan .install__title{font-size:20px;}
+  .scan__fold{min-width:0;}
+  .scan__fold > summary{display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:44px; padding:0 14px; border-radius:11px; background:var(--card2); border:1px solid var(--hair2); cursor:pointer; list-style:none; font-size:13px; font-weight:600; color:#C8D4E3;}
+  .scan__fold > summary::-webkit-details-marker{display:none;}
+  .scan__fold > summary:hover{border-color:var(--edge-accent2); color:var(--snow);}
+  .scan__fold > summary .ic--sel{transition:transform .2s ease; color:var(--mist);}
+  .scan__fold[open] > summary .ic--sel{transform:rotate(180deg);}
+  .scan__fold:not([open]) .scan__hide{display:none;}
+  .scan__fold[open] .scan__show{display:none;}
+  .scan__body{display:flex; flex-direction:column; gap:16px; padding-top:14px;}
   /* One thing in two forms, so one block with two halves, the way the header
      pair is built. Two separate buttons would read as two actions. */
   .seg-group{display:flex; gap:4px; padding:4px; border-radius:13px;
     background:var(--card2); border:1px solid var(--hair);}
-  .seg-btn{flex:1 1 0; min-width:0; height:36px; border-radius:10px;
+  .seg-btn{flex:1 1 0; min-width:0; min-height:40px; border-radius:10px;
     display:flex; align-items:center; justify-content:center;
     font-size:13px; font-weight:500; color:#C8D4E3; border:1px solid transparent;}
   .seg-btn:hover{color:var(--snow);}
@@ -355,7 +373,7 @@ export const PAGE_CSS = String.raw`
   .qr-plate .qbx[data-qr-pending] .qbx__fallback{width:300px;}
   .qrf{min-width:0; max-width:100%;}
   .qrf figcaption{color:var(--mist); font-size:11px; margin-top:10px; font-family:var(--mono); max-width:100%; overflow-wrap:anywhere;}
-  .copyk{display:inline-block; margin-top:10px; max-width:100%; cursor:pointer; font-size:12px; font-weight:500; text-decoration:none;
+  .copyk{display:inline-flex; align-items:center; justify-content:center; min-height:40px; padding:0 12px; margin-top:10px; max-width:100%; cursor:pointer; font-size:12px; font-weight:500; text-decoration:none;
     border:1px solid var(--hair); background:var(--ground2); color:var(--cyan);
     border-radius:8px; padding:7px 14px; white-space:normal; overflow-wrap:anywhere;}
   .copyk:hover{border-color:var(--cyan2);}
@@ -372,7 +390,7 @@ export const PAGE_CSS = String.raw`
   /* Кнопки шага. Без них ссылка рисовалась подчёркнутым текстом браузера и
      читалась как сноска, а не как то, что надо нажать. */
   .step__buttons{display:flex; flex-wrap:wrap; gap:10px; padding-top:4px;}
-  .step-btn{display:inline-flex; align-items:center; gap:9px; min-height:36px; max-width:100%; padding:8px 14px;
+  .step-btn{display:inline-flex; align-items:center; gap:9px; min-height:40px; max-width:100%; padding:8px 14px;
     border-radius:11px; background:var(--cyan-bg); border:1px solid var(--edge-accent2);
     font-size:13px; font-weight:500; line-height:17px; color:var(--cyan); text-decoration:none; white-space:normal; overflow-wrap:anywhere;}
   .step-btn:hover{border-color:var(--edge-accent);}
@@ -419,7 +437,7 @@ export const PAGE_CSS = String.raw`
      точкой: акцент на КАЖДОЙ строке перестаёт быть акцентом, а отмечена та,
      что подходит выбранной платформе. Приглушённая кнопка остаётся рабочей,
      это не «выключено». */
-  .dl-btn{display:inline-flex; align-items:center; justify-content:center; gap:8px; height:34px; max-width:100%; padding:0 13px;
+  .dl-btn{display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:38px; max-width:100%; padding:0 13px;
     border-radius:10px; background:var(--tile); border:1px solid var(--hair2);
     font-size:13px; font-weight:500; color:#C8D4E3; text-decoration:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
   .dl-btn .ic{width:13px; height:13px;}
@@ -434,16 +452,18 @@ export const PAGE_CSS = String.raw`
   .dl-group.is-relevant .all-apps__group-title{color:var(--cyan);}
   .hint{color:var(--mist); font-size:12px; margin-top:10px;}
 
-  .support{display:block; text-align:center; margin-top:6px; color:var(--cyan); text-decoration:none;
-    font-family:var(--mono); font-size:12px;}
+  .support{display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px; margin:6px auto 0; padding:0 14px; color:var(--cyan); text-decoration:none;
+    font-family:var(--mono); font-size:13px;}
+  .support:hover{text-decoration:underline; text-underline-offset:4px;}
+  .wrap>.support{align-self:center;}
 
   /* Transfer: a window on a desktop, a sheet from the bottom on a phone. The
      top corner is out of thumb reach, and a sheet leaves the page visible
      behind it so it is obvious nothing was navigated away from. */
-  .overlay{position:fixed; inset:0; z-index:80; display:none;
+  .overlay{position:fixed; inset:0; z-index:80; display:none; overscroll-behavior:contain;
     align-items:center; justify-content:center; padding:24px; background:rgba(4,8,13,.78);}
   .overlay.is-open{display:flex;}
-  .modal{width:100%; max-width:460px; max-height:calc(100vh - 48px); overflow:auto;
+  .modal{width:100%; max-width:460px; max-height:calc(100vh - 48px); max-height:calc(100dvh - 48px); overflow:auto; overscroll-behavior:contain;
     display:flex; flex-direction:column; gap:18px; padding:26px;
     border-radius:20px; background:var(--card); border:1px solid var(--hair2);}
   .modal > *{flex-shrink:0;}
@@ -452,7 +472,7 @@ export const PAGE_CSS = String.raw`
   .modal__col{flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:7px;}
   .modal__title{font-size:19px; font-weight:600; line-height:24px;}
   .modal__note{font-size:13px; line-height:19px; color:var(--mist);}
-  .modal__close{width:32px; height:32px; flex-shrink:0; display:flex; align-items:center;
+  .modal__close{width:40px; height:40px; flex-shrink:0; display:flex; align-items:center;
     justify-content:center; border-radius:9px; background:var(--card2);
     border:1px solid var(--hair); color:var(--mist);}
   .modal__close .ic{width:16px; height:16px;}
@@ -478,11 +498,13 @@ export const PAGE_CSS = String.raw`
   /* Foot. The language switch lives here now: it is a once-per-visit decision
      and it was taking the top right corner, where the two buttons belong. Two
      plain links to ?lang=, so switching is a server re-render and needs no JS. */
-  .foot{display:flex; justify-content:center; gap:7px; padding:34px 16px 52px;}
-  .lang{display:flex; align-items:center; gap:7px; height:38px; padding:0 15px;
+  .foot{display:flex; justify-content:center; gap:7px; padding:34px 16px 52px; padding-bottom:max(44px, calc(env(safe-area-inset-bottom, 0px) + 24px));}
+  .lang{display:flex; align-items:center; gap:2px; min-height:44px; padding:0 8px;
     border-radius:999px; background:var(--card2); border:1px solid var(--hair2);}
-  .lng{text-decoration:none; color:#C8D4E3; font-size:13px; font-weight:600;
-    letter-spacing:.02em; transition:color .15s;}
+  .lng{display:inline-flex; align-items:center; min-height:44px; padding:0 10px; text-decoration:none; color:#C8D4E3; font-size:13px; font-weight:600;
+    letter-spacing:.02em; transition:color .15s; border-radius:999px;}
+  .lng:hover{background:rgba(255,255,255,.05);}
+  .lng:focus-visible{outline:2px solid var(--cyan); outline-offset:-2px;}
   .lng:hover{color:var(--snow);}
   .lng.on{color:var(--cyan);}
   .lang__sep{color:var(--faint);}
@@ -505,7 +527,8 @@ export const PAGE_CSS = String.raw`
     .head{gap:14px; padding:20px 16px 18px;}
     .head__title{font-size:17px; line-height:22px;}
     .head__actions{gap:8px;}
-    .hbtn{height:36px; border-radius:10px; font-size:12px; gap:7px;}
+    .hbtn{min-height:44px; border-radius:11px; font-size:12px; gap:7px;}
+    .wrap{padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px));}
     .hbtn__full{display:none;}
     .hbtn__short{display:inline;}
     .card{padding:17px; border-radius:16px;}
@@ -522,7 +545,7 @@ export const PAGE_CSS = String.raw`
     .install__head .platform__btn{width:100%; max-width:100%; justify-content:flex-start;}
     .install__head .platform__menu{left:0; right:0; width:100%; min-width:0; max-width:none;}
     .apps__row,.all-apps__row{grid-template-columns:minmax(0, 1fr);}
-    .app-card{height:50px;}
+    .app-card{min-height:54px; height:auto; padding-block:10px;}
     .spacer{display:none;}
     /* Иначе «Показать» ломается пополам: заголовку с названием платформы и
        счётчику на 390 не остаётся места, и переключатель ужимается до буквы. */
@@ -530,6 +553,15 @@ export const PAGE_CSS = String.raw`
     .all-apps__toggle{white-space:nowrap;}
     .tg-row__col{padding-right:70px;}
     .step{padding:16px; gap:12px;}
+    .step-btn{min-height:44px;}
+    .platform__btn{min-height:44px;}
+    .platform__item{min-height:44px;}
+    .seg-btn{min-height:44px;}
+    .copy{min-height:44px;}
+    .copyk{min-height:44px;}
+    a.proto--pick{min-height:44px; padding:0 11px;}
+    .all-apps__toggle{min-height:44px; padding:0 8px; margin-right:-8px;}
+    .qr-plate{padding-bottom:max(20px, env(safe-area-inset-bottom, 0px));}
     .step__num{width:34px; height:34px;}
     .step__field-value{font-size:14px; line-height:20px;}
     .linkrow{flex-direction:column; align-items:stretch; gap:8px;}
@@ -539,13 +571,13 @@ export const PAGE_CSS = String.raw`
     .qrf{width:100%;}
     .dl-row{align-items:stretch; flex-direction:column; gap:10px; padding:11px 12px;}
     .dl-row__col{flex:0 0 auto;}
-    .dl-btn{flex:1 1 0; min-width:0; justify-content:center; height:34px; padding:0 10px;}
-    .foot{padding:22px 16px 34px;}
+    .dl-btn{flex:1 1 0; min-width:0; justify-content:center; min-height:44px; padding:0 10px;}
+    .foot{padding:22px 16px 34px; padding-bottom:max(34px, calc(env(safe-area-inset-bottom, 0px) + 18px));}
     /* Шторка снизу вместо окна по центру: до верхнего угла большим пальцем не
        дотянуться, а из-под шторки видно, что страница на месте. */
     .overlay{align-items:flex-end; justify-content:center; padding:0;}
     .modal{max-width:none; border-radius:22px 22px 0 0; border-left:0; border-right:0;
-      border-bottom:0; padding:10px 20px 26px; gap:16px; align-items:center; max-height:92vh;}
+      border-bottom:0; padding:10px max(20px, env(safe-area-inset-right, 0px)) max(26px, calc(env(safe-area-inset-bottom, 0px) + 18px)) max(20px, env(safe-area-inset-left, 0px)); gap:16px; align-items:center; max-height:92vh; max-height:92dvh;}
     .modal__handle{display:block; width:38px; height:4px; border-radius:2px;
       background:var(--hair2); flex-shrink:0; margin-bottom:6px;}
     .modal__head,.link-box,.modal__copy,.modal__warn{width:100%;}

@@ -1225,9 +1225,18 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
       <h2 class="install__title">${esc(t.scanTitle)}</h2>
       ${targetSel}
     </div>
-    <div class="note-strip">${icons.draw('AlertCircle', { cls: 'ic' })}<div class="note-strip__text">${esc(multiAwg ? t.oneTunnelMany : t.oneTunnel)}</div></div>
-    ${appSel}
-    <div class="qrview">${figures.join('')}</div>
+    <details class="scan__fold">
+      <summary class="scan__summary">
+        <span class="scan__show">${esc(t.showQr)}</span>
+        <span class="scan__hide">${esc(t.hideQr)}</span>
+        ${icons.draw('chevron', { cls: 'ic ic--sel' })}
+      </summary>
+      <div class="scan__body">
+        <div class="note-strip">${icons.draw('AlertCircle', { cls: 'ic' })}<div class="note-strip__text">${esc(multiAwg ? t.oneTunnelMany : t.oneTunnel)}</div></div>
+        ${appSel}
+        <div class="qrview">${figures.join('')}</div>
+      </div>
+    </details>
   </section>`
       : '';
 
@@ -1259,7 +1268,7 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
     : '';
 
   const supportRow = data.supportUrl
-    ? `<a class="support" href="${esc(data.supportUrl)}" rel="noopener noreferrer">${esc(t.support)} -&gt;</a>`
+    ? `<a class="support" href="${esc(data.supportUrl)}" rel="noopener noreferrer">${esc(t.support)} <span aria-hidden="true">→</span></a>`
     : '';
 
   /**
@@ -1406,6 +1415,7 @@ ${SPRITE_SLOT}
       <a class="lng${data.lang === 'en' ? ' on' : ''}" href="${esc(withProtocols('?lang=en', ps?.selected ?? []))}" hreflang="en"${data.lang === 'en' ? ' aria-current="true"' : ''}>English</a>
     </nav>
   </footer>
+  <div class="sr" role="status" aria-live="polite" data-live></div>
 </div>
 ${transferHtml}
 <!-- Two tags, not one: a throw in either script stops only that one, and the
