@@ -28,7 +28,10 @@ with tarfile.open(art, 'r:gz') as tf:
         if p.startswith('/') or p == '..' or p.startswith('../') or '/..' in p:
             raise SystemExit(f'deploy-bot: unsafe path {m.name!r}')
     for m in members:
-        tf.extract(m, stage, filter='data')
+        try:
+            tf.extract(m, stage, filter='data')
+        except TypeError:
+            tf.extract(m, stage)
 PYEOF
 # Strip macOS AppleDouble/resource-fork and metadata files (bsdtar on APFS adds
 # ._* siblings that contain NUL bytes and break Python/Alembic imports).
@@ -73,7 +76,7 @@ fingerprint() {
   (
     cd "$REPO"
     sha256sum Dockerfile pyproject.toml uv.lock
-    if [ -d vendor ]; then find vendor -type f -print0 | sort -z | xargs -0 sha256sum; fi
+    if [ -d vendor ]; then find vendor -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; fi
   ) | sha256sum | awk '{print $1}'
 }
 fp="$(fingerprint)"
