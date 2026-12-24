@@ -12,6 +12,9 @@
 | `kosatka-metrics.timer` | 30 секунд | метрики хоста в textfile-коллектор |
 | `kosatka-vpn-probe.timer` | 300 секунд | сквозная проба профилей с хоста мониторинга |
 | `kosatka-external-probe.timer` (опционально, только на внешнем хосте оператора) | 300 секунд | необязательная внешняя probe-проверка; отсутствие агента = «нет данных», без алертов |
+| `kosatka-reconcile.timer` | 15 минут | повторная выдача активных пользователей на online-ноды (идемпотентно) |
+| `docker-prune-safe.timer` | раз в неделю | безопасная очистка build cache/dangling образов (тома не трогает) |
+| `refresh-happ-geo.timer` | раз в сутки | обновление geo-зеркала Happ по pinned sha256 |
 | `kosatka-logrotate.timer` | ежедневно | ротация логов KOSATKA |
 | `node_exporter.service` | постоянно | метрики хоста |
 
