@@ -95,7 +95,7 @@ fi
 
 healthy=0
 if [ "$build_ok" = 1 ]; then
-  if docker compose run --no-build --rm --no-deps --entrypoint alembic migrations upgrade head >/tmp/kosatka-bot-migrate.log 2>&1; then
+  if docker compose run --rm --no-deps --entrypoint alembic migrations upgrade head >/tmp/kosatka-bot-migrate.log 2>&1; then
     if docker compose up -d --no-build --no-deps --force-recreate --renew-anon-volumes app >/tmp/kosatka-bot-up.log 2>&1; then
       cid="$(docker compose ps -q app | head -1)"
       for _ in $(seq 1 45); do
