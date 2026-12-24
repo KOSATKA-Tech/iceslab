@@ -31,6 +31,21 @@ PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "http://127.0.0.1:9090").rstri
 STATE_DIR = Path(os.environ.get("STATE_DIR", "/app/state"))
 STATE_FILE = STATE_DIR / "bridge_state.json"
 INFO_DIGEST_HOUR = int(os.environ.get("INFO_DIGEST_HOUR", "9"))
+TELEGRAM_PROXY_URL = os.environ.get("TELEGRAM_PROXY_URL", "").strip()
+
+
+def _telegram_urlopen(req, timeout: float):
+    """Open a Telegram API request, optionally via the local private proxy.
+
+    Only Telegram requests use this opener; Prometheus/Grafana calls keep
+    direct network access.
+    """
+    if TELEGRAM_PROXY_URL:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": TELEGRAM_PROXY_URL, "https": TELEGRAM_PROXY_URL})
+        )
+        return opener.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
 
 # Novosibirsk is UTC+7 with no DST since 2016.
 TZ = timezone(timedelta(hours=7))
@@ -586,7 +601,7 @@ def send_rich(html_body: str, buttons: list[tuple[str, str]], fallback_text: str
     }).encode()
     try:
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with _telegram_urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8", "replace")
             print("telegram rich send ok:", raw[:120], flush=True)
             return True
@@ -610,7 +625,7 @@ def send_rich(html_body: str, buttons: list[tuple[str, str]], fallback_text: str
             data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with _telegram_urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8", "replace")
             print("telegram fallback send ok:", raw[:120], flush=True)
         return True

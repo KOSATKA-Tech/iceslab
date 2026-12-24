@@ -71,6 +71,7 @@ services:
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?set TELEGRAM_CHAT_ID}
+      TELEGRAM_PROXY_URL: ${TELEGRAM_PROXY_URL:-http://127.0.0.1:3128}
       LISTEN_ADDR: 127.0.0.1:9099
       PROMETHEUS_URL: http://127.0.0.1:9090
       GRAFANA_BASE_URL: https://panel.kosatka.tech/api/monitoring/grafana

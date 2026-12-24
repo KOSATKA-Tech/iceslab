@@ -18,21 +18,19 @@ scrape_configs:
   - job_name: node
     static_configs:
       - targets: ['127.0.0.1:9100']
-        labels: {host: bot, hostname: bot, node_id: mgmt-bot, country: lv, city: Riga, role: management, provider: cloud-software, protocol: management}
+        labels: {host: bot, hostname: bot, node_id: mgmt-bot, country: ru, city: Novosibirsk, role: management, provider: global-internet, protocol: management}
       - targets: ['10.78.0.1:9100']
         labels: {host: panel, hostname: panel, node_id: mgmt-panel, country: ru, city: Kemerovo, role: panel, provider: global-internet, protocol: management}
       - targets: ['132.243.160.174:9100']
         labels: {host: frankfurt, hostname: frankfurt, node_id: exit-de, country: de, city: Frankfurt, role: exit, provider: edge-core, protocol: xray,hysteria,amneziawg}
-      - targets: ['62.133.61.239:9100']
+      - targets: ['10.86.0.1:9100']
         labels: {host: netherlands, hostname: netherlands, node_id: exit-nl, country: nl, city: Eygelshoven, role: exit, provider: global-connectivity, protocol: xray,hysteria,amneziawg}
-      - targets: ['62.133.63.41:9100']
+      - targets: ['10.80.0.1:9100']
         labels: {host: istanbul, hostname: istanbul, node_id: exit-tr, country: tr, city: Istanbul, role: exit, provider: global-connectivity, protocol: xray,hysteria,amneziawg}
-      - targets: ['31.56.28.130:9100']
+      - targets: ['31.57.28.250:9100']
         labels: {host: riga, hostname: riga, node_id: entry-lv, country: lv, city: Riga, role: entry, provider: cloud, protocol: xray,hysteria,amneziawg}
       - targets: ['95.182.87.12:9100']
         labels: {host: prague, hostname: prague, node_id: entry-cz, country: cz, city: Prague, role: entry, provider: cloud-software, protocol: xray,hysteria}
-      - targets: ['78.153.149.192:9100']
-        labels: {host: novosibirsk, hostname: novosibirsk, node_id: transit-ru, country: ru, city: Novosibirsk, role: transit, provider: global-internet, protocol: xray,hysteria}
       - targets: ['157.22.241.34:9100']
         labels: {host: moscow, hostname: moscow, node_id: transit-ru-moscow, country: ru, city: Moscow, role: transit, provider: global-internet, protocol: xray}
   - job_name: blackbox_tcp
@@ -58,10 +56,6 @@ scrape_configs:
         labels: {probe: cz-reality-raw, host: prague, country: cz}
       - targets: ['exit4.kosatka.tech:443']
         labels: {probe: cz-xhttp, host: prague, country: cz}
-      - targets: ['exit5.kosatka.tech:9443']
-        labels: {probe: ru-reality-raw, host: novosibirsk, country: ru}
-      - targets: ['exit5.kosatka.tech:2053']
-        labels: {probe: ru-xhttp, host: novosibirsk, country: ru}
       # Declarative relay routes (Riga/CZ entries → DE/NL/TR exits).
       - targets: ['exit3.kosatka.tech:32063']
         labels: {probe: relay-riga-de-reality, host: riga, country: lv, via: riga, exit: de}
