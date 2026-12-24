@@ -37,6 +37,54 @@ export interface PublicSettings {
   brandName?: string;
 }
 
+export const AUTO_OPTIMAL_PROTOCOLS = [
+  'vless-reality',
+  'vless-tls',
+  'vless-xhttp',
+  'hy2',
+  'hy2-r',
+] as const;
+export type AutoOptimalProtocol = (typeof AUTO_OPTIMAL_PROTOCOLS)[number];
+export type AutoOptimalStrategy = 'leastPing' | 'leastLoad';
+
+export interface AutoOptimalThresholds {
+  minSuccessRate: number;
+  maxTtfbMs: number;
+  minSpeedMbps: number;
+  freshnessSec: number;
+}
+
+/** Declarative Auto · Optimal candidate policy, stored in app_settings. */
+export interface AutoOptimalPolicy {
+  enabled: boolean;
+  allowedCountries: string[];
+  allowedProtocols: AutoOptimalProtocol[];
+  allowedRelays: string[];
+  excludedRelays: string[];
+  excludedCandidates: string[];
+  strategy: AutoOptimalStrategy;
+  probeIntervalSec: number;
+  probeUrl: string;
+  enableConcurrency: boolean;
+  thresholds: AutoOptimalThresholds;
+}
+
+export interface AutoQualitySample {
+  label: string;
+  success: number | null;
+  successRate: number | null;
+  ttfbMs: number | null;
+  speedMbps: number | null;
+  ageSec: number | null;
+  fresh: boolean;
+}
+
+export interface AutoQualityResult {
+  available: boolean;
+  samples: Record<string, AutoQualitySample>;
+  error?: string;
+}
+
 /** Full settings dump (admin-only). Includes subscription metadata
  *  (slice S1, Profile-Title / Update-Interval / Support-URL / Announce). */
 export interface AdminSettings extends PublicSettings {
@@ -68,6 +116,8 @@ export interface AdminSettings extends PublicSettings {
   /** Хост без схемы. Правится, потому что влияет только на строки, которые
    *  панель ПЕЧАТАЕТ. */
   subscriptionPublicHost?: string | null;
+  /** Политика Auto · Optimal: страны/протоколы/релеи/кандидаты, пробы и пороги. */
+  subscriptionAutoOptimalPolicy?: AutoOptimalPolicy | null;
   /** ТОЛЬКО ЧТЕНИЕ. Маршрут регистрируется этим префиксом при старте, поэтому
    *  запись в базу не перенесла бы маршрут: она заставила бы панель
    *  рекламировать адрес, на котором никто не слушает. */
@@ -112,6 +162,11 @@ export interface SubscriptionProbe {
   checkedAt: string;
   url: string;
   error?: string;
+}
+
+export async function getAutoOptimalQuality(): Promise<AutoQualityResult> {
+  const { data } = await api.get<AutoQualityResult>('/api/settings/auto-optimal/quality');
+  return data;
 }
 
 export async function probeSubscriptionAddress(): Promise<SubscriptionProbe> {
@@ -167,6 +222,7 @@ export interface UpdateSettingsInput {
   subscriptionLinkShape?: SubscriptionLinkShape;
   subscriptionDeadTexts?: DeadTexts | null;
   subscriptionPublicHost?: string | null;
+  subscriptionAutoOptimalPolicy?: AutoOptimalPolicy;
 }
 
 /** Fetch public-flagged settings, no auth required. Used by LoginPage so

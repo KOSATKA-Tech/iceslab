@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import { buildAutoCandidates, autoProtocolOf, parseAutoOptimalPolicy } from './auto-optimal.js';
+import { buildXrayJson } from './formats/xrayjson.js';
+import type { SubscriptionEndpoint } from './subscription.formats.js';
+
+const vlessReality: SubscriptionEndpoint = {
+  protocol: 'xray',
+  nodeName: '🇩🇪 Frankfurt · Reality',
+  nodeId: 'de',
+  key: 'host-de-reality',
+  countryCode: 'DE',
+  host: 'exit4.example',
+  port: 32163,
+  uuid: '11111111-2222-3333-4444-555555555555',
+  publicKey: 'pub',
+  shortId: 'abc',
+  sni: 'www.cloudflare.com',
+  flow: 'xtls-rprx-vision',
+  fingerprint: 'chrome',
+  network: 'raw',
+  securityLayer: 'default',
+  autoOptimal: true,
+  relayCandidates: [
+    { id: 'r-cz', name: 'CZ', host: 'exit4.example', port: 32163, priority: 20, advertiseDirect: false },
+    { id: 'r-lv', name: 'Riga', host: 'exit3.example', port: 32063, priority: 100, advertiseDirect: false },
+  ],
+  uri: 'vless://...',
+};
+
+const vlessXhttp: SubscriptionEndpoint = {
+  ...vlessReality,
+  nodeName: '🇹🇷 Istanbul · XHTTP',
+  nodeId: 'tr-xhttp',
+  key: 'host-tr-xhttp',
+  countryCode: 'TR',
+  network: 'xhttp',
+  path: '/connect',
+  relayCandidates: undefined,
+  uri: 'vless://...xhttp',
+};
+
+const hy2: SubscriptionEndpoint = {
+  protocol: 'hysteria',
+  nodeName: '🇳🇱 Netherlands · HY2',
+  nodeId: 'nl',
+  key: 'host-nl-hy2',
+  countryCode: 'NL',
+  host: 'exit4.example',
+  port: 13144,
+  password: 'secret',
+  obfsPassword: 'salt',
+  autoOptimal: true,
+  relayCandidates: [{ id: 'r-cz-hy2', name: 'CZ', host: 'exit4.example', port: 13144, priority: 20, advertiseDirect: false }],
+  uri: 'hysteria2://...',
+};
+
+const hy2r: SubscriptionEndpoint = {
+  ...hy2,
+  nodeName: '🇳🇱 Netherlands · HY2 R',
+  key: 'host-nl-hy2-r',
+  host: 'exit3.example',
+  port: 13044,
+  obfuscation: {
+    name: 'r-hy2-finalmask',
+    method: 'finalmask-noise-r',
+    transport: 'udp',
+    config: { xrayJson: { layers: [{ type: 'salamander' }, { type: 'noise', settings: {} }] } },
+  },
+  relayCandidates: undefined,
+  uri: 'hysteria2://...r',
+};
+
+const ruReality: SubscriptionEndpoint = {
+  ...vlessReality,
+  nodeName: '🇷🇺 Moscow · Reality',
+  nodeId: 'ru',
+  key: 'host-ru',
+  countryCode: 'RU',
+  relayCandidates: undefined,
+};
+
+describe('Auto Optimal policy', () => {
+  it('classifies supported protocols and refuses AWG/plain doors', () => {
+    expect(autoProtocolOf(vlessReality)).toBe('vless-reality');
+    expect(autoProtocolOf(vlessXhttp)).toBe('vless-xhttp');
+    expect(autoProtocolOf(hy2)).toBe('hy2');
+    expect(autoProtocolOf(hy2r)).toBe('hy2-r');
+    const awg = { ...hy2, protocol: 'amneziawg' } as unknown as SubscriptionEndpoint;
+    expect(autoProtocolOf(awg)).toBeNull();
+  });
+
+  it('expands relays and always forbids RU exit even if policy lists it', () => {
+    const policy = parseAutoOptimalPolicy({ allowedCountries: ['DE', 'TR', 'NL', 'RU'] });
+    const res = buildAutoCandidates([vlessReality, vlessXhttp, hy2, hy2r, ruReality], policy);
+    expect(res.candidates.map((c) => c.country)).not.toContain('RU');
+    expect(res.excluded.some((e) => e.label.includes('Moscow') && e.reason.includes('Russian'))).toBe(true);
+    expect(res.candidates.map((c) => c.protocol).sort()).toEqual(['hy2', 'hy2-r', 'vless-reality', 'vless-reality', 'vless-xhttp']);
+  });
+
+  it('filters protocols, relays and candidates declaratively', () => {
+    const p1 = parseAutoOptimalPolicy({ allowedProtocols: ['vless-reality'], excludedRelays: ['r-lv'] });
+    const r1 = buildAutoCandidates([vlessReality, vlessXhttp, hy2], p1);
+    expect(r1.candidates).toHaveLength(1);
+    expect(r1.candidates[0].relayId).toBe('r-cz');
+    const p2 = parseAutoOptimalPolicy({ excludedCandidates: ['host-tr-xhttp'] });
+    const r2 = buildAutoCandidates([vlessXhttp, hy2], p2);
+    expect(r2.candidates.map((c) => c.id)).toEqual(['host-nl-hy2:relay:r-cz-hy2']);
+  });
+
+  it('excludes fresh degraded probes and keeps unknown/stale metrics neutral', () => {
+    const policy = parseAutoOptimalPolicy({ thresholds: { minSuccessRate: 0.5, maxTtfbMs: 1000, minSpeedMbps: 2, freshnessSec: 900 } });
+    const q = {
+      '🇩🇪 Frankfurt · Reality': { label: '🇩🇪 Frankfurt · Reality', success: 1, successRate: 0.95, ttfbMs: 300, speedMbps: 10, ageSec: 60, fresh: true },
+      '🇹🇷 Istanbul · XHTTP': { label: '🇹🇷 Istanbul · XHTTP', success: 1, successRate: 0.2, ttfbMs: 300, speedMbps: 10, ageSec: 60, fresh: true },
+      '🇳🇱 Netherlands · HY2': { label: '🇳🇱 Netherlands · HY2', success: 1, successRate: 0.1, ttfbMs: 5000, speedMbps: 1, ageSec: 5000, fresh: false },
+    };
+    const res = buildAutoCandidates([vlessReality, vlessXhttp, hy2], policy, q);
+    expect(res.candidates.map((c) => c.label)).toEqual(['🇩🇪 Frankfurt · Reality', '🇩🇪 Frankfurt · Reality', '🇳🇱 Netherlands · HY2']);
+    expect(res.excluded.find((e) => e.label.includes('Istanbul'))?.reason).toContain('success rate');
+  });
+
+  it('drops exit with unknown country and respects operator freshness threshold', () => {
+    const unknown = { ...vlessXhttp, key: 'host-unknown', countryCode: undefined, nodeName: '?? Unknown' };
+    const p1 = parseAutoOptimalPolicy({});
+    const r1 = buildAutoCandidates([unknown, vlessReality], p1);
+    expect(r1.candidates.map((c) => c.label)).not.toContain('?? Unknown');
+    expect(r1.excluded.find((e) => e.id === 'host-unknown')?.reason).toContain('unknown');
+
+    const p2 = parseAutoOptimalPolicy({ thresholds: { minSuccessRate: 0.5, maxTtfbMs: 1000, minSpeedMbps: 2, freshnessSec: 300 } });
+    const q = {
+      '🇩🇪 Frankfurt · Reality': { label: '🇩🇪 Frankfurt · Reality', success: 1, successRate: 0.1, ttfbMs: 9000, speedMbps: 0.1, ageSec: 500, fresh: true },
+    };
+    const r2 = buildAutoCandidates([vlessReality], p2, q);
+    // 500s old > 300s threshold: stale means unknown, so it is not excluded.
+    expect(r2.candidates).toHaveLength(2);
+  });
+
+  it('builds mixed-protocol Xray JSON with leastPing/leastLoad and fail-closed catch-all', () => {
+    const policy = parseAutoOptimalPolicy({ probeIntervalSec: 5, strategy: 'leastLoad' });
+    const res = buildAutoCandidates([vlessReality, vlessXhttp, hy2, hy2r], policy);
+    const cfg = JSON.parse(
+      buildXrayJson(res.candidates.map((c) => c.endpoint), {
+        bundle: 'balancer',
+        includeHysteria: true,
+        balancerStrategy: policy.strategy,
+        probeIntervalSec: policy.probeIntervalSec,
+        fallbackToFirst: true,
+      }),
+    );
+    expect(cfg.outbounds.some((o: { protocol: string }) => o.protocol === 'hysteria')).toBe(true);
+    expect(cfg.outbounds.some((o: { protocol: string; streamSettings?: { finalmask?: unknown } }) => o.protocol === 'hysteria' && o.streamSettings?.finalmask)).toBe(true);
+    expect(cfg.burstObservatory.pingConfig.interval).toBe('5s');
+    expect(cfg.routing.balancers[0].strategy.type).toBe('leastLoad');
+    expect(cfg.routing.balancers[0].fallbackTag).toBeTruthy();
+    expect(cfg.routing.rules.at(-1).balancerTag).toBe('balancer-auto');
+    expect(cfg.routing.rules.at(-1).outboundTag).toBeUndefined();
+    const empty = JSON.parse(buildXrayJson([], { bundle: 'balancer' }));
+    expect(empty.routing.rules.at(-1).outboundTag).toBe('block');
+  });
+});

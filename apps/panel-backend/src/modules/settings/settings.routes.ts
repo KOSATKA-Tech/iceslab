@@ -16,6 +16,8 @@ import {
 } from './settings.service.js';
 import { readCapped, subscriptionProbeAnswered } from './settings.probe.js';
 import { audit } from '../audit/audit.hook.js';
+import { AutoOptimalPolicySchema } from '../subscription/auto-optimal.js';
+import { fetchAutoQuality } from '../subscription/auto-quality.js';
 
 /** JSON with object keys sorted: jsonb hands an object back in its own key
  *  order, so a plain stringify would call an unchanged object changed. */
@@ -194,6 +196,9 @@ const UpsertInput = z.object({
     )
     .nullable()
     .optional(),
+  // Auto · Optimal declarative policy: countries/protocols/relays/candidates,
+  // probe and quality thresholds. Empty/omitted keeps the default policy.
+  subscriptionAutoOptimalPolicy: AutoOptimalPolicySchema.optional(),
 });
 
 /**
@@ -311,6 +316,11 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
      * the alternative is an operator with a closed 443 spending a day on a
      * green tick.
      */
+    admin.get('/api/settings/auto-optimal/quality', async (_req, reply) => {
+      const q = await fetchAutoQuality();
+      return reply.send(q);
+    });
+
     admin.post('/api/settings/subscription/probe', async (_req, reply) => {
       const settings = await getSubscriptionSettings();
       const origin = settings.publicHost

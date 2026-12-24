@@ -242,6 +242,14 @@ export const ConfigSchema = z.object({
             .filter((s) => s.length >= 8 && s.length <= 128)
         : [],
     ),
+
+  // Optional Prometheus API for server-side Auto · Optimal quality filtering.
+  // Empty/unset disables server quality (client observatory still chooses).
+  // Example: http://10.78.0.2:9090 (management network, never public).
+  AUTO_PROMETHEUS_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim() !== '' ? v.trim().replace(/\/$/, '') : undefined)),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

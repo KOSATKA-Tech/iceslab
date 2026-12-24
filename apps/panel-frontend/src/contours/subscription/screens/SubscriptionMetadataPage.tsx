@@ -20,7 +20,16 @@ import { ROUTING_PRESET_IDS, presetKey } from '@/lib/domain/routingPresets';
 import { apiErrorMessage } from '@/lib/net/client';
 import { loadView } from '@/lib/ui/loadView';
 import { LoadFailed } from '@/ui/LoadFailed';
-import { getSettings, updateSettings, type AdminSettings } from '@/lib/domain/settings';
+import {
+  AUTO_OPTIMAL_PROTOCOLS,
+  getAutoOptimalQuality,
+  getSettings,
+  updateSettings,
+  type AdminSettings,
+  type AutoOptimalPolicy,
+  type AutoOptimalProtocol,
+  type AutoOptimalStrategy,
+} from '@/lib/domain/settings';
 import { CARD, CYAN, CYAN_HI, DIM, EDGE, FAINT, GROUND, HAIRLINE, MIST, MOSS, SNOW, WELL } from '@/contours/subscription/lib/colors';
 
 /**
@@ -72,6 +81,71 @@ interface Draft {
   announce: string;
   preset: RoutingPresetId;
   tlsFragment: boolean;
+  autoEnabled: boolean;
+  autoCountries: string;
+  autoProtocols: AutoOptimalProtocol[];
+  autoAllowedRelays: string;
+  autoExcludedRelays: string;
+  autoExcludedCandidates: string;
+  autoStrategy: AutoOptimalStrategy;
+  autoProbeIntervalSec: number | '';
+  autoProbeUrl: string;
+  autoConcurrency: boolean;
+  autoMinSuccessRate: number | '';
+  autoMaxTtfbMs: number | '';
+  autoMinSpeedMbps: number | '';
+  autoFreshnessSec: number | '';
+}
+
+const DEFAULT_AUTO_POLICY: AutoOptimalPolicy = {
+  enabled: true,
+  allowedCountries: [],
+  allowedProtocols: [...AUTO_OPTIMAL_PROTOCOLS],
+  allowedRelays: [],
+  excludedRelays: [],
+  excludedCandidates: [],
+  strategy: 'leastPing',
+  probeIntervalSec: 10,
+  probeUrl: 'https://www.gstatic.com/generate_204',
+  enableConcurrency: true,
+  thresholds: { minSuccessRate: 0.5, maxTtfbMs: 5000, minSpeedMbps: 0, freshnessSec: 900 },
+};
+
+function parseList(v: string): string[] {
+  return v
+    .split(/[\s,]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+function policyOf(draft: Draft): AutoOptimalPolicy {
+  return {
+    enabled: draft.autoEnabled,
+    allowedCountries: parseList(draft.autoCountries)
+      .map((c) => c.toUpperCase())
+      .filter((c) => /^[A-Z]{2}$/.test(c)),
+    allowedProtocols: draft.autoProtocols,
+    allowedRelays: parseList(draft.autoAllowedRelays),
+    excludedRelays: parseList(draft.autoExcludedRelays),
+    excludedCandidates: parseList(draft.autoExcludedCandidates),
+    strategy: draft.autoStrategy,
+    probeIntervalSec:
+      typeof draft.autoProbeIntervalSec === 'number' ? Math.round(draft.autoProbeIntervalSec) : 10,
+    probeUrl: draft.autoProbeUrl.trim() || DEFAULT_AUTO_POLICY.probeUrl,
+    enableConcurrency: draft.autoConcurrency,
+    thresholds: {
+      minSuccessRate:
+        typeof draft.autoMinSuccessRate === 'number'
+          ? Math.max(0, Math.min(100, draft.autoMinSuccessRate)) / 100
+          : 0.5,
+      maxTtfbMs: typeof draft.autoMaxTtfbMs === 'number' ? Math.max(0, draft.autoMaxTtfbMs) : 5000,
+      minSpeedMbps: typeof draft.autoMinSpeedMbps === 'number' ? Math.max(0, draft.autoMinSpeedMbps) : 0,
+      freshnessSec:
+        typeof draft.autoFreshnessSec === 'number'
+          ? Math.max(60, Math.round(draft.autoFreshnessSec))
+          : 900,
+    },
+  };
 }
 
 export function SubscriptionMetadataPage() {
@@ -79,6 +153,11 @@ export function SubscriptionMetadataPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const settingsQuery = useQuery({ queryKey: ['settings', 'all'], queryFn: getSettings });
+  const qualityQuery = useQuery({
+    queryKey: ['settings', 'auto-quality'],
+    queryFn: getAutoOptimalQuality,
+    staleTime: 15_000,
+  });
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -106,6 +185,7 @@ export function SubscriptionMetadataPage() {
         subscriptionAnnounceTemplate: draft.announce.trim() || null,
         subscriptionRoutingPreset: draft.preset,
         subscriptionTlsFragment: draft.tlsFragment,
+        subscriptionAutoOptimalPolicy: policyOf(draft),
       });
     },
     onSuccess: async () => {
@@ -320,6 +400,258 @@ export function SubscriptionMetadataPage() {
               <Hint>{t('metadata.announceHint')}</Hint>
             </Stack>
           </Stack>
+
+          {/* Auto · Optimal: declarative candidate policy + server quality. */}
+          <Stack
+            gap={14}
+            style={{ padding: 20, borderRadius: 10, backgroundColor: CARD, border: `1px solid ${HAIRLINE}` }}
+          >
+            <Box style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+              <RouteIcon size={15} color={CYAN} />
+              <CardCaption>{t('metadata.autoTitle')}</CardCaption>
+              <Box style={{ flex: 1, minWidth: 0 }} />
+              <Switch
+                checked={draft.autoEnabled}
+                onChange={(e) => patch({ autoEnabled: e.currentTarget.checked })}
+              />
+            </Box>
+            <Hint>{t('metadata.autoHint')}</Hint>
+
+            <Box style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <Stack gap={6}>
+                <FieldLabel>{t('metadata.autoCountries')}</FieldLabel>
+                <TextInput
+                  placeholder="DE, NL, TR"
+                  value={draft.autoCountries}
+                  onChange={(e) => patch({ autoCountries: e.currentTarget.value })}
+                />
+                <Hint>{t('metadata.autoCountriesHint')}</Hint>
+              </Stack>
+              <Stack gap={6}>
+                <FieldLabel>{t('metadata.autoProbeUrl')}</FieldLabel>
+                <TextInput
+                  value={draft.autoProbeUrl}
+                  onChange={(e) => patch({ autoProbeUrl: e.currentTarget.value })}
+                />
+                <Hint>{t('metadata.autoProbeUrlHint')}</Hint>
+              </Stack>
+              <Stack gap={6}>
+                <FieldLabel>{t('metadata.autoProbeInterval')}</FieldLabel>
+                <NumberInput
+                  min={3}
+                  max={120}
+                  allowDecimal={false}
+                  allowNegative={false}
+                  value={draft.autoProbeIntervalSec}
+                  onChange={(v) => patch({ autoProbeIntervalSec: typeof v === 'number' ? v : '' })}
+                />
+                <Hint>{t('metadata.autoProbeIntervalHint')}</Hint>
+              </Stack>
+              <Stack gap={6}>
+                <FieldLabel>{t('metadata.autoStrategy')}</FieldLabel>
+                <Box style={{ display: 'flex', gap: 8 }}>
+                  {(
+                    [
+                      ['leastPing', 'metadata.autoStrategyLeastPing'],
+                      ['leastLoad', 'metadata.autoStrategyLeastLoad'],
+                    ] as const
+                  ).map(([id, key]) => (
+                    <UnstyledButton
+                      key={id}
+                      type="button"
+                      onClick={() => patch({ autoStrategy: id })}
+                      style={{
+                        flex: 1,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        textAlign: 'center',
+                        fontFamily: DISPLAY,
+                        fontSize: 12,
+                        color: draft.autoStrategy === id ? SNOW : MIST,
+                        backgroundColor: draft.autoStrategy === id ? `${CYAN}1F` : WELL,
+                        border: `1px solid ${draft.autoStrategy === id ? `${CYAN}66` : HAIRLINE}`,
+                      }}
+                    >
+                      {t(key)}
+                    </UnstyledButton>
+                  ))}
+                </Box>
+                <Hint>{t('metadata.autoStrategyHint')}</Hint>
+              </Stack>
+            </Box>
+
+            <Stack gap={6}>
+              <FieldLabel>{t('metadata.autoProtocols')}</FieldLabel>
+              <Box style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {AUTO_OPTIMAL_PROTOCOLS.map((p) => {
+                  const active = draft.autoProtocols.includes(p);
+                  const labelKey =
+                    p === 'vless-reality'
+                      ? 'metadata.autoProtoVlessReality'
+                      : p === 'vless-tls'
+                        ? 'metadata.autoProtoVlessTls'
+                        : p === 'vless-xhttp'
+                          ? 'metadata.autoProtoVlessXhttp'
+                          : p === 'hy2'
+                            ? 'metadata.autoProtoHy2'
+                            : 'metadata.autoProtoHy2R';
+                  return (
+                    <UnstyledButton
+                      key={p}
+                      type="button"
+                      onClick={() =>
+                        patch({
+                          autoProtocols: active
+                            ? draft.autoProtocols.filter((x) => x !== p)
+                            : [...draft.autoProtocols, p],
+                        })
+                      }
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: 6,
+                        fontFamily: MONO,
+                        fontSize: 11,
+                        color: active ? CYAN : FAINT,
+                        backgroundColor: active ? `${CYAN}14` : WELL,
+                        border: `1px solid ${active ? `${CYAN}44` : HAIRLINE}`,
+                      }}
+                    >
+                      {t(labelKey)}
+                    </UnstyledButton>
+                  );
+                })}
+              </Box>
+            </Stack>
+
+            <Box style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <Stack gap={6}>
+                <FieldLabel>{t('metadata.autoAllowedRelays')}</FieldLabel>
+                <TextInput
+                  placeholder="direct, r-cz, r-lv"
+                  value={draft.autoAllowedRelays}
+                  onChange={(e) => patch({ autoAllowedRelays: e.currentTarget.value })}
+                />
+                <Hint>{t('metadata.autoAllowedRelaysHint')}</Hint>
+              </Stack>
+              <Stack gap={6}>
+                <FieldLabel>{t('metadata.autoExcludedRelays')}</FieldLabel>
+                <TextInput
+                  value={draft.autoExcludedRelays}
+                  onChange={(e) => patch({ autoExcludedRelays: e.currentTarget.value })}
+                />
+                <Hint>{t('metadata.autoExcludedRelaysHint')}</Hint>
+              </Stack>
+            </Box>
+            <Stack gap={6}>
+              <FieldLabel>{t('metadata.autoExcludedCandidates')}</FieldLabel>
+              <TextInput
+                value={draft.autoExcludedCandidates}
+                onChange={(e) => patch({ autoExcludedCandidates: e.currentTarget.value })}
+              />
+              <Hint>{t('metadata.autoExcludedCandidatesHint')}</Hint>
+            </Stack>
+
+            <Stack gap={6}>
+              <FieldLabel>{t('metadata.autoThresholds')}</FieldLabel>
+              <Box style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
+                <Stack gap={4}>
+                  <Text style={{ fontFamily: DISPLAY, fontSize: 11, color: MIST }}>
+                    {t('metadata.autoMinSuccessRate')}
+                  </Text>
+                  <NumberInput
+                    min={0}
+                    max={100}
+                    suffix=" %"
+                    value={draft.autoMinSuccessRate}
+                    onChange={(v) => patch({ autoMinSuccessRate: typeof v === 'number' ? v : '' })}
+                  />
+                </Stack>
+                <Stack gap={4}>
+                  <Text style={{ fontFamily: DISPLAY, fontSize: 11, color: MIST }}>
+                    {t('metadata.autoMaxTtfb')}
+                  </Text>
+                  <NumberInput
+                    min={0}
+                    max={60000}
+                    suffix=" ms"
+                    value={draft.autoMaxTtfbMs}
+                    onChange={(v) => patch({ autoMaxTtfbMs: typeof v === 'number' ? v : '' })}
+                  />
+                </Stack>
+                <Stack gap={4}>
+                  <Text style={{ fontFamily: DISPLAY, fontSize: 11, color: MIST }}>
+                    {t('metadata.autoMinSpeed')}
+                  </Text>
+                  <NumberInput
+                    min={0}
+                    max={100000}
+                    suffix=" Mbps"
+                    value={draft.autoMinSpeedMbps}
+                    onChange={(v) => patch({ autoMinSpeedMbps: typeof v === 'number' ? v : '' })}
+                  />
+                </Stack>
+                <Stack gap={4}>
+                  <Text style={{ fontFamily: DISPLAY, fontSize: 11, color: MIST }}>
+                    {t('metadata.autoFreshness')}
+                  </Text>
+                  <NumberInput
+                    min={60}
+                    max={3600}
+                    suffix=" s"
+                    value={draft.autoFreshnessSec}
+                    onChange={(v) => patch({ autoFreshnessSec: typeof v === 'number' ? v : '' })}
+                  />
+                </Stack>
+              </Box>
+              <Hint>{t('metadata.autoThresholdsHint')}</Hint>
+            </Stack>
+
+            <Box style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Switch
+                checked={draft.autoConcurrency}
+                onChange={(e) => patch({ autoConcurrency: e.currentTarget.checked })}
+              />
+              <Text style={{ fontFamily: DISPLAY, fontSize: 12, color: MIST }}>
+                {t('metadata.autoConcurrency')}
+              </Text>
+            </Box>
+
+            <Stack gap={6}>
+              <FieldLabel>{t('metadata.autoQualityTitle')}</FieldLabel>
+              {qualityQuery.isLoading ? (
+                <Hint>{t('common.loading')}</Hint>
+              ) : qualityQuery.data?.available ? (
+                <>
+                  <Hint>
+                    {t('metadata.autoQualityCount', {
+                      count: Object.keys(qualityQuery.data.samples).length,
+                    })}
+                  </Hint>
+                  <Box style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {Object.values(qualityQuery.data.samples)
+                      .sort((a, b) => (b.fresh ? 1 : 0) - (a.fresh ? 1 : 0) || (a.ttfbMs ?? 1e9) - (b.ttfbMs ?? 1e9))
+                      .slice(0, 8)
+                      .map((q) => (
+                        <Text
+                          key={q.label}
+                          style={{ fontFamily: MONO, fontSize: 11, lineHeight: '15px', color: q.fresh ? MIST : FAINT }}
+                        >
+                          {q.label} · {q.ttfbMs !== null ? `${Math.round(q.ttfbMs)} ms` : 'TTFB n/a'} ·{' '}
+                          {q.speedMbps !== null ? `${q.speedMbps.toFixed(1)} Mbps` : 'speed n/a'} ·{' '}
+                          {q.successRate !== null ? `${Math.round(q.successRate * 100)}%` : 'rate n/a'}
+                        </Text>
+                      ))}
+                  </Box>
+                  <Hint>{t('metadata.autoQualityHint')}</Hint>
+                </>
+              ) : (
+                <Hint>
+                  {t('metadata.autoQualityUnavailable')}
+                  {qualityQuery.data?.error ? ` (${qualityQuery.data.error})` : ''}
+                </Hint>
+              )}
+            </Stack>
+          </Stack>
         </Box>
 
         <Box className="page-rail">
@@ -400,6 +732,7 @@ export function SubscriptionMetadataPage() {
 /* ───── Draft ───────────────────────────────────────────────────────────── */
 
 function toDraft(s: AdminSettings): Draft {
+  const auto = s.subscriptionAutoOptimalPolicy ?? DEFAULT_AUTO_POLICY;
   return {
     profileTitle: s.subscriptionProfileTitle ?? '',
     intervalHours: s.subscriptionUpdateIntervalHours ?? 24,
@@ -407,6 +740,20 @@ function toDraft(s: AdminSettings): Draft {
     announce: s.subscriptionAnnounceTemplate ?? '',
     preset: s.subscriptionRoutingPreset ?? 'proxy-all',
     tlsFragment: s.subscriptionTlsFragment ?? false,
+    autoEnabled: auto.enabled,
+    autoCountries: auto.allowedCountries.join(', '),
+    autoProtocols: [...auto.allowedProtocols],
+    autoAllowedRelays: auto.allowedRelays.join(', '),
+    autoExcludedRelays: auto.excludedRelays.join(', '),
+    autoExcludedCandidates: auto.excludedCandidates.join(', '),
+    autoStrategy: auto.strategy,
+    autoProbeIntervalSec: auto.probeIntervalSec,
+    autoProbeUrl: auto.probeUrl,
+    autoConcurrency: auto.enableConcurrency,
+    autoMinSuccessRate: Math.round(auto.thresholds.minSuccessRate * 1000) / 10,
+    autoMaxTtfbMs: auto.thresholds.maxTtfbMs,
+    autoMinSpeedMbps: auto.thresholds.minSpeedMbps,
+    autoFreshnessSec: auto.thresholds.freshnessSec,
   };
 }
 
