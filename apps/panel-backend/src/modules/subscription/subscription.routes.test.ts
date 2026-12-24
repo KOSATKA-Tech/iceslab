@@ -52,12 +52,12 @@ async function createUser(
  * (per-node deployment). Each call creates a fresh profile so subscription
  * sees the binding through the auto-attached "All" squad.
  */
-async function createNode(name: string, address: string): Promise<string> {
+async function createNode(name: string, address: string, countryCode?: string): Promise<string> {
   const res = await app.inject({
     method: 'POST',
     url: '/api/nodes',
     headers: { authorization: `Bearer ${token}` },
-    payload: { name, address },
+    payload: { name, address, ...(countryCode ? { countryCode } : {}) },
   });
   if (res.statusCode !== 201) {
     throw new Error(`createNode failed: ${res.statusCode} ${res.body}`);
@@ -365,8 +365,8 @@ describe('GET /sub/:token - multi-format (slice 21)', () => {
     });
     invalidateSrrCache();
     const user = await createUser('alice', ['xray']);
-    const de = await createNode('eu-de', '10.0.0.1:8443');
-    const nl = await createNode('eu-nl', '10.0.0.2:8443');
+    const de = await createNode('eu-de', '10.0.0.1:8443', 'DE');
+    const nl = await createNode('eu-nl', '10.0.0.2:8443', 'NL');
     for (const [nodeId, port] of [[de, 8443], [nl, 8444]] as const) {
       const profileId = await createProfile(
         'xray',
