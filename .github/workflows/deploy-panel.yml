@@ -1,0 +1,55 @@
+name: Deploy panel
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-panel-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy iceslab panel (artifact via restricted gateway)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Package verified artifact
+        run: |
+          set -euo pipefail
+          SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          rm -rf /tmp/panel-release && mkdir -p /tmp/panel-release
+          git archive --format=tar HEAD | tar -x -C /tmp/panel-release
+          echo "$SHA" > /tmp/panel-release/.deploy-sha
+          find /tmp/panel-release \( -name .DS_Store -o -name '._*' \) -type f -delete
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude=.DS_Store -czf /tmp/panel-release.tgz -C /tmp/panel-release .
+
+      - name: Deploy via restricted SSH gateway
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o ConnectTimeout=20 bot@95.182.80.221 deploy < /tmp/panel-release.tgz

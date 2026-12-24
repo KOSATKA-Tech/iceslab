@@ -1,0 +1,9 @@
+#!/bin/bash
+# Forwards a panel artifact from the bot host to panel root (forced command).
+set -euo pipefail
+ART="${1:?artifact path}"
+gzip -t "$ART"
+exec ssh -i /home/bot/.ssh/kosatka-panel-deploy \
+  -p 22 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
+  -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/home/bot/.ssh/known_hosts \
+  root@62.60.187.171 deploy-panel < "$ART"
