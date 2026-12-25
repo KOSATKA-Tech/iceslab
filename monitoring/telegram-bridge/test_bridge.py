@@ -74,7 +74,7 @@ def test_resolved_suppressed_when_firing_not_delivered_and_sent_once_after_deliv
         sent = bridge.process_payload({"status": "resolved", "groupKey": "g-x", "alerts": [dict(a, status="resolved")]}, NOW + timedelta(minutes=20))
         assert len(sent) == 1
         html = sent[0]["html"]
-        assert "Восстановлено" in html and "Istanbul · XHTTP" in html and "норма" in html
+        assert "Проблема устранена" in html and "Istanbul · XHTTP" in html and "норма" in html and "штатном режиме" in html
         # repeat resolved suppressed
         sent2 = bridge.process_payload({"status": "resolved", "groupKey": "g-x", "alerts": [dict(a, status="resolved")]}, NOW + timedelta(minutes=21))
         assert sent2 == []
@@ -143,6 +143,8 @@ def test_daily_summary_at_0900_nsk_once_and_not_before(monkeypatch):
             if 'count(kosatka_vpn_probe_exit_match)' in expr:
                 return [({}, 19.0)]
             if 'kosatka_traffic_bytes' in expr:
+                if 'window="week"' in expr or 'window="30d"' in expr:
+                    return []
                 return [({}, 123_000_000_000.0)]
             if 'ALERTS' in expr and 'severity="critical"' in expr:
                 return [({}, 0.0)]
@@ -162,7 +164,7 @@ def test_daily_summary_at_0900_nsk_once_and_not_before(monkeypatch):
             assert len(bridge.sent) == 1
             html = bridge.sent[0]["html"]
             assert "Ежедневная сводка KOSATKA" in html and "8/8" in html and "19/19" in html
-            assert "alice" in html and "Трафик" in html and "Инциденты" in html
+            assert "alice" in html and "Трафик сегодня / месяц / год" in html and "Инциденты" in html
             assert bridge.sent[0]["silent"] is True
             # repeat on the same day is suppressed
             assert not bridge.flush_daily_summary(now=datetime(2026, 12, 23, 2, 1, tzinfo=timezone.utc))
@@ -243,7 +245,7 @@ def test_notify_recovery_card_and_repeat_suppressed():
         sent = bridge.process_payload(resolved, NOW + timedelta(minutes=12), immediate_info=True)
         assert len(sent) == 1
         html = sent[0]["html"]
-        assert "Восстановлено" in html and "VPN-авторизация недоступна" in html
+        assert "Проблема устранена" in html and "VPN-авторизация недоступна" in html
         assert "Текущее состояние" in html and "норма" in html
         assert "12 минут" in html
         assert bridge.process_payload(resolved, NOW + timedelta(minutes=13), immediate_info=True) == []

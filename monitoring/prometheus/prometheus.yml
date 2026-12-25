@@ -23,6 +23,8 @@ scrape_configs:
         labels: {host: panel, hostname: panel, node_id: mgmt-panel, country: ru, city: Kemerovo, role: panel, provider: global-internet, protocol: management}
       - targets: ['157.22.241.34:9100']
         labels: {host: moscow, hostname: moscow, node_id: transit-ru-moscow, country: ru, city: Moscow, role: transit, provider: global-internet, protocol: xray}
+      - targets: ['95.182.80.221:9100']
+        labels: {host: riga2, hostname: riga2, node_id: exit13, country: lv, city: Riga, role: entry, provider: legacy-riga, protocol: xray,hysteria,amneziawg}
   # Foreign nodes are scraped through the SSH tunnel to exit6 (restricted HTTP
   # proxy 127.0.0.1:3133) because the RU VPS provider filters direct/WireGuard
   # paths to some foreign networks. Same labels and alerts as the local job.
