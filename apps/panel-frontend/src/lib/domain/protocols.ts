@@ -23,7 +23,7 @@ export const PROTOCOL_OPTIONS: ProtocolOption[] = [
   { value: 'tuic', label: 'TUIC (sing-box)' },
   { value: 'anytls', label: 'AnyTLS (sing-box)' },
   { value: 'shadowtls', label: 'ShadowTLS (sing-box)' },
-  { value: 'hysteria', label: 'Hysteria 2' },
+  { value: 'hysteria', label: 'Hysteria2' },
   { value: 'amneziawg', label: 'AmneziaWG' },
   { value: 'naive', label: 'NaiveProxy' },
   { value: 'shadowsocks', label: 'Shadowsocks 2022' },
@@ -38,7 +38,7 @@ const COMPACT: Record<string, string> = {
   // Not a protocol of the node enum: the name of a cascade link cell, which
   // shares this table so a pair label has one place to look up a name.
   vless: 'VLESS',
-  hysteria: 'Hysteria 2',
+  hysteria: 'Hysteria2',
   xray: 'Xray',
   tuic: 'TUIC',
   anytls: 'AnyTLS',

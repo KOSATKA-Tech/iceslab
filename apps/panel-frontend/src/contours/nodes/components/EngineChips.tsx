@@ -7,7 +7,7 @@ import { DISPLAY, FAINT, HAIRLINE, MIST, MONO, RED, SNOW, WELL } from '@/contour
 
 const ENGINE_LABEL: Record<EngineName, string> = {
   xray: 'Xray',
-  hysteria: 'Hysteria 2',
+  hysteria: 'Hysteria2',
   singbox: 'sing-box',
   amneziawg: 'AmneziaWG',
   naive: 'NaiveProxy',

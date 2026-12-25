@@ -70,7 +70,7 @@ const PROTOCOL_ACCENT: Record<string, string> = {
 const PLAIN_ACCENT: Record<PlainSubprotocol, string> = { socks: CYAN_HI, http: AMBER };
 
 const PROTOCOL_LABELS: Record<string, string> = {
-  hysteria: 'Hysteria 2',
+  hysteria: 'Hysteria2',
   xray: 'Xray REALITY',
   amneziawg: 'AmneziaWG',
   naive: 'NaiveProxy',

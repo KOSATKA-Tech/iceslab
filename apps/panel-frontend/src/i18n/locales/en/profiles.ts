@@ -484,16 +484,16 @@ export const profiles = {
         ],
       },
       'hysteria-default': {
-        name: 'Hysteria 2 (clean)',
+        name: 'Hysteria2 (clean)',
         description: 'UDP, low latency, no obfs - for free regions',
         details:
-          'Hysteria 2 over QUIC (UDP) without obfuscation. Lowest latency (UDP, no TCP handshake) and good throughput via Brutal CC. No obfs - DPI may flag QUIC traffic. Use in regions without active UDP-DPI.',
+          'Hysteria2 over QUIC (UDP) without obfuscation. Lowest latency (UDP, no TCP handshake) and good throughput via Brutal CC. No obfs - DPI may flag QUIC traffic. Use in regions without active UDP-DPI.',
       },
       'hysteria-salamander': {
-        name: 'Hysteria 2 + Salamander (RU mobile)',
+        name: 'Hysteria2 + Salamander (RU mobile)',
         description: 'Obfuscation for UDP-DPI on Russian mobile carriers',
         details:
-          'Hysteria 2 with Salamander obfuscation password. Each UDP packet is XOR-encrypted with a key derived from the password - DPI sees no QUIC signature. On Russian mobile carriers (Megafon/MTS/Beeline) clean Hysteria is often throttled to tx:0; Salamander typically passes through. Brutal CC tuned for 100 Mbps peaks.',
+          'Hysteria2 with Salamander obfuscation password. Each UDP packet is XOR-encrypted with a key derived from the password - DPI sees no QUIC signature. On Russian mobile carriers (Megafon/MTS/Beeline) clean Hysteria is often throttled to tx:0; Salamander typically passes through. Brutal CC tuned for 100 Mbps peaks.',
         notes: [
           "Obfs password generated randomly - don't lose it, clients need it",
           'Brutal CC 100/100 Mbps - adjust to your node\'s real bandwidth',
@@ -546,16 +546,16 @@ export const profiles = {
         notes: ['Vision works only with raw, do not change the transport after applying the recipe'],
       },
       'singbox-hysteria-clean': {
-        name: 'Hysteria 2 (clean, sing-box)',
+        name: 'Hysteria2 (clean, sing-box)',
         description: 'UDP, low latency, no obfs, for free regions',
         details:
-          'Hysteria 2 on the sing-box engine without obfuscation. The same protocol and hy2:// link as on its own daemon, one process fewer.',
+          'Hysteria2 on the sing-box engine without obfuscation. The same protocol and hy2:// link as on its own daemon, one process fewer.',
       },
       'singbox-hysteria-salamander': {
-        name: 'Hysteria 2 + Salamander (sing-box)',
+        name: 'Hysteria2 + Salamander (sing-box)',
         description: 'Obfuscation to get past UDP DPI on RU mobile',
         details:
-          'Hysteria 2 on the sing-box engine with salamander obfs and a site masquerade on failed auth. Brutal 100/100 Mbps, port hopping 20000-50000.',
+          'Hysteria2 on the sing-box engine with salamander obfs and a site masquerade on failed auth. Brutal 100/100 Mbps, port hopping 20000-50000.',
         notes: [
           'The obfs password is random, keep it, clients need it',
           'Brutal CC 100/100 Mbps, set it to the node\'s real bandwidth',

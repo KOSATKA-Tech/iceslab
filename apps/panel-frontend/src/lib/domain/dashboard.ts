@@ -60,16 +60,14 @@ export interface DashboardOverview {
   traffic: {
     todayBytes: number;
     yesterdayBytes: number;
-    last7dBytes: number;
-    last30dBytes: number;
     calendarMonthBytes: number;
     currentYearBytes: number;
-    // K1 - prior-period totals for "vs previous" deltas.
-    prev7dBytes: number;
-    prev30dBytes: number;
+    // K1 - prior calendar periods for "vs previous" deltas.
     lastCalendarMonthBytes: number;
     lastYearBytes: number;
-    last24hHourly: { hour: string; bytes: number }[];
+    allTimeBytes: number;
+    historyFrom: string | null;
+    todayHourly: { hour: string; bytes: number }[];
   };
   system: {
     onlineNodeCount: number;

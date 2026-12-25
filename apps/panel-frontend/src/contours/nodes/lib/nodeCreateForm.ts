@@ -84,7 +84,7 @@ export function pickFreePort(used: number[]): number {
  */
 export function wizardCoreComponents(engines: readonly string[]): { relevant: CoreComponent[]; others: CoreComponent[] } {
   // Порядок манифеста, а не щелчков (владелец, стенд 25.09: отмеченные
-  // Xray, Hysteria 2, MTProto дали строки mtg, xray, hysteria).
+  // Xray, Hysteria2, MTProto дали строки mtg, xray, hysteria).
   const wanted = new Set(engines.flatMap((e) => componentsOfEngine(e)));
   const relevant = CORE_COMPONENTS.filter((c) => wanted.has(c));
   const others = CORE_COMPONENTS.filter((c) => !wanted.has(c));

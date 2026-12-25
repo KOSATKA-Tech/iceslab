@@ -11,7 +11,8 @@ import { redis } from '../../lib/infra/redis.js';
 import { NodeTransport, NodeRequestError } from './nodes.transport.js';
 import { intendedFromReport } from './node-intended-engines.js';
 import { inboundSyncQueue, reconcileNodeRevisions } from '../inbounds/inbounds.queue.js';
-import { notifyTelegramAsync, escapeMarkdown } from '../../lib/notify/telegram-notify.js';
+import { notifyTelegramAsync, notifyNodeHealthEventAsync, escapeMarkdown } from '../../lib/notify/telegram-notify.js';
+import { applyNodeHealthSample, type NodeAlarmState } from './node-health-alerts.js';
 import { getLogger } from '../../lib/infra/logger.js';
 import { eventBus } from '../../lib/infra/event-bus.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -61,6 +62,7 @@ export async function pollNodeStatuses(): Promise<{ ok: number; down: number }> 
       address: true,
       status: true,
       lastStatusMessage: true,
+      _count: { select: { profileBindings: true } },
       coreVersion: true,
       coreRestarts: true,
       cores: true,
@@ -84,10 +86,51 @@ export async function pollNodeStatuses(): Promise<{ ok: number; down: number }> 
   await Promise.all(
     nodes.map(async (node) => {
       const result = await checkOne(node);
+      const now = new Date();
+      const alarmKey = `panel:node-alarm:${node.id}`;
+      let alarmState: NodeAlarmState = {};
+      try {
+        const rawState = await redis.get(alarmKey);
+        if (rawState) alarmState = JSON.parse(rawState) as NodeAlarmState;
+      } catch {
+        alarmState = {};
+      }
+      const decision = applyNodeHealthSample(
+        node.status,
+        node.lastStatusMessage ?? null,
+        alarmState,
+        { status: result.status, message: result.message ?? null, now },
+        {
+          nodeName: node.name,
+          hasProfiles: (node._count?.profileBindings ?? 0) > 0,
+        },
+      );
+      try {
+        if (Object.keys(decision.state).length === 0) await redis.del(alarmKey);
+        else await redis.set(alarmKey, JSON.stringify(decision.state), 'EX', 7 * 24 * 60 * 60);
+      } catch {
+        // Redis is a cache for hysteresis; never let it break the status poll.
+      }
+      const effectiveStatus = decision.nextStatus;
+      const effectiveMessage = decision.nextMessage;
+      if (decision.event) {
+        notifyNodeHealthEventAsync({
+          kind: decision.event.kind,
+          severity: decision.event.severity,
+          problem: decision.event.problem,
+          component: decision.event.component,
+          current: decision.event.current,
+          threshold: decision.event.threshold,
+          impact: decision.event.impact,
+          startedAt: decision.event.startedAt,
+          endedAt: decision.event.endedAt,
+          nodeId: node.id,
+        });
+      }
       // `degraded` counts with down on purpose: the agent answers, but a core
       // the operator configured is not serving anybody, and a summary that
       // called that "ok" is what let a dead cascade entry look healthy.
-      if (result.status === 'online') ok++;
+      if (effectiveStatus === 'online') ok++;
       else down++;
       // Write to DB when status OR message changed since last tick. We also
       // compare lastStatusMessage so that a "degraded → ok" transition
@@ -95,8 +138,8 @@ export async function pollNodeStatuses(): Promise<{ ok: number; down: number }> 
       // guard was `statusChanged || result.message`, which never re-wrote
       // when the new message was null, leaving stale `degraded: {...}` in
       // the row forever after the underlying subprocess came back.
-      const statusChanged = result.status !== node.status;
-      const messageChanged = result.message !== node.lastStatusMessage;
+      const statusChanged = effectiveStatus !== node.status;
+      const messageChanged = effectiveMessage !== node.lastStatusMessage;
       // A degraded node whose agent named no cause: the message only says so,
       // and the answer itself is logged here, once per change of state rather
       // than every tick (E38).
@@ -181,9 +224,9 @@ export async function pollNodeStatuses(): Promise<{ ok: number; down: number }> 
                   } satisfies NodePolicyDrawnFact as unknown as Prisma.InputJsonValue,
                 }
               : {}),
-            status: result.status,
-            lastStatusChange: statusChanged ? new Date() : undefined,
-            lastStatusMessage: result.message,
+            status: effectiveStatus,
+            lastStatusChange: statusChanged ? now : undefined,
+            lastStatusMessage: effectiveMessage,
             ...(versionChanged ? { coreVersion: result.coreVersion } : {}),
             // Cast mirrors the jsonb-write pattern used for `hardening` in
             // nodes.service.ts: a typed interface has no index signature, so it
@@ -236,7 +279,7 @@ export async function pollNodeStatuses(): Promise<{ ok: number; down: number }> 
         eventBus.emit('node.status-changed', {
           nodeId: node.id,
           from: node.status,
-          to: result.status,
+          to: effectiveStatus,
         });
       }
       // Re-push inbounds when a node comes back up. Without this, any
@@ -249,7 +292,7 @@ export async function pollNodeStatuses(): Promise<{ ok: number; down: number }> 
       // `degraded` counts as back up here, and that matters: a node whose core
       // will not start is exactly the one that needs the config again. Keying
       // this on `online` would have skipped the only nodes it was written for.
-      if (statusChanged && result.status !== 'unreachable') {
+      if (statusChanged && effectiveStatus !== 'unreachable') {
         void inboundSyncQueue
           .add(
             'applyNodeInbounds',
@@ -260,19 +303,9 @@ export async function pollNodeStatuses(): Promise<{ ok: number; down: number }> 
             getLogger().error({ err }, `[cron] re-enqueue applyInbounds for ${node.name} failed`);
           });
       }
-      // Slice 32: admin alerts on node status flips. Skip the initial
-      // `unknown → online` transition (new node coming up isn't an alert
-      // event) but alert on every later flip in either direction. The
-      // notifyTelegramAsync helper is a no-op when env isn't configured,
-      // so this stays free for operators who don't use Telegram.
-      if (statusChanged && node.status !== 'unknown') {
-        const icon =
-          result.status === 'online' ? '✅' : result.status === 'degraded' ? '⚠️' : '🔴';
-        notifyTelegramAsync(
-          `${icon} *Node ${result.status}*\nname: \`${escapeMarkdown(node.name)}\`\naddress: \`${escapeMarkdown(node.address)}\`` +
-            (result.message ? `\nlast: ${escapeMarkdown(result.message)}` : ''),
-        );
-      }
+      // Node status alerts are emitted by the shared hysteresis state machine
+      // above: confirmed failures only, one firing per incident, and a
+      // recovery only when that incident was stored/announced.
     }),
   );
 

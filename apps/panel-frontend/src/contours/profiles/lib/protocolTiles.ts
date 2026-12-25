@@ -43,7 +43,7 @@ export const PROTOCOL_TILE_HINT: Record<string, string> = {
 /** Tile titles drop the engine suffix: the active tab already said it. */
 export const PROTOCOL_TILE_LABEL: Record<string, string> = {
   xray: 'Xray',
-  hysteria: 'Hysteria 2',
+  hysteria: 'Hysteria2',
   shadowsocks: 'Shadowsocks 2022',
   amneziawg: 'AmneziaWG',
   naive: 'NaiveProxy',
@@ -53,7 +53,7 @@ export const PROTOCOL_TILE_LABEL: Record<string, string> = {
   telegramweb: 'WEB',
   mieru: 'Mieru',
   'xray#singbox': 'Xray protocols',
-  'hysteria#singbox': 'Hysteria 2',
+  'hysteria#singbox': 'Hysteria2',
   'shadowsocks#singbox': 'Shadowsocks 2022',
   tuic: 'TUIC',
   anytls: 'AnyTLS',

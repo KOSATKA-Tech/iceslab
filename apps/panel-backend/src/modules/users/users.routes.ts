@@ -313,12 +313,15 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
     });
     if (!user) return reply.code(404).send({ error: 'USER_NOT_FOUND' });
 
-    // Default window: the last 30 days, which is the period a subscription
-    // question is almost always about.
-    const end = query.end ? new Date(query.end) : new Date();
+    // Default window: the current UTC calendar month, the same boundary the
+    // quota reset uses. Callers can still ask for explicit date ranges.
+    const nowUtc = new Date();
+    const todayIso = nowUtc.toISOString().slice(0, 10);
+    const monthStartIso = `${todayIso.slice(0, 7)}-01`;
+    const end = query.end ? new Date(`${query.end}T00:00:00.000Z`) : new Date(`${todayIso}T00:00:00.000Z`);
     const start = query.start
-      ? new Date(query.start)
-      : new Date(end.getTime() - 29 * 24 * 60 * 60 * 1000);
+      ? new Date(`${query.start}T00:00:00.000Z`)
+      : new Date(`${monthStartIso}T00:00:00.000Z`);
 
     const rows = await prisma.nodeUserUsageHistory.findMany({
       where: { userId: params.id, date: { gte: start, lte: end } },
@@ -349,12 +352,17 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
       totalOut += b.bytesOut;
     }
 
+    const earliest = await prisma.nodeUserUsageHistory.findFirst({
+      orderBy: { date: 'asc' },
+      select: { date: true },
+    });
     // Bytes go out as strings: a month of traffic passes 2^53 long before a
     // year does, and JSON numbers would round it silently.
     return reply.send({
       userId: params.id,
       start: start.toISOString().slice(0, 10),
       end: end.toISOString().slice(0, 10),
+      statsSince: earliest ? earliest.date.toISOString().slice(0, 10) : null,
       totalBytesIn: totalIn.toString(),
       totalBytesOut: totalOut.toString(),
       days: [...buckets.values()].map((b) => ({

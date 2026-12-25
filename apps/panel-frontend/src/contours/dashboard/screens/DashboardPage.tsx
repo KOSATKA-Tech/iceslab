@@ -169,6 +169,12 @@ function splitBytes(n: number): { value: string; unit: string } {
   return { value, unit: units[i] };
 }
 
+function formatHistoryDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+}
+
 function formatDelta(
   value: number,
   base: number,
@@ -317,6 +323,13 @@ function DashboardContent({ data }: { data: DashboardOverview }) {
   const { users, traffic, system, nodes, byProtocol, topUsersToday, recentEvents } = data;
   const todayDelta = formatDelta(traffic.todayBytes, traffic.yesterdayBytes);
   const todaySplit = splitBytes(traffic.todayBytes);
+  const historyFromDate = traffic.historyFrom ? new Date(traffic.historyFrom) : null;
+  const nowUtc = new Date();
+  const monthStartUtc = new Date(Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth(), 1));
+  const yearStartUtc = new Date(Date.UTC(nowUtc.getUTCFullYear(), 0, 1));
+  const monthPartial = historyFromDate !== null && historyFromDate > monthStartUtc;
+  const yearPartial = historyFromDate !== null && historyFromDate > yearStartUtc;
+  const historyPartial = monthPartial || yearPartial;
 
   // The page opens on the numbers. The old 64px "all systems quiet" headline
   // said less than the KPI row directly under it and pushed the row below the
@@ -409,28 +422,27 @@ function DashboardContent({ data }: { data: DashboardOverview }) {
               delta={formatDelta(traffic.todayBytes, traffic.yesterdayBytes)}
             />
             <TrafficStat
-              label={t('dashboard.traffic.labels.week')}
-              value={formatBytes(traffic.last7dBytes)}
-              delta={formatDelta(traffic.last7dBytes, traffic.prev7dBytes)}
-            />
-            <TrafficStat
-              label={t('dashboard.traffic.labels.d30')}
-              value={formatBytes(traffic.last30dBytes)}
-              delta={formatDelta(traffic.last30dBytes, traffic.prev30dBytes)}
-            />
-            <TrafficStat
               label={t('dashboard.traffic.labels.month')}
               value={formatBytes(traffic.calendarMonthBytes)}
-              delta={formatDelta(traffic.calendarMonthBytes, traffic.lastCalendarMonthBytes)}
+              delta={monthPartial ? undefined : formatDelta(traffic.calendarMonthBytes, traffic.lastCalendarMonthBytes)}
             />
             <TrafficStat
               label={t('dashboard.traffic.labels.year')}
               value={formatBytes(traffic.currentYearBytes)}
-              delta={formatDelta(traffic.currentYearBytes, traffic.lastYearBytes)}
+              delta={yearPartial ? undefined : formatDelta(traffic.currentYearBytes, traffic.lastYearBytes)}
+            />
+            <TrafficStat
+              label={t('dashboard.traffic.labels.allTime')}
+              value={formatBytes(traffic.allTimeBytes)}
             />
           </Group>
         </Group>
-        <Sparkline data={traffic.last24hHourly} />
+        {historyPartial && traffic.historyFrom && (
+          <Text style={{ fontSize: 11, lineHeight: '16px', color: MIST }}>
+            {t('dashboard.traffic.partial', { date: formatHistoryDate(traffic.historyFrom) })}
+          </Text>
+        )}
+        <Sparkline data={traffic.todayHourly} />
       </Card>
 
       {/* User status breakdown */}

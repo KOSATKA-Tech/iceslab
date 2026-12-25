@@ -11,8 +11,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // - subscription_request_history is the high-churn offender (one row per /sub
 //   poll; clients refresh every few minutes). The SRH inspector (K1-b) only
 //   looks back 90d, so anything older is dead weight.
-// - node_user_usage_history powers "top users today" (today only); 180d is
-//   generous audit headroom.
+// - node_user_usage_history powers calendar month/year reports in the bot and
+//   admin panel. It keeps the same 800-day window as node_usage_history so a
+//   year report can compare against the previous year; the existing rows begin
+//   2026-06-30 and that coverage start is surfaced in the UI instead of being
+//   filled with invented zeroes.
 // - node_usage_history feeds the dashboard's year-over-year traffic deltas
 //   (startOfLastYear can reach ~24 months back at year-end), so it keeps a
 //   wide 800-day window. Its cardinality is low (one row per node-hour), so
@@ -23,7 +26,7 @@ const RETENTION_DAYS = {
   // polled since the change" out of the same table, so it has to be able to say
   // how far back that evidence goes. Two copies of the number would drift, and
   // the screen would quietly start claiming more than the data supports.
-  nodeUserUsage: 180,
+  nodeUserUsage: 800,
   nodeUsage: 800,
   // subscription_events is append-only (one row per admin action / status flip).
   // Growth is slow but unbounded (review M7). 180d matches nodeUserUsage audit

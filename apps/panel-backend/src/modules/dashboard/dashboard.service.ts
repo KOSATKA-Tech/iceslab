@@ -35,19 +35,16 @@ export interface DashboardOverview {
   traffic: {
     todayBytes: number;
     yesterdayBytes: number;
-    last7dBytes: number;
-    last30dBytes: number;
     calendarMonthBytes: number;
     currentYearBytes: number;
-    // K1: prior-period totals so the UI can render "vs previous" deltas
-    // (today vs yesterday already covered by yesterdayBytes). Rolling windows
-    // mirror their current-period counterparts; calendar month/year use
-    // calendar boundaries.
-    prev7dBytes: number;
-    prev30dBytes: number;
+    // K1: prior calendar periods so the UI can render "vs previous" deltas.
     lastCalendarMonthBytes: number;
     lastYearBytes: number;
-    last24hHourly: { hour: string; bytes: number }[];
+    // Cumulative per-user counters (never reset by quota resets). Daily history
+    // starts at historyFrom; earlier calendar periods are honestly partial.
+    allTimeBytes: number;
+    historyFrom: string | null;
+    todayHourly: { hour: string; bytes: number }[];
   };
   system: {
     onlineNodeCount: number;
@@ -115,22 +112,9 @@ function startOfWeek(): Date {
   return d;
 }
 
-function startOfMonth(): Date {
-  const d = startOfToday();
-  d.setUTCDate(d.getUTCDate() - 30);
-  return d;
-}
-
 function startOfCalendarMonth(): Date {
   const d = new Date();
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
-}
-
-// K1: prior-period boundaries for "vs previous" deltas.
-function daysAgo(n: number): Date {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() - n);
-  return d;
 }
 
 function startOfLastCalendarMonth(): Date {
@@ -160,8 +144,8 @@ async function sumNodeUsageSince(since: Date, until?: Date): Promise<number> {
   return dl + ul;
 }
 
-async function last24hHourly(): Promise<{ hour: string; bytes: number }[]> {
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+async function todayHourly(): Promise<{ hour: string; bytes: number }[]> {
+  const since = startOfToday();
   const rows = await prisma.nodeUsageHistory.groupBy({
     by: ['hour'],
     where: { hour: { gte: since } },
@@ -225,50 +209,43 @@ async function userMetrics(): Promise<DashboardOverview['users']> {
 async function trafficMetrics(): Promise<DashboardOverview['traffic']> {
   const today = startOfToday();
   const yesterday = startOfYesterday();
-  const week = startOfWeek();
-  const month = startOfMonth();
   const calMonth = startOfCalendarMonth();
   const year = startOfYear();
-
   const [
     todayBytes,
     yesterdayBytes,
-    last7dBytes,
-    last30dBytes,
     calendarMonthBytes,
     currentYearBytes,
-    prev7dBytes,
-    prev30dBytes,
     lastCalendarMonthBytes,
     lastYearBytes,
+    allTimeAgg,
+    firstUsage,
     hourly,
   ] = await Promise.all([
     sumNodeUsageSince(today),
     sumNodeUsageSince(yesterday, today),
-    sumNodeUsageSince(week),
-    sumNodeUsageSince(month),
     sumNodeUsageSince(calMonth),
     sumNodeUsageSince(year),
-    // Prior windows: [14d,7d), [60d,30d), last calendar month, last year.
-    sumNodeUsageSince(daysAgo(14), week),
-    sumNodeUsageSince(daysAgo(60), month),
     sumNodeUsageSince(startOfLastCalendarMonth(), calMonth),
     sumNodeUsageSince(startOfLastYear(), year),
-    last24hHourly(),
+    prisma.userTraffic.aggregate({
+      where: { user: { deletedAt: null } },
+      _sum: { lifetimeTrafficBytes: true },
+    }),
+    prisma.nodeUsageHistory.findFirst({ orderBy: { hour: 'asc' }, select: { hour: true } }),
+    todayHourly(),
   ]);
 
   return {
     todayBytes,
     yesterdayBytes,
-    last7dBytes,
-    last30dBytes,
     calendarMonthBytes,
     currentYearBytes,
-    prev7dBytes,
-    prev30dBytes,
     lastCalendarMonthBytes,
     lastYearBytes,
-    last24hHourly: hourly,
+    allTimeBytes: allTimeAgg._sum.lifetimeTrafficBytes ? Number(allTimeAgg._sum.lifetimeTrafficBytes) : 0,
+    historyFrom: firstUsage ? firstUsage.hour.toISOString() : null,
+    todayHourly: hourly,
   };
 }
 

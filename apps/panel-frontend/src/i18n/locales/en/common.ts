@@ -96,7 +96,7 @@ export const common = {
   // Facts a page appends to the topbar breadcrumb: "/ USERS · 36 ACCOUNTS · 21 ACTIVE".
   /**
    * The pair (protocol, engine). The dispatcher on a node matches the pair, so
-   * "hy2" in a list is half an answer: Hysteria 2 is served by three different
+   * "hy2" in a list is half an answer: Hysteria2 is served by three different
    * things, with different configs, different statistics and a different
    * ability to carry a cascade leg.
    */
@@ -116,7 +116,7 @@ export const common = {
     caveat: {
       noSalamander: 'no obfuscation',
       noSalamanderWhy:
-        'Salamander obfuscation belongs to the Hysteria 2 daemon; the xray core has none at all. In Russia that is the part that gets through the DPI, so this pair is not a swap, it is a different product.',
+        'Salamander obfuscation belongs to the Hysteria2 daemon; the xray core has none at all. In Russia that is the part that gets through the DPI, so this pair is not a swap, it is a different product.',
     },
   },
   // The profile's core on a node before a save (nodeCoreFit).
