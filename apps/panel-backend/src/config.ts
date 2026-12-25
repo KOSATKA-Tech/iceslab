@@ -194,6 +194,12 @@ export const ConfigSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v === '' ? undefined : v)),
+  // Central KOSATKA alert bridge (unified Telegram Rich renderer). When set,
+  // panel alerts are POSTed there instead of using the legacy direct sender.
+  ALERT_BRIDGE_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v === '' ? undefined : v)),
 
   // Tier-1 security: admin geo-block. CSV list of ISO 3166-1 alpha-2
   // country codes allowed on `/api/*` routes EXCEPT the public-by-design

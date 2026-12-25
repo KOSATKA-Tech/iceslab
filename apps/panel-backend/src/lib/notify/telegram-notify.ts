@@ -1,40 +1,141 @@
 import { config } from '../../config.js';
 
 /**
- * Tier-1 security alerts via Telegram (cycle #5 SECURITY.md follow-up).
+ * Tier-1 operational alerts from the panel.
  *
- * Single entry-point. Callers never check whether Telegram is configured,
- * if BOT_TOKEN or CHAT_ID is missing, the call is a silent no-op. Same for
- * network errors: a flaky Telegram API shouldn't break the calling flow
- * (login, bootstrap-issue, etc.). Every failure is console-logged but
- * swallowed.
- *
- * Markdown is allowed (parse_mode=MarkdownV2 would require escaping every
- * `.`/`_`/`-`; we use the simpler legacy `Markdown` mode where only a
- * subset is special). Keep messages short, Telegram caps at 4096 chars
- * and operators read them on phones.
+ * All notifications go through the single KOSATKA alert bridge (Rich renderer)
+ * so panel events look identical to Alertmanager and bot health alerts: title,
+ * severity, duration/start table, affected component/current/threshold, impact,
+ * NSK timezone and the "Открыть график" button. The legacy direct Telegram
+ * sender is kept only as an emergency fallback when the bridge is unset or
+ * temporarily unreachable.
  */
-export async function notifyTelegram(text: string): Promise<void> {
+
+type PanelAlertSeverity = 'critical' | 'warning' | 'info';
+
+interface PanelAlertPayload {
+  source: 'panel';
+  alertname: 'KosatkaPanelAlert';
+  key: string;
+  status: 'firing';
+  severity: PanelAlertSeverity;
+  title: string;
+  problem: string;
+  component: string;
+  current: string;
+  threshold: string;
+  impact: string;
+  started_at: string;
+}
+
+function stripMarkdown(input: string): string {
+  return input
+    .replace(/\\_/g, '_')
+    .replace(/\\([*`[\]])/g, '$1')
+    .replace(/`/g, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/(^|\s)\*(.+?)\*(?=\s|$)/g, '$1$2')
+    .trim();
+}
+
+function classifySeverity(rawTitle: string): PanelAlertSeverity {
+  if (rawTitle.startsWith('🔴') || /critical|outage|down for all/i.test(rawTitle)) return 'warning';
+  if (rawTitle.startsWith('⚠️') || rawTitle.startsWith('🪤')) return 'warning';
+  return 'info';
+}
+
+function impactFor(title: string): string {
+  const t = title.toLowerCase();
+  if (t.includes('node')) return 'доступность VPN-узла требует проверки; возможен кратковременный обрыв подключений';
+  if (t.includes('core restarted')) return 'возможен кратковременный обрыв подключений на узле';
+  if (t.includes('honeypot')) return 'попытка сканирования или эксплуатации панели';
+  if (t.includes('login')) return 'вход или блокировка входа администратора в панель';
+  if (t.includes('keygen') || t.includes('bootstrap') || t.includes('import')) return 'изменение доступа или сертификатов панели';
+  if (t.includes('connection log')) return 'изменение журнала подключений узла';
+  if (t.includes('cascade')) return 'изменение маршрутизации каскадов';
+  return 'требуется проверка администратора';
+}
+
+export function buildPanelAlertPayload(text: string, now = new Date()): PanelAlertPayload {
+  const lines = text
+    .split('\n')
+    .map((line) => stripMarkdown(line))
+    .filter(Boolean);
+  const rawTitle = lines[0] || 'Событие панели';
+  const title = rawTitle.replace(/^[^\p{L}\p{N}]+/u, '').trim() || rawTitle;
+  const detailLines = lines.slice(1);
+  const fields = new Map<string, string>();
+  for (const line of detailLines) {
+    const idx = line.indexOf(':');
+    if (idx > 0) fields.set(line.slice(0, idx).trim().toLowerCase(), line.slice(idx + 1).trim());
+  }
+  const component =
+    fields.get('node') ||
+    fields.get('name') ||
+    fields.get('host') ||
+    fields.get('user') ||
+    fields.get('service') ||
+    'Panel';
+  const current = detailLines.length ? detailLines.join('; ') : title;
+  const stamp = now.toISOString();
+  return {
+    source: 'panel',
+    alertname: 'KosatkaPanelAlert',
+    key: `panel-${now.getTime()}-${Math.random().toString(36).slice(2, 8)}`,
+    status: 'firing',
+    severity: classifySeverity(rawTitle),
+    title,
+    problem: title,
+    component,
+    current,
+    threshold: 'событие панели',
+    impact: impactFor(title),
+    started_at: stamp,
+  };
+}
+
+async function sendLegacyDirect(text: string): Promise<void> {
   const token = config.TELEGRAM_BOT_TOKEN;
   const chatId = config.TELEGRAM_CHAT_ID;
   if (!token || !chatId) return;
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text,
+      parse_mode: 'Markdown',
+      disable_web_page_preview: true,
+    }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '<no body>');
+    console.log(`[telegram-notify] HTTP ${res.status}: ${detail.slice(0, 200)}`);
+  }
+}
 
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: 'Markdown',
-        disable_web_page_preview: true,
-      }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) {
+export async function notifyTelegram(text: string): Promise<void> {
+  const bridgeUrl = config.ALERT_BRIDGE_URL;
+  if (bridgeUrl) {
+    try {
+      const payload = buildPanelAlertPayload(text);
+      const res = await fetch(bridgeUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) return;
       const detail = await res.text().catch(() => '<no body>');
-      console.log(`[telegram-notify] HTTP ${res.status}: ${detail.slice(0, 200)}`);
+      console.log(`[alert-bridge] HTTP ${res.status}: ${detail.slice(0, 200)}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.log(`[alert-bridge] send failed: ${msg}`);
     }
+  }
+  try {
+    await sendLegacyDirect(text);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.log(`[telegram-notify] send failed: ${msg}`);
@@ -72,47 +173,26 @@ export function escapeMarkdown(s: string): string {
  * every admin login source. Redacting to /24 (v4) or /48 (v6) keeps
  * useful "different geography" signal while dropping the last-mile bits
  * that identify a specific household / mobile carrier session.
- *
- * Handles:
- *   - bare IPv4 ("1.2.3.4") → "1.2.3.0/24"
- *   - bare IPv6 ("2001:db8::1") → "2001:db8:0::/48"
- *   - IPv6 with zone id ("fe80::1%eth0") → strips zone, then redact
- *   - bracketed-with-port ("[2001:db8::1]:443") → unwraps, redacts head
- *   - IPv4 with port ("1.2.3.4:5678") → strips port, redacts
- *   - IPv4-mapped IPv6 ("::ffff:1.2.3.4") → unwraps to v4 redaction
- *   - anything else → "[redacted]" rather than leak unchanged input
  */
 export function redactIp(input: string): string {
   if (!input) return '[redacted]';
   let ip = input.trim();
-
-  // Strip [v6]:port bracket form.
   if (ip.startsWith('[')) {
     const close = ip.indexOf(']');
     if (close > 0) ip = ip.slice(1, close);
   }
-
-  // Strip zone id (fe80::1%eth0 → fe80::1).
   const pct = ip.indexOf('%');
   if (pct >= 0) ip = ip.slice(0, pct);
-
   return _redactNormalizedIp(ip);
 }
 
-// Split out to keep regex literals away from any hook that flags `.exec(`
-// in unrelated security-warning matchers.
 function _redactNormalizedIp(ip: string): string {
   const reMapped = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i;
   const reV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::\d+)?$/;
-  const mapped = reMapped.test(ip)
-    ? ip.replace(/^::ffff:/i, '')
-    : null;
+  const mapped = reMapped.test(ip) ? ip.replace(/^::ffff:/i, '') : null;
   if (mapped) return redactIp(mapped);
   const m = ip.match(reV4);
   if (m) {
-    // Octets must be 0-255. Without this, `256.256.256.256` passes the
-    // shape regex and gets redacted to a fake CIDR, pollutes alerts and
-    // could mask the operator that an invalid IP made it through.
     const octets = [m[1], m[2], m[3], m[4]].map((p) => parseInt(p!, 10));
     if (octets.every((o) => o >= 0 && o <= 255)) {
       return `${octets[0]}.${octets[1]}.${octets[2]}.0/24`;
@@ -132,14 +212,6 @@ function _redactNormalizedIp(ip: string): string {
   return '[redacted]';
 }
 
-// Wave-14 #7: Telegram login alerts used to ship the raw username, so a
-// compromise of the bot token (or anyone with read access to the alert
-// channel) got a continuous side-channel of attempted usernames being
-// probed. We keep enough characters to let the operator recognise their
-// own admin name at a glance but cut the rest so distributed scans against
-// "admin" / "root" / "administrator" / etc. only appear in the alert as
-// "ad***" / "ro***", useful as "someone is brute-forcing", useless for
-// the attacker as enumeration confirmation.
 export function redactUsername(input: string): string {
   if (!input) return '[redacted]';
   const u = input.trim();

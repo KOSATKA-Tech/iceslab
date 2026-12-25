@@ -46,89 +46,36 @@ async function makeScopedToken(scopes: string[], name = 'bot-abuse') {
   return JSON.parse(res.body).token as string;
 }
 
-describe('public abuse intake', () => {
-  it('registers a report, links the subscription user and never stores the raw token', async () => {
-    const user = await makeUser('abuse_target');
-    const res = await app.inject({
+async function createAdminReport(payload: Record<string, unknown>) {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/abuse/reports',
+    headers: { authorization: `Bearer ${adminToken}` },
+    payload,
+  });
+  expect(res.statusCode).toBe(201);
+  return JSON.parse(res.body) as { id: string; ref: string };
+}
+
+describe('public abuse intake removed', () => {
+  it('returns 404 for the former public report and appeal endpoints', async () => {
+    const report = await app.inject({
       method: 'POST',
       url: '/api/public/abuse/reports',
       payload: {
         category: 'network_attack',
         targetType: 'subscription_token',
-        targetValue: user.subscriptionToken,
-        summary: 'Repeated scan attempts from this subscription against a third-party host.',
-        reporterContact: 'reporter@example.test',
+        targetValue: 'x'.repeat(16),
+        summary: 'Public intake must be disabled and reports are accepted only by email.',
       },
     });
-    expect(res.statusCode).toBe(201);
-    const body = JSON.parse(res.body);
-    expect(body.ok).toBe(true);
-    expect(body.ref).toMatch(/^K-\d{4}-[A-Z2-9]{8}$/);
-    expect(body.accessToken).toBeTruthy();
-
-    const row = await prisma.abuseReport.findUniqueOrThrow({ where: { ref: body.ref } });
-    expect(row.targetUserId).toBe(user.id);
-    expect(JSON.stringify(row)).not.toContain(user.subscriptionToken);
-    expect(row.accessTokenHash).not.toBe(body.accessToken);
-    expect(row.reporterContact).toBe('reporter@example.test');
-  });
-
-  it('accepts an appeal once with the access token and rejects a bad token', async () => {
-    const created = await app.inject({
-      method: 'POST',
-      url: '/api/public/abuse/reports',
-      payload: {
-        category: 'fraud',
-        targetType: 'domain',
-        targetValue: 'phish.example.test',
-        summary: 'A phishing page hosted behind a subscription points at this domain.',
-      },
-    });
-    const { ref, accessToken } = JSON.parse(created.body);
-    // Not decided yet: appeal is refused until a decision exists.
-    const early = await app.inject({
+    expect(report.statusCode).toBe(404);
+    const appeal = await app.inject({
       method: 'POST',
       url: '/api/public/abuse/appeals',
-      payload: { ref, accessToken, statement: 'This is my own domain and I dispute the report.' },
+      payload: { ref: 'K-2026-ABCDEFGH', accessToken: 'x'.repeat(32), statement: 'Public appeal must be disabled.' },
     });
-    expect(early.statusCode).toBe(409);
-
-    const report = await prisma.abuseReport.findUniqueOrThrow({ where: { ref } });
-    await app.inject({
-      method: 'POST',
-      url: `/api/abuse/reports/${report.id}/actions`,
-      headers: { authorization: `Bearer ${adminToken}` },
-      payload: { action: 'confirm', note: 'evidence checked' },
-    });
-
-    const bad = await app.inject({
-      method: 'POST',
-      url: '/api/public/abuse/appeals',
-      payload: { ref, accessToken: 'x'.repeat(32), statement: 'This is my own domain and I dispute the report.' },
-    });
-    expect(bad.statusCode).toBe(404);
-
-    const ok = await app.inject({
-      method: 'POST',
-      url: '/api/public/abuse/appeals',
-      payload: { ref, accessToken, statement: 'This is my own domain and I dispute the report.' },
-    });
-    expect(ok.statusCode).toBe(202);
-    const again = await app.inject({
-      method: 'POST',
-      url: '/api/public/abuse/appeals',
-      payload: { ref, accessToken, statement: 'Second attempt with the same token should be refused.' },
-    });
-    expect(again.statusCode).toBe(409);
-  });
-
-  it('rejects too-short reports and caps the body size', async () => {
-    const short = await app.inject({
-      method: 'POST',
-      url: '/api/public/abuse/reports',
-      payload: { category: 'other', targetType: 'other', targetValue: 'x', summary: 'short' },
-    });
-    expect(short.statusCode).toBe(400);
+    expect(appeal.statusCode).toBe(404);
   });
 });
 
@@ -138,17 +85,13 @@ describe('admin abuse workflow', () => {
     await prisma.subscriptionRequestHistory.create({
       data: { userId: user.id, requestIp: '203.0.113.9', userAgent: 'test-client/1.0' },
     });
-    const created = await app.inject({
-      method: 'POST',
-      url: '/api/public/abuse/reports',
-      payload: {
+    const created = await createAdminReport({
         category: 'malware',
         targetType: 'subscription_token',
         targetValue: user.subscriptionToken,
         summary: 'Malware command-and-control traffic observed from this subscription.',
-      },
-    });
-    const { ref } = JSON.parse(created.body);
+      });
+    const { ref } = created;
     const row = await prisma.abuseReport.findUniqueOrThrow({ where: { ref } });
     const auth = { authorization: `Bearer ${adminToken}` };
 
@@ -198,17 +141,13 @@ describe('admin abuse workflow', () => {
 
   it('overturning an appeal lifts the restriction and closes the report', async () => {
     const user = await makeUser('abuse_target3');
-    const created = await app.inject({
-      method: 'POST',
-      url: '/api/public/abuse/reports',
-      payload: {
+    const created = await createAdminReport({
         category: 'spam',
         targetType: 'subscription_token',
         targetValue: user.subscriptionToken,
         summary: 'Repeated unsolicited messages sent through the service from this account.',
-      },
-    });
-    const { ref, accessToken } = JSON.parse(created.body);
+      });
+    const { ref } = created;
     const row = await prisma.abuseReport.findUniqueOrThrow({ where: { ref } });
     const auth = { authorization: `Bearer ${adminToken}` };
     await app.inject({ method: 'POST', url: `/api/abuse/reports/${row.id}/actions`, headers: auth, payload: { action: 'confirm' } });
@@ -220,10 +159,9 @@ describe('admin abuse workflow', () => {
     });
     expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).subRevokedAt).not.toBeNull();
 
-    await app.inject({
-      method: 'POST',
-      url: '/api/public/abuse/appeals',
-      payload: { ref, accessToken, statement: 'The account was shared without my knowledge; please review.' },
+    await prisma.abuseReport.update({
+      where: { id: row.id },
+      data: { appealText: 'The account was shared without my knowledge; please review.', appealedAt: new Date(), status: 'appealed' },
     });
     const resolve = await app.inject({
       method: 'POST',
@@ -240,17 +178,13 @@ describe('admin abuse workflow', () => {
 
   it('requires abuse scopes for API tokens and refuses mutations without them', async () => {
     const user = await makeUser('abuse_target4');
-    const created = await app.inject({
-      method: 'POST',
-      url: '/api/public/abuse/reports',
-      payload: {
+    const created = await createAdminReport({
         category: 'other',
         targetType: 'subscription_token',
         targetValue: user.subscriptionToken,
         summary: 'A report that exists only to check token scopes on the abuse API.',
-      },
-    });
-    const { ref } = JSON.parse(created.body);
+      });
+    const { ref } = created;
     const row = await prisma.abuseReport.findUniqueOrThrow({ where: { ref } });
     const readOnly = await makeScopedToken(['abuse:read'], 'abuse-reader');
     const read = await app.inject({ method: 'GET', url: `/api/abuse/reports/${row.id}`, headers: { authorization: `Bearer ${readOnly}` } });
