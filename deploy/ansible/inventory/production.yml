@@ -6,7 +6,7 @@
 #
 # Addresses below were taken from monitoring/prometheus/prometheus.yml, where
 # each scrape target carries its host label, and from the exit numbering in
-# scripts/kosatka-observe.py (EXIT_NUMBERS = 3, 4, 5, 6, 7, 11, 12). Verify a
+# scripts/kosatka-observe.py (EXIT_NUMBERS = 3, 4, 6, 7, 11, 12). Verify a
 # host before touching it: a stale address here is an outage, not a warning.
 #
 # Every value marked REPLACE_ME is not verifiable from this repository and has
@@ -34,11 +34,12 @@ all:
     bot:
       hosts:
         bot-01:
-          # No FQDN for this host exists in the repository; only the
-          # monitoring label `host: bot` and the 2222/tcp blackbox probe.
-          ansible_host: "95.182.80.221"
+          # New Russian production host (Novosibirsk). The old Riga host
+          # 95.182.80.221 is kept only as a restricted deploy gateway and
+          # Telegram proxy backup.
+          ansible_host: "147.45.48.124"
           ansible_port: 2222
-          bot_public_ip: "95.182.80.221"
+          bot_public_ip: "147.45.48.124"
 
     monitoring:
       hosts:
@@ -50,7 +51,7 @@ all:
         entry:
           hosts:
             exit3:
-              ansible_host: 31.56.28.130        # monitoring label: riga / entry-lv
+              ansible_host: 31.57.28.250        # monitoring label: riga / entry-lv
               node_role: entry
               node_country: lv
               node_engines: [xray, hysteria, amneziawg]
@@ -65,14 +66,8 @@ all:
               ssh_allow_tcp_forwarding: false
         transit:
           hosts:
-            exit5:
-              ansible_host: 78.153.149.192      # monitoring label: novosibirsk / transit-ru
-              node_role: transit
-              node_country: ru
-              node_engines: [xray, hysteria]
-              # Management WireGuard is not deployed on this node yet (documented gap).
-              node_mgmt_enabled: false
-              ssh_allow_tcp_forwarding: false
+            # exit5 (78.153.149.192) was removed from the VPN fleet on
+            # 2026-12-25; it only serves landing/trial-api/abuse web traffic.
             exit11:
               ansible_host: 157.22.241.34       # monitoring label: moscow / transit-ru-moscow
               node_role: transit
@@ -89,7 +84,9 @@ all:
               node_engines: [xray, hysteria, amneziawg]
               # Management WireGuard is not deployed on this node yet (documented gap).
               node_mgmt_enabled: false
-              ssh_allow_tcp_forwarding: false
+              # AllowTcpForwarding local for user exit: private SSH tunnel
+              # to the loopback/WireGuard Telegram CONNECT proxy.
+              ssh_allow_tcp_forwarding: true
             exit7:
               ansible_host: 132.243.160.174     # monitoring label: frankfurt / exit-de
               node_role: exit

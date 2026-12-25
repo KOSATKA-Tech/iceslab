@@ -24,13 +24,28 @@ from pathlib import Path
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
-HOST, PORT = os.environ.get("LISTEN_ADDR", "127.0.0.1:9099").rsplit(":", 1)
+LISTEN_ADDRS = [item.strip() for item in os.environ.get("LISTEN_ADDR", "127.0.0.1:9099").split(",") if item.strip()]
 DEDUP_TTL = float(os.environ.get("DEDUP_TTL_SECONDS", "60"))
 GRAFANA_URL = os.environ.get("GRAFANA_BASE_URL", "https://panel.kosatka.tech/api/monitoring/grafana").rstrip("/")
 PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "http://127.0.0.1:9090").rstrip("/")
 STATE_DIR = Path(os.environ.get("STATE_DIR", "/app/state"))
 STATE_FILE = STATE_DIR / "bridge_state.json"
 INFO_DIGEST_HOUR = int(os.environ.get("INFO_DIGEST_HOUR", "9"))
+TELEGRAM_PROXY_URL = os.environ.get("TELEGRAM_PROXY_URL", "").strip()
+
+
+def _telegram_urlopen(req, timeout: float):
+    """Open a Telegram API request, optionally via the local private proxy.
+
+    Only Telegram requests use this opener; Prometheus/Grafana calls keep
+    direct network access.
+    """
+    if TELEGRAM_PROXY_URL:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": TELEGRAM_PROXY_URL, "https": TELEGRAM_PROXY_URL})
+        )
+        return opener.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
 
 # Novosibirsk is UTC+7 with no DST since 2016.
 TZ = timezone(timedelta(hours=7))
@@ -58,7 +73,7 @@ SEVERITY_LABEL = {
 ALERT_META = {
     "NodeExporterDown": {
         "problem": "недоступен сбор метрик узла",
-        "impact": "Prometheus не видит узел; остальные сигналы по нему подавлены до восстановления",
+        "impact": "мониторинг метрик узла недоступен; сам VPN-узел может работать — проверьте blackbox-пробы и сервисы",
         "scope": "host",
         "dashboard": "kosatka-servers",
     },
@@ -178,6 +193,18 @@ ALERT_META = {
         "scope": "probe",
         "dashboard": "kosatka-incident",
         "panel": 6,
+    },
+    "KosatkaPanelAlert": {
+        "problem": "событие панели управления",
+        "impact": "требуется проверка администратора",
+        "scope": "external",
+        "dashboard": "kosatka-overview",
+    },
+    "KosatkaSystemAlert": {
+        "problem": "служебное событие бота",
+        "impact": "требуется проверка администратора",
+        "scope": "external",
+        "dashboard": "kosatka-overview",
     },
 }
 
@@ -446,7 +473,8 @@ def _render_card(
 ) -> tuple[str, list[tuple[str, str]], str]:
     labels = (alerts[0].get("labels") or {}) if alerts else {}
     ann = (alerts[0].get("annotations") or {}) if alerts else {}
-    severity = str(labels.get("severity") or "warning").lower()
+    severity = str((stored or {}).get("severity") or labels.get("severity") or "warning").lower()
+    severity_label = SEVERITY_LABEL.get(severity, SEVERITY_LABEL["warning"])
     if status == "resolved":
         heading = "Восстановлено"
         problem = (stored or {}).get("problem") or _problem(name, labels, ann)
@@ -468,6 +496,7 @@ def _render_card(
     blocks: list[str] = [f"<p><b>{esc(heading)}</b></p>", f"<p><b>{esc(problem)}</b></p>"]
     blocks.append(
         "<table bordered compact>"
+        f'<tr><td>Уровень</td><td align="right"><b>{esc(severity_label)}</b></td></tr>'
         f'<tr><td>Длительность</td><td align="right"><b>{esc(duration)}</b></td></tr>'
         f'<tr><td>Начало</td><td align="right"><b>{esc(fmt_start(starts, now))}</b></td></tr>'
         "</table>"
@@ -586,7 +615,7 @@ def send_rich(html_body: str, buttons: list[tuple[str, str]], fallback_text: str
     }).encode()
     try:
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with _telegram_urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8", "replace")
             print("telegram rich send ok:", raw[:120], flush=True)
             return True
@@ -610,7 +639,7 @@ def send_rich(html_body: str, buttons: list[tuple[str, str]], fallback_text: str
             data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with _telegram_urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8", "replace")
             print("telegram fallback send ok:", raw[:120], flush=True)
         return True
@@ -687,8 +716,8 @@ def render_daily_summary(now: datetime | None = None) -> tuple[str, str]:
     """Compact 09:00 Nsk infrastructure/traffic/incidents summary (Rich HTML + text)."""
     now = now or datetime.now(timezone.utc)
     try:
-        nodes_up = _one('sum(up{job="node"})')
-        nodes_total = _one('count(up{job="node"})')
+        nodes_up = _one('sum(up{job=~"node|node_remote"})')
+        nodes_total = _one('count(up{job=~"node|node_remote"})')
         profiles_ok = _one('sum(kosatka_vpn_probe_success)')
         profiles_total = _one('count(kosatka_vpn_probe_success)')
         exit_ok = _one('sum(kosatka_vpn_probe_exit_match)')
@@ -757,7 +786,61 @@ def flush_daily_summary(force: bool = False, now: datetime | None = None) -> boo
         return ok
 
 
-def process_payload(payload: dict, now: datetime | None = None) -> list[dict]:
+def build_notify_payload(event: dict, now: datetime | None = None) -> dict:
+    """Convert a generic event from bot/panel into the Alertmanager-like shape.
+
+    All notification sources then pass through the same renderer, dedup and
+    recovery state as Alertmanager alerts.
+    """
+    now = now or datetime.now(timezone.utc)
+    status = str(event.get("status") or "firing").lower()
+    if status not in ("firing", "resolved"):
+        status = "firing"
+    severity = str(event.get("severity") or event.get("level") or "warning").lower()
+    if severity in ("error", "fatal"):
+        severity = "critical"
+    if severity not in ("critical", "warning", "info"):
+        severity = "warning"
+    source = str(event.get("source") or "Kosatka")
+    alertname = str(event.get("alertname") or ("KosatkaPanelAlert" if source.lower() == "panel" else "KosatkaSystemAlert"))
+    key = str(event.get("key") or alertname)
+    problem = str(event.get("problem") or event.get("title") or "Событие KOSATKA")
+    component = str(event.get("component") or source)
+    current = str(event.get("current") or "—")
+    threshold = str(event.get("threshold") or "—")
+    impact = str(event.get("impact") or "требуется проверка")
+    started = event.get("started_at") or now.isoformat()
+    ended = event.get("ended_at") or (now.isoformat() if status == "resolved" else "0001-01-01T00:00:00Z")
+    fingerprint = hashlib.sha256(f"{source}|{key}".encode()).hexdigest()[:16]
+    alert = {
+        "status": status,
+        "labels": {
+            "alertname": alertname,
+            "severity": severity,
+            "host": component,
+            "scope": "external",
+            "source": source,
+        },
+        "annotations": {
+            "summary": problem,
+            "problem": problem,
+            "impact": impact,
+            "current": current,
+            "threshold": threshold,
+            "description": str(event.get("description") or ""),
+        },
+        "startsAt": started,
+        "endsAt": ended,
+        "fingerprint": fingerprint,
+    }
+    return {
+        "status": status,
+        "groupKey": str(event.get("group_key") or f"{source.lower()}:{key}"),
+        "alerts": [alert],
+    }
+
+
+def process_payload(payload: dict, now: datetime | None = None, immediate_info: bool = False) -> list[dict]:
     """Process one Alertmanager webhook payload; returns sent card metadata."""
     now = now or datetime.now(timezone.utc)
     status = str(payload.get("status") or "firing").lower()
@@ -824,7 +907,7 @@ def process_payload(payload: dict, now: datetime | None = None) -> list[dict]:
 
         for card in cards:
             sev = card["severity"]
-            if sev == "info":
+            if sev == "info" and not immediate_info:
                 for a in card["alerts"]:
                     ann = a.get("annotations") or {}
                     text = str(ann.get("problem") or ann.get("summary") or card["name"])
@@ -875,7 +958,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(n) or b"{}")
-            process_payload(payload)
+            if self.path.rstrip("/") == "/notify":
+                process_payload(build_notify_payload(payload), immediate_info=True)
+            else:
+                process_payload(payload)
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok")
@@ -888,7 +974,13 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=_digest_loop, daemon=True).start()
-    HTTPServer((HOST, int(PORT)), Handler).serve_forever()
+    servers = []
+    for addr in LISTEN_ADDRS:
+        host, port = addr.rsplit(":", 1)
+        srv = HTTPServer((host, int(port)), Handler)
+        servers.append(srv)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Event().wait()
 
 
 if __name__ == "__main__":

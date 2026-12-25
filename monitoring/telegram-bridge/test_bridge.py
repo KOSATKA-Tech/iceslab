@@ -130,9 +130,9 @@ def test_daily_summary_at_0900_nsk_once_and_not_before(monkeypatch):
 
         def fake_prom(expr, strict=False):
             calls.append(expr)
-            if 'up{job="node"}' in expr and 'sum' in expr:
+            if 'up{job=~"node|node_remote"}' in expr and 'sum' in expr:
                 return [({}, 8.0)]
-            if 'count(up{job="node"})' in expr:
+            if 'count(up{job=~"node|node_remote"})' in expr:
                 return [({}, 8.0)]
             if 'kosatka_vpn_probe_success' in expr and 'sum' in expr:
                 return [({}, 19.0)]
@@ -187,3 +187,64 @@ def test_daily_summary_reports_monitoring_unavailable_not_green(monkeypatch):
             assert "8/8" not in bridge.sent[0]["html"]
         finally:
             bridge.prom_query = old
+
+
+def test_notify_structured_card_immediate_info_and_dedup():
+    with tempfile.TemporaryDirectory() as td:
+        _reset(td)
+        event = {
+            "source": "panel",
+            "key": "panel-health-check",
+            "severity": "warning",
+            "title": "Панель управления недоступна",
+            "component": "panel",
+            "current": "HTTP 503",
+            "threshold": "HTTP 200",
+            "impact": "администраторы не могут открыть панель",
+            "started_at": NOW.isoformat(),
+        }
+        payload = bridge.build_notify_payload(event, NOW)
+        sent = bridge.process_payload(payload, NOW + timedelta(minutes=1), immediate_info=True)
+        assert len(sent) == 1
+        html = sent[0]["html"]
+        assert "Панель управления недоступна" in html
+        assert "Уровень" in html and "Предупреждение" in html
+        assert "HTTP 503" in html and "HTTP 200" in html
+        assert "администраторы не могут открыть панель" in html
+        assert "Открыть график" in html
+        # duplicate firing is suppressed through the shared state
+        assert bridge.process_payload(payload, NOW + timedelta(minutes=2), immediate_info=True) == []
+        # info events with immediate_info are sent immediately too
+        info = bridge.build_notify_payload({**event, "key": "panel-info", "severity": "info", "title": "Обновление панели"}, NOW)
+        sent_info = bridge.process_payload(info, NOW + timedelta(minutes=3), immediate_info=True)
+        assert len(sent_info) == 1 and "Обновление панели" in sent_info[0]["html"]
+
+
+def test_notify_recovery_card_and_repeat_suppressed():
+    with tempfile.TemporaryDirectory() as td:
+        _reset(td)
+        base = {
+            "source": "bot",
+            "key": "vpn-mesh",
+            "severity": "critical",
+            "title": "VPN-авторизация недоступна",
+            "component": "VPN",
+            "current": "ошибка авторизации",
+            "threshold": "1 успешный запрос",
+            "impact": "новые подключения не проходят",
+            "started_at": NOW.isoformat(),
+        }
+        firing = bridge.build_notify_payload(base, NOW)
+        assert len(bridge.process_payload(firing, NOW, immediate_info=True)) == 1
+        resolved = bridge.build_notify_payload(
+            {**base, "status": "resolved", "ended_at": (NOW + timedelta(minutes=12)).isoformat()},
+            NOW + timedelta(minutes=12),
+        )
+        sent = bridge.process_payload(resolved, NOW + timedelta(minutes=12), immediate_info=True)
+        assert len(sent) == 1
+        html = sent[0]["html"]
+        assert "Восстановлено" in html and "VPN-авторизация недоступна" in html
+        assert "Текущее состояние" in html and "норма" in html
+        assert "12 минут" in html
+        assert bridge.process_payload(resolved, NOW + timedelta(minutes=13), immediate_info=True) == []
+        assert len(bridge.sent) == 2

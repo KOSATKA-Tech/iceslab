@@ -28,7 +28,10 @@ with tarfile.open(art, 'r:gz') as tf:
         if p.startswith('/') or p == '..' or p.startswith('../') or '/..' in p:
             raise SystemExit(f'deploy-bot: unsafe path {m.name!r}')
     for m in members:
-        tf.extract(m, stage, filter='data')
+        try:
+            tf.extract(m, stage, filter='data')
+        except TypeError:
+            tf.extract(m, stage)
 PYEOF
 # Strip macOS AppleDouble/resource-fork and metadata files (bsdtar on APFS adds
 # ._* siblings that contain NUL bytes and break Python/Alembic imports).
@@ -65,10 +68,35 @@ from infrastructure.i18n.translator import _compile_po_files
 _compile_po_files(Path("locales"))
 PYEOF
 
+# The RU host cannot reach Docker Hub/GHCR/PyPI. Code-only releases reuse the
+# prebuilt images (the repo is bind-mounted over /app); rebuild only when the
+# build inputs change.
+BUILD_MARKER="$BACKUP_DIR/build.fingerprint"
+fingerprint() {
+  (
+    cd "$REPO"
+    sha256sum Dockerfile pyproject.toml uv.lock
+    if [ -d vendor ]; then find vendor -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; fi
+  ) | sha256sum | awk '{print $1}'
+}
+fp="$(fingerprint)"
+old_fp="$(cat "$BUILD_MARKER" 2>/dev/null || true)"
+build_ok=1
+if docker image inspect under-behind-app:latest under-behind-migrations:latest >/dev/null 2>&1 && [ -n "$old_fp" ] && [ "$fp" = "$old_fp" ]; then
+  echo "[deploy-bot] build inputs unchanged; reusing prebuilt images"
+else
+  if docker compose build app migrations >/tmp/kosatka-bot-build.log 2>&1; then
+    echo "$fp" > "$BUILD_MARKER"
+  else
+    echo "[deploy-bot] build failed; see /tmp/kosatka-bot-build.log" >&2
+    build_ok=0
+  fi
+fi
+
 healthy=0
-if docker compose build app migrations >/tmp/kosatka-bot-build.log 2>&1; then
+if [ "$build_ok" = 1 ]; then
   if docker compose run --rm --no-deps --entrypoint alembic migrations upgrade head >/tmp/kosatka-bot-migrate.log 2>&1; then
-    if docker compose up -d --no-deps --force-recreate --renew-anon-volumes app >/tmp/kosatka-bot-up.log 2>&1; then
+    if docker compose up -d --no-build --no-deps --force-recreate --renew-anon-volumes app >/tmp/kosatka-bot-up.log 2>&1; then
       cid="$(docker compose ps -q app | head -1)"
       for _ in $(seq 1 45); do
         if [ -n "$cid" ] && [ "$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null)" = "true" ]; then
@@ -99,8 +127,7 @@ sys.path.insert(0, "src")
 from infrastructure.i18n.translator import _compile_po_files
 _compile_po_files(Path("locales"))
 PYEOF
-  docker compose build app migrations >/dev/null 2>&1 || true
-  docker compose up -d --no-deps --force-recreate --renew-anon-volumes app >/dev/null 2>&1 || true
+  docker compose up -d --no-build --no-deps --force-recreate --renew-anon-volumes app >/dev/null 2>&1 || true
   exit 1
 fi
 
