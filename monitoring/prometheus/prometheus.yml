@@ -21,18 +21,24 @@ scrape_configs:
         labels: {host: bot, hostname: bot, node_id: mgmt-bot, country: ru, city: Novosibirsk, role: management, provider: global-internet, protocol: management}
       - targets: ['10.78.0.1:9100']
         labels: {host: panel, hostname: panel, node_id: mgmt-panel, country: ru, city: Kemerovo, role: panel, provider: global-internet, protocol: management}
+      - targets: ['157.22.241.34:9100']
+        labels: {host: moscow, hostname: moscow, node_id: transit-ru-moscow, country: ru, city: Moscow, role: transit, provider: global-internet, protocol: xray}
+  # Foreign nodes are scraped through the SSH tunnel to exit6 (restricted HTTP
+  # proxy 127.0.0.1:3133) because the RU VPS provider filters direct/WireGuard
+  # paths to some foreign networks. Same labels and alerts as the local job.
+  - job_name: node_remote
+    proxy_url: http://127.0.0.1:3133
+    static_configs:
       - targets: ['132.243.160.174:9100']
         labels: {host: frankfurt, hostname: frankfurt, node_id: exit-de, country: de, city: Frankfurt, role: exit, provider: edge-core, protocol: xray,hysteria,amneziawg}
-      - targets: ['10.86.0.1:9100']
+      - targets: ['62.133.61.239:9100']
         labels: {host: netherlands, hostname: netherlands, node_id: exit-nl, country: nl, city: Eygelshoven, role: exit, provider: global-connectivity, protocol: xray,hysteria,amneziawg}
-      - targets: ['10.80.0.1:9100']
+      - targets: ['62.133.63.41:9100']
         labels: {host: istanbul, hostname: istanbul, node_id: exit-tr, country: tr, city: Istanbul, role: exit, provider: global-connectivity, protocol: xray,hysteria,amneziawg}
       - targets: ['31.57.28.250:9100']
         labels: {host: riga, hostname: riga, node_id: entry-lv, country: lv, city: Riga, role: entry, provider: cloud, protocol: xray,hysteria,amneziawg}
       - targets: ['95.182.87.12:9100']
         labels: {host: prague, hostname: prague, node_id: entry-cz, country: cz, city: Prague, role: entry, provider: cloud-software, protocol: xray,hysteria}
-      - targets: ['157.22.241.34:9100']
-        labels: {host: moscow, hostname: moscow, node_id: transit-ru-moscow, country: ru, city: Moscow, role: transit, provider: global-internet, protocol: xray}
   - job_name: blackbox_tcp
     metrics_path: /probe
     params:
@@ -73,6 +79,18 @@ scrape_configs:
         labels: {probe: relay-cz-de-tls, host: prague, country: cz, via: cz, exit: de}
       - targets: ['exit4.kosatka.tech:32143']
         labels: {probe: relay-cz-tr-reality, host: prague, country: cz, via: cz, exit: tr}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9116
+  - job_name: blackbox_tcp_local
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
       - targets: ['127.0.0.1:2222']
         labels: {probe: bot-ssh, host: bot}
     relabel_configs:
@@ -89,8 +107,6 @@ scrape_configs:
     static_configs:
       - targets: ['https://panel.kosatka.tech/health']
         labels: {probe: panel-health, host: panel}
-      - targets: ['https://sub.kosatka.tech/']
-        labels: {probe: subscription-front, host: sub}
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -98,3 +114,16 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: 127.0.0.1:9115
+  - job_name: blackbox_http_remote
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ['https://sub.kosatka.tech/']
+        labels: {probe: subscription-front, host: sub}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9116

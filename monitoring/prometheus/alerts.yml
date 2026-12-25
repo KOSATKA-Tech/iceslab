@@ -2,19 +2,19 @@ groups:
   - name: kosatka-infrastructure
     rules:
       - alert: NodeExporterDown
-        expr: up{job="node"} == 0
+        expr: up{job=~"node|node_remote"} == 0
         for: 2m
         keep_firing_for: 5m
-        labels: {severity: critical, scope: host}
+        labels: {severity: warning, scope: host}
         annotations:
           summary: "Node exporter недоступен: {{ $labels.host }} ({{ $labels.instance }})"
           problem: "недоступен сбор метрик узла"
-          impact: "Prometheus не видит узел; остальные сигналы по нему подавлены до восстановления"
+          impact: "мониторинг метрик узла недоступен; сам VPN-узел может работать — проверьте blackbox-пробы и сервисы"
           current: "node_exporter недоступен"
           threshold: "up == 1"
           description: "Prometheus не может опросить node_exporter на {{ $labels.host }} дольше 2 минут."
       - alert: VpnServiceDown
-        expr: kosatka_service_up{host!="moscow"} == 0 and on(instance) up{job="node"} == 1
+        expr: kosatka_service_up{host!="moscow"} == 0 and on(instance) up{job=~"node|node_remote"} == 1
         for: 3m
         keep_firing_for: 5m
         labels: {severity: warning, scope: host}
@@ -26,7 +26,7 @@ groups:
           threshold: "systemd active"
           description: "Сервис {{ $labels.service }} не активен на {{ $labels.host }} дольше 3 минут."
       - alert: VpnCoreProcessDown
-        expr: kosatka_process_up{host!="moscow"} == 0 and on(instance) up{job="node"} == 1
+        expr: kosatka_process_up{host!="moscow"} == 0 and on(instance) up{job=~"node|node_remote"} == 1
         for: 3m
         keep_firing_for: 5m
         labels: {severity: warning, scope: host}
