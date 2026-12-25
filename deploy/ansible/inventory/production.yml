@@ -6,7 +6,7 @@
 #
 # Addresses below were taken from monitoring/prometheus/prometheus.yml, where
 # each scrape target carries its host label, and from the exit numbering in
-# scripts/kosatka-observe.py (EXIT_NUMBERS = 3, 4, 6, 7, 11, 12). Verify a
+# scripts/kosatka-observe.py (EXIT_NUMBERS = 3, 6, 7, 11, 12, 13). Verify a
 # host before touching it: a stale address here is an outage, not a warning.
 #
 # Every value marked REPLACE_ME is not verifiable from this repository and has
@@ -57,13 +57,15 @@ all:
               node_engines: [xray, hysteria, amneziawg]
               node_mgmt_address: "10.77.0.13/24"
               ssh_allow_tcp_forwarding: false
-            exit4:
-              ansible_host: 95.182.87.12        # monitoring label: prague / entry-cz
+            exit13:
+              ansible_host: 95.182.80.221       # monitoring label: riga2 / exit13
               node_role: entry
-              node_country: cz
-              node_engines: [xray, hysteria]
-              node_mgmt_address: "10.77.0.14/24"
-              ssh_allow_tcp_forwarding: false
+              node_country: lv
+              node_engines: [xray, hysteria, amneziawg]
+              node_mgmt_enabled: false
+              # Old Riga host keeps the restricted deploy gateway and Telegram
+              # proxy backup alongside the Riga-2 VPN node.
+              ssh_allow_tcp_forwarding: true
         transit:
           hosts:
             # exit5 (78.153.149.192) was removed from the VPN fleet on

@@ -25,7 +25,7 @@ import type {
 import { bootstrapCa, getPanelClientCert } from '../keygen/keygen.service.js';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-// Slow CPU-steal nodes (Prague/Riga) can take well over a minute to apply a
+// Slow CPU-steal nodes (Riga) can take well over a minute to apply a
 // full roster; keep the bulk roster request alive long enough to land.
 const ADD_USERS_TIMEOUT_MS = 180_000;
 

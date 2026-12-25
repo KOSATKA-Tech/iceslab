@@ -40,7 +40,10 @@ bot_ref_branch: "fix/setup-client-links"
 kosatka_panel_public_ips:
   - "62.60.187.171"
 # The bot host runs the monitoring stack and scrapes node_exporter on the nodes.
+# The old Riga host stays in the allowlist because it still runs the restricted
+# deploy gateway and the backup Telegram proxy.
 kosatka_bot_public_ips:
+  - "147.45.48.124"
   - "95.182.80.221"
 # SSH is reachable from the panel and the bot host only.
 kosatka_ssh_allowlist: "{{ kosatka_panel_public_ips + kosatka_bot_public_ips }}"

@@ -31,8 +31,8 @@
              (панель → нода)│                          │  (бот → панель)
                             ▼                          ▼
         ┌───────────────────────────────┐   ┌─────────────────────────┐
-        │ ноды: exit3 exit4 exit5 exit7 │   │ бот: app, postgres,     │
-        │ exit6 exit11 exit12           │   │ redis, migrations       │
+        │ ноды: exit3 exit6 exit7 exit11│   │ бот: app, postgres,     │
+        │ exit12 exit13                 │   │ redis, migrations       │
         │ node-agent + ядра протоколов  │   └───────────┬─────────────┘
         └───────────────────────────────┘               │ host.docker.internal
                                                         │ :9090 / :9093
@@ -96,13 +96,16 @@ bootstrap-обмена при установке агента.
 
 | Хост | Роль | Страна | Ядра | Публичный адрес |
 |---|---|---|---|---|
-| exit3 | вход | Латвия, Рига | xray, hysteria, amneziawg | 31.56.28.130 |
-| exit4 | вход | Чехия, Прага | xray, hysteria | 95.182.87.12 |
-| exit5 | транзит | Россия, Новосибирск | xray, hysteria | 78.153.149.192 |
+| exit3 | вход | Латвия, Рига | xray, hysteria, amneziawg | 31.57.28.250 |
+| exit13 | вход | Латвия, Рига-2 | xray, hysteria, amneziawg | 95.182.80.221 |
 | exit11 | транзит | Россия, Москва | xray | 157.22.241.34 |
 | exit6 | выход | Турция, Стамбул | xray, hysteria, amneziawg | 62.133.63.41 |
 | exit7 | выход | Германия, Франкфурт | xray, hysteria, amneziawg | 132.243.160.174 |
 | exit12 | выход | Нидерланды | xray, hysteria, amneziawg | 62.133.61.239 |
+
+exit5 (78.153.149.192) выведен из VPN-инфраструктуры и обслуживает только
+лендинг, trial-api и веб-статистику; exit4 (Prague) удалён у хостера и
+полностью исключён из панели, подписок и мониторинга.
 
 Два имени хоста в панели резолвятся в Frankfurt: `exit12.kosatka.tech` и
 `exit6.kosatka.tech` прописаны в `extra_hosts` бэкенда на `132.243.160.174`.
@@ -114,7 +117,7 @@ bootstrap-обмена при установке агента.
 пушит на агента входной ноды. Агент сам пишет правила DNAT и FORWARD для
 фиксированных назначений. Порты релеев видны в blackbox-целях Prometheus:
 32043, 32053, 32063, 32064, 32065 на exit3 и 32143, 32163, 32164, 32165 на
-exit4.
+exit13.
 
 ## Сети
 
@@ -167,7 +170,7 @@ exit4.
 3. Установка node_exporter: версия 1.8.2 и sha256 для amd64/arm64 закреплены в `group_vars/all.yml`.
 4. Hub-сторона management WireGuard на панели. Ansible управляет только
    интерфейсом на ноде.
-5. Публичные адреса панели/бота и адреса exit3/exit4/exit11 в 10.77.0.0/24 заполнены; для exit5/6/7/12 management WireGuard в inventory отключён (`node_mgmt_enabled: false`), поскольку в production его ещё нет. Порт и peer management WireGuard остаются в vault/переменных.
+5. Публичные адреса панели/бота и адреса exit3/exit11 в 10.77.0.0/24 заполнены; для exit6/7/12/13 management WireGuard в inventory отключён (`node_mgmt_enabled: false`), поскольку в production его ещё нет. Порт и peer management WireGuard остаются в vault/переменных.
 6. `/etc/kosatka-backup/recipient.txt` (публичный ключ age) и
    `/etc/kosatka-probe/sub_url` (ссылка подписки для пробы). Оба содержат то,
    что не должно лежать в Git, и создаются на хосте руками.

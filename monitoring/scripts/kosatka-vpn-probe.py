@@ -22,7 +22,6 @@ _BASELINES = (
     ('istanbul', 6.2),
     ('riga', 5.5),
     ('novosibirsk', 4.5),
-    ('prague', 1.3),
 )
 
 def baseline_for(label: str) -> float:

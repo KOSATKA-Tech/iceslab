@@ -13,7 +13,7 @@ import syslog
 import time
 
 STATE = Path("/var/lib/kosatka-observe")
-EXIT_NUMBERS = (3, 4, 5, 6, 7, 11, 12)
+EXIT_NUMBERS = (3, 6, 7, 11, 12, 13)
 LINKS = {"istanbul": ("exit6.kosatka.tech", 24001), "netherlands": ("exit12.kosatka.tech", 24002)}
 
 
