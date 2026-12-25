@@ -38,6 +38,13 @@ inhibit_rules:
     target_matchers:
       - severity="warning"
     equal: ['host']
+  # Hypervisor CPU steal explains both the guest CPU and load symptoms on the
+  # same host: keep one root-cause warning instead of three duplicates.
+  - source_matchers:
+      - alertname="HighCpuSteal"
+    target_matchers:
+      - alertname=~"HighCpuUsage|HighLoadAverage"
+    equal: ['host']
   # No node_exporter means every metric from that host is stale; only the
   # exporter outage itself is actionable.
   - source_matchers:

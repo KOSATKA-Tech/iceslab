@@ -138,7 +138,9 @@ groups:
           impact: "задержки и просадка скорости VPN на узле"
           description: "Гипервизор забирает больше 20% CPU у {{ $labels.host }} дольше 10 минут. Хронический steal Prague остаётся видимым."
       - alert: HighCpuUsage
-        expr: (1 - avg by(instance, host) (rate(node_cpu_seconds_total{mode="idle"}[10m]))) * 100 > 90
+        # Guest CPU usage only: steal is the hypervisor's time and has its own
+        # HighCpuSteal alert; counting it here duplicated the Prague incident.
+        expr: (1 - avg by(instance, host) (rate(node_cpu_seconds_total{mode="idle"}[10m])) - avg by(instance, host) (rate(node_cpu_seconds_total{mode="steal"}[10m]))) * 100 > 90
         for: 15m
         keep_firing_for: 5m
         labels: {severity: warning, scope: host}
