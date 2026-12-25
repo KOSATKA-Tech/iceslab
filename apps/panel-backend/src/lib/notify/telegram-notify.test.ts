@@ -1,5 +1,25 @@
 import { describe, it, expect } from 'vitest';
-import { escapeMarkdown, redactIp } from './telegram-notify.js';
+import { buildPanelAlertPayload, escapeMarkdown, redactIp } from './telegram-notify.js';
+
+describe('buildPanelAlertPayload', () => {
+  it('maps panel Markdown events to the unified alert card fields', () => {
+    const now = new Date('2026-12-25T00:00:00.000Z');
+    const node = buildPanelAlertPayload('⚠️ *Node degraded*\nname: `frankfurt`\naddress: `132.243.160.174`\nlast: timeout', now);
+    expect(node.source).toBe('panel');
+    expect(node.alertname).toBe('KosatkaPanelAlert');
+    expect(node.severity).toBe('warning');
+    expect(node.title).toBe('Node degraded');
+    expect(node.component).toBe('frankfurt');
+    expect(node.current).toContain('132.243.160.174');
+    expect(node.started_at).toBe('2026-12-25T00:00:00.000Z');
+    expect(node.key).toContain('panel-');
+
+    const login = buildPanelAlertPayload('🔓 *Admin login*\nuser: `ad***`\nip: `203.0.113.0/24`', now);
+    expect(login.severity).toBe('info');
+    expect(login.component).toBe('ad***');
+    expect(login.impact).toContain('вход');
+  });
+});
 
 describe('escapeMarkdown', () => {
   it('escapes the legacy Markdown metacharacters', () => {

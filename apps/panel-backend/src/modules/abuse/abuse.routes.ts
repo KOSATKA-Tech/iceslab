@@ -5,9 +5,7 @@ import {
   AbuseActionSchema,
   AbuseReportIdParamSchema,
   CreateAdminAbuseReportSchema,
-  CreatePublicAbuseReportSchema,
   ListAbuseReportsQuerySchema,
-  PublicAbuseAppealSchema,
 } from './abuse.schemas.js';
 import * as service from './abuse.service.js';
 
@@ -21,37 +19,15 @@ async function actorOf(request: FastifyRequest): Promise<service.AbuseActor> {
 }
 
 /**
- * Abuse desk routes.
+ * Internal abuse desk routes.
  *
- * Public intake lives under /api/public/abuse (no auth, strict per-route
- * rate limit + small body cap). Admin routes under /api/abuse require an admin
- * session or an API token carrying abuse:read / abuse:write; the bot's admin
- * panel uses the token path.
+ * Public intake and the public appeal form are disabled: abuse reports are
+ * accepted only at abuse@kosatka.tech and entered by an administrator. All
+ * routes under /api/abuse require an admin session or an API token carrying
+ * abuse:read / abuse:write; the bot's admin panel uses the token path.
  */
 export async function abuseRoutes(app: FastifyInstance): Promise<void> {
   const auth = { onRequest: [requireAuth] };
-  const publicLimits = {
-    bodyLimit: 16 * 1024,
-    config: { rateLimit: { max: 5, timeWindow: '10 minutes' } },
-  };
-
-  app.post('/api/public/abuse/reports', publicLimits, async (request, reply) => {
-    const input = CreatePublicAbuseReportSchema.parse(request.body);
-    const created = await service.createReport(input);
-    return reply.code(201).send({
-      ok: true,
-      ref: created.ref,
-      // Shown once. Needed to submit an appeal or follow up on this report.
-      accessToken: created.accessToken,
-      message: 'Report registered. Keep the reference and access token to submit an appeal.',
-    });
-  });
-
-  app.post('/api/public/abuse/appeals', publicLimits, async (request, reply) => {
-    const input = PublicAbuseAppealSchema.parse(request.body);
-    await service.submitAppeal(input);
-    return reply.code(202).send({ ok: true, message: 'Appeal submitted for review.' });
-  });
 
   app.get('/api/abuse/reports', auth, async (request, reply) => {
     const query = ListAbuseReportsQuerySchema.parse(request.query);
