@@ -140,6 +140,8 @@ services:
       # token from @BotFather; chat_id from @userinfobot.
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      # Unified KOSATKA alert bridge on the RU management host via mon0.
+      ALERT_BRIDGE_URL: ${ALERT_BRIDGE_URL:-}
       # Tier-1 security: admin geo-block + honeypot. ADMIN_ALLOWED_COUNTRIES
       # empty → geo-block disabled. Requires Cloudflare orange-cloud (CF-IPCountry).
       ADMIN_ALLOWED_COUNTRIES: ${ADMIN_ALLOWED_COUNTRIES:-}
