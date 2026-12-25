@@ -55,7 +55,7 @@ HOST_LABELS = {
     "netherlands": "🇳🇱 Netherlands",
     "istanbul": "🇹🇷 Istanbul",
     "riga": "🇱🇻 Riga",
-    "prague": "🇨🇿 Prague",
+    "riga2": "🇱🇻 Riga-2",
     "novosibirsk": "🇷🇺 Novosibirsk",
     "moscow": "🇷🇺 Moscow",
     "panel": "🖥️ Panel",

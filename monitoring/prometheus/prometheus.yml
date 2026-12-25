@@ -39,8 +39,6 @@ scrape_configs:
         labels: {host: istanbul, hostname: istanbul, node_id: exit-tr, country: tr, city: Istanbul, role: exit, provider: global-connectivity, protocol: xray,hysteria,amneziawg}
       - targets: ['31.57.28.250:9100']
         labels: {host: riga, hostname: riga, node_id: entry-lv, country: lv, city: Riga, role: entry, provider: cloud, protocol: xray,hysteria,amneziawg}
-      - targets: ['95.182.87.12:9100']
-        labels: {host: prague, hostname: prague, node_id: entry-cz, country: cz, city: Prague, role: entry, provider: cloud-software, protocol: xray,hysteria}
   - job_name: blackbox_tcp
     metrics_path: /probe
     params:
@@ -60,11 +58,7 @@ scrape_configs:
         labels: {probe: lv-reality-raw, host: riga, country: lv}
       - targets: ['exit3.kosatka.tech:8444']
         labels: {probe: lv-xhttp, host: riga, country: lv}
-      - targets: ['exit4.kosatka.tech:2443']
-        labels: {probe: cz-reality-raw, host: prague, country: cz}
-      - targets: ['exit4.kosatka.tech:443']
-        labels: {probe: cz-xhttp, host: prague, country: cz}
-      # Declarative relay routes (Riga/CZ entries → DE/NL/TR exits).
+      # Declarative relay routes (Riga entries → DE/NL/TR exits).
       - targets: ['exit3.kosatka.tech:32063']
         labels: {probe: relay-riga-de-reality, host: riga, country: lv, via: riga, exit: de}
       - targets: ['exit3.kosatka.tech:32064']
