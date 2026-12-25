@@ -14,6 +14,9 @@ describe('buildPanelAlertPayload', () => {
     expect(node.started_at).toBe('2026-12-25T00:00:00.000Z');
     expect(node.key).toContain('panel-');
 
+    const critical = buildPanelAlertPayload('🔴 *Node offline*\nname: `prague`', now);
+    expect(critical.severity).toBe('critical');
+
     const login = buildPanelAlertPayload('🔓 *Admin login*\nuser: `ad***`\nip: `203.0.113.0/24`', now);
     expect(login.severity).toBe('info');
     expect(login.component).toBe('ad***');

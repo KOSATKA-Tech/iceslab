@@ -18,6 +18,9 @@ describe('statusRepeatsRefusal: одна беда один раз (E38)', () => 
 const RU: Record<string, string> = {
   'nodeCard.statusPhrase.resolverDown': 'нода не резолвит домены',
   'nodeCard.statusPhrase.unnamedDegraded': 'агент назвал ноду degraded без причины по ядрам',
+  'nodeCard.statusPhrase.egressDown': 'нода не может выйти в интернет',
+  'nodeCard.statusPhrase.notRunning': 'не запущено:',
+  'nodeCard.statusPhrase.unreachable': 'нет ответа от агента',
 };
 const t = (k: string) => RU[k] ?? k;
 
@@ -30,7 +33,7 @@ describe('nodeStatusText: фразы 25067c9', () => {
 
   it('обрезанное сервером сообщение с «…» на хвосте: фраза в начале переводится, «…» остаётся', () => {
     expect(nodeStatusText('system resolver not answering; not running: xray, hysteria, amneziawg…', t)).toBe(
-      'нода не резолвит домены; not running: xray, hysteria, amneziawg…',
+      'нода не резолвит домены; не запущено: xray, hysteria, amneziawg…',
     );
   });
 });
@@ -38,12 +41,16 @@ describe('nodeStatusText: фразы 25067c9', () => {
 describe('nodeStatusText: причина статуса ноды по-русски', () => {
   it('фраза о резолвере переводится, хвост сообщения остаётся как есть', () => {
     expect(nodeStatusText('system resolver not answering; not running: xray', t)).toBe(
-      'нода не резолвит домены; not running: xray',
+      'нода не резолвит домены; не запущено: xray',
     );
     expect(nodeStatusText('system resolver not answering', t)).toBe('нода не резолвит домены');
   });
 
   it('незнакомое сообщение без изменений; пустое и не строка: нечего показать', () => {
+    expect(nodeStatusText('no internet egress (node cannot reach the internet)', t)).toBe(
+      'нода не может выйти в интернет',
+    );
+    expect(nodeStatusText('fetch failed', t)).toBe('нет ответа от агента');
     expect(nodeStatusText('chain-process: exited', t)).toBe('chain-process: exited');
     for (const v of [null, undefined, '', '   ']) expect(nodeStatusText(v, t)).toBeNull();
   });

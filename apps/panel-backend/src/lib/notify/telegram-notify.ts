@@ -39,7 +39,7 @@ function stripMarkdown(input: string): string {
 }
 
 function classifySeverity(rawTitle: string): PanelAlertSeverity {
-  if (rawTitle.startsWith('🔴') || /critical|outage|down for all/i.test(rawTitle)) return 'warning';
+  if (rawTitle.startsWith('🔴') || /critical|outage|down for all/i.test(rawTitle)) return 'critical';
   if (rawTitle.startsWith('⚠️') || rawTitle.startsWith('🪤')) return 'warning';
   return 'info';
 }
@@ -115,25 +115,85 @@ async function sendLegacyDirect(text: string): Promise<void> {
   }
 }
 
-export async function notifyTelegram(text: string): Promise<void> {
+
+export interface PanelNodeAlertEvent {
+  kind: 'firing' | 'resolved';
+  severity: 'critical' | 'warning' | 'info';
+  problem: string;
+  component: string;
+  current: string;
+  threshold: string;
+  impact: string;
+  startedAt: string;
+  endedAt?: string;
+  nodeId: string;
+}
+
+interface PanelNodeAlertPayload extends Omit<PanelAlertPayload, 'alertname' | 'status'> {
+  alertname: 'KosatkaNodeAlert';
+  status: 'firing' | 'resolved';
+  ended_at?: string;
+}
+
+export function buildPanelNodeAlertPayload(event: PanelNodeAlertEvent): PanelNodeAlertPayload {
+  const resolved = event.kind === 'resolved';
+  return {
+    source: 'panel',
+    alertname: 'KosatkaNodeAlert',
+    key: `panel-node-${event.nodeId}`,
+    status: event.kind,
+    severity: event.severity,
+    title: event.problem,
+    problem: event.problem,
+    component: event.component,
+    current: event.current,
+    threshold: event.threshold,
+    impact: event.impact,
+    started_at: event.startedAt,
+    ...(resolved && event.endedAt ? { ended_at: event.endedAt } : {}),
+  };
+}
+
+async function postBridge(payload: unknown): Promise<boolean> {
   const bridgeUrl = config.ALERT_BRIDGE_URL;
-  if (bridgeUrl) {
-    try {
-      const payload = buildPanelAlertPayload(text);
-      const res = await fetch(bridgeUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(5000),
-      });
-      if (res.ok) return;
-      const detail = await res.text().catch(() => '<no body>');
-      console.log(`[alert-bridge] HTTP ${res.status}: ${detail.slice(0, 200)}`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.log(`[alert-bridge] send failed: ${msg}`);
-    }
+  if (!bridgeUrl) return false;
+  try {
+    const res = await fetch(bridgeUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) return true;
+    const detail = await res.text().catch(() => '<no body>');
+    console.log(`[alert-bridge] HTTP ${res.status}: ${detail.slice(0, 200)}`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.log(`[alert-bridge] send failed: ${msg}`);
   }
+  return false;
+}
+
+export async function notifyNodeHealthEvent(event: PanelNodeAlertEvent): Promise<void> {
+  const resolved = event.kind === 'resolved';
+  const fallback = resolved
+    ? `✅ Проблема устранена: ${event.problem}\nСервис работает в штатном режиме.`
+    : `${event.severity === 'critical' ? '🔴' : '⚠️'} ${event.problem}\n${event.current}\nПорог: ${event.threshold}\nВлияние: ${event.impact}`;
+  if (await postBridge(buildPanelNodeAlertPayload(event))) return;
+  try {
+    await sendLegacyDirect(fallback);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.log(`[telegram-notify] send failed: ${msg}`);
+  }
+}
+
+export function notifyNodeHealthEventAsync(event: PanelNodeAlertEvent): void {
+  void notifyNodeHealthEvent(event);
+}
+
+export async function notifyTelegram(text: string): Promise<void> {
+  if (await postBridge(buildPanelAlertPayload(text))) return;
   try {
     await sendLegacyDirect(text);
   } catch (err) {

@@ -4,7 +4,7 @@ export const DEFAULT_NODE_PORT = 1337;
 
 export const PROTOCOL_OPTIONS: { value: NodeProtocol; label: string }[] = [
   { value: 'xray', label: 'Xray' },
-  { value: 'hysteria', label: 'Hysteria 2' },
+  { value: 'hysteria', label: 'Hysteria2' },
   { value: 'amneziawg', label: 'AmneziaWG' },
   { value: 'naive', label: 'NaiveProxy' },
   { value: 'shadowsocks', label: 'Shadowsocks 2022' },

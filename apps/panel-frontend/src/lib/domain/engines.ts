@@ -9,7 +9,7 @@ import { coreVersionOf } from '@/lib/domain/coreVersion';
  * The pair (protocol, engine), which is what the dispatcher on a node actually
  * matches and what the panel used to show half of.
  *
- * «hy2» in a list is not an answer: Hysteria 2 is served by its own daemon, by
+ * «hy2» in a list is not an answer: Hysteria2 is served by its own daemon, by
  * sing-box, and (from xray v26.3.27) by xray. Different config, different
  * statistics, different ability to carry a cascade leg.
  *
@@ -36,7 +36,7 @@ const OWN_DAEMON = new Set<EngineName>(['hysteria', 'amneziawg', 'naive', 'mieru
 
 /**
  * The engine inside a PAIR, where the protocol stands right next to it:
- * «Hysteria 2 · свой демон». Naming the daemon again there would repeat the
+ * «Hysteria2 · свой демон». Naming the daemon again there would repeat the
  * word the operator has already read.
  */
 export function engineWord(engine: EngineName, t: T): string {
@@ -57,7 +57,7 @@ export function engineCoreWord(engine: EngineName, t: T): string {
   return engine;
 }
 
-/** «Hysteria 2 · свой демон». One place, so the two halves never drift apart
+/** «Hysteria2 · свой демон». One place, so the two halves never drift apart
  *  across the screens that print them. */
 export function pairLabel(pair: EnginePair, t: T): string {
   return t('engine.pair', {
@@ -70,9 +70,9 @@ export function pairLabel(pair: EnginePair, t: T): string {
  * What a pair LOSES compared with the same protocol on another engine.
  *
  * The label says which two things were paired; this says what the pairing
- * costs, and it is the half an operator cannot look up. Hysteria 2 on xray has
+ * costs, and it is the half an operator cannot look up. Hysteria2 on xray has
  * no Salamander obfuscation at all, and in RU that is the part that gets
- * through the DPI, so «Hysteria 2 · ядро xray» without the caveat reads as the
+ * through the DPI, so «Hysteria2 · ядро xray» without the caveat reads as the
  * same product served by a different binary, which it is not.
  *
  * Keyed by the pair, never by the protocol: the same protocol on its own daemon

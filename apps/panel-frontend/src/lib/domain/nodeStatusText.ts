@@ -9,6 +9,10 @@
  */
 const PHRASES: readonly (readonly [english: string, key: string])[] = [
   ['system resolver not answering', 'nodeCard.statusPhrase.resolverDown'],
+  ['no internet egress (node cannot reach the internet)', 'nodeCard.statusPhrase.egressDown'],
+  ['not running:', 'nodeCard.statusPhrase.notRunning'],
+  ['This operation was aborted', 'nodeCard.statusPhrase.unreachable'],
+  ['fetch failed', 'nodeCard.statusPhrase.unreachable'],
   // UNNAMED_DEGRADED в nodes.cron.ts (25067c9): агент сказал degraded, а ни
   // одно ядро не названо упавшим.
   ['agent reports degraded without a core reason', 'nodeCard.statusPhrase.unnamedDegraded'],

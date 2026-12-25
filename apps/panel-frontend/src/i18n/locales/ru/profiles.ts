@@ -498,16 +498,16 @@ export const profiles = {
           'Trojan через xray-core + REALITY. Пользователи аутентифицируются паролем (мы используем user.xrayUuid как пароль). При неверной аутентификации сервер возвращает реальный HTTPS-ответ с decoy-сайта - anti-probe защита. Без Vision (Trojan его не поддерживает). Полезно для legacy-клиентов которые не умеют VLESS.',
       },
       'hysteria-default': {
-        name: 'Hysteria 2 (clean)',
+        name: 'Hysteria2 (clean)',
         description: 'UDP, низкая latency, без obfs - для свободных регионов',
         details:
-          'Hysteria 2 поверх QUIC (UDP) без обфускации. Самая низкая latency (UDP без TCP-handshake) и хорошая throughput через Brutal CC. Без obfs - DPI может обнаружить QUIC-трафик. Подходит для регионов без активного UDP-DPI.',
+          'Hysteria2 поверх QUIC (UDP) без обфускации. Самая низкая latency (UDP без TCP-handshake) и хорошая throughput через Brutal CC. Без obfs - DPI может обнаружить QUIC-трафик. Подходит для регионов без активного UDP-DPI.',
       },
       'hysteria-salamander': {
-        name: 'Hysteria 2 + Salamander (RU mobile)',
+        name: 'Hysteria2 + Salamander (RU mobile)',
         description: 'Obfuscation для обхода UDP-DPI на РФ-мобиле',
         details:
-          'Hysteria 2 с Salamander obfuscation password. Каждый UDP-пакет XOR-шифруется производным от пароля ключом - DPI не видит QUIC-сигнатуру. На РФ мобильных (Megafon/MTS/Beeline) clean Hysteria часто throttled до tx:0; Salamander обычно проходит. Brutal CC параметры выставлены для пиков 100 Mbps.',
+          'Hysteria2 с Salamander obfuscation password. Каждый UDP-пакет XOR-шифруется производным от пароля ключом - DPI не видит QUIC-сигнатуру. На РФ мобильных (Megafon/MTS/Beeline) clean Hysteria часто throttled до tx:0; Salamander обычно проходит. Brutal CC параметры выставлены для пиков 100 Mbps.',
         notes: [
           'Obfs password сгенерирован случайно - не теряй его, нужен на клиентах',
           'Brutal CC 100/100 Mbps - настрой под реальную пропускную способность ноды',
@@ -575,16 +575,16 @@ export const profiles = {
         notes: ['Vision работает только с raw, не меняй транспорт после применения рецепта'],
       },
       'singbox-hysteria-clean': {
-        name: 'Hysteria 2 (clean, sing-box)',
+        name: 'Hysteria2 (clean, sing-box)',
         description: 'UDP, низкая latency, без obfs, для свободных регионов',
         details:
-          'Hysteria 2 на движке sing-box без обфускации. Тот же протокол и та же ссылка hy2://, что у своего демона, одним процессом меньше.',
+          'Hysteria2 на движке sing-box без обфускации. Тот же протокол и та же ссылка hy2://, что у своего демона, одним процессом меньше.',
       },
       'singbox-hysteria-salamander': {
-        name: 'Hysteria 2 + Salamander (sing-box)',
+        name: 'Hysteria2 + Salamander (sing-box)',
         description: 'Obfuscation для обхода UDP-DPI на РФ-мобиле',
         details:
-          'Hysteria 2 на движке sing-box с obfs salamander и маскировкой под сайт при неудачной авторизации. Brutal 100/100 Mbps, port-hopping 20000-50000.',
+          'Hysteria2 на движке sing-box с obfs salamander и маскировкой под сайт при неудачной авторизации. Brutal 100/100 Mbps, port-hopping 20000-50000.',
         notes: [
           'Obfs password сгенерирован случайно, не теряй его, нужен на клиентах',
           'Brutal CC 100/100 Mbps, настрой под реальную пропускную способность ноды',

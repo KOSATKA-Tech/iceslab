@@ -26,7 +26,7 @@ export interface ProfileKind {
 // variant of a shared protocol is keyed `<protocol>#singbox` to stay distinct.
 export const PROFILE_KINDS: ProfileKind[] = [
   { key: 'xray', protocol: 'xray', engine: 'native', label: 'Xray (native)' },
-  { key: 'hysteria', protocol: 'hysteria', engine: 'native', label: 'Hysteria 2 (native)' },
+  { key: 'hysteria', protocol: 'hysteria', engine: 'native', label: 'Hysteria2 (native)' },
   { key: 'shadowsocks', protocol: 'shadowsocks', engine: 'native', label: 'Shadowsocks 2022 (native)' },
   { key: 'amneziawg', protocol: 'amneziawg', engine: 'native', label: 'AmneziaWG' },
   { key: 'naive', protocol: 'naive', engine: 'native', label: 'NaiveProxy' },
@@ -37,7 +37,7 @@ export const PROFILE_KINDS: ProfileKind[] = [
   { key: 'http', protocol: 'xray', engine: 'native', subprotocol: 'http', label: 'HTTP (xray)' },
   { key: 'mieru', protocol: 'mieru', engine: 'native', label: 'Mieru (stealth proxy)' },
   { key: 'xray#singbox', protocol: 'xray', engine: 'singbox', label: 'Xray (VLESS/VMess/Trojan)' },
-  { key: 'hysteria#singbox', protocol: 'hysteria', engine: 'singbox', label: 'Hysteria 2' },
+  { key: 'hysteria#singbox', protocol: 'hysteria', engine: 'singbox', label: 'Hysteria2' },
   { key: 'shadowsocks#singbox', protocol: 'shadowsocks', engine: 'singbox', label: 'Shadowsocks 2022' },
   { key: 'tuic', protocol: 'tuic', engine: 'singbox', label: 'TUIC' },
   { key: 'anytls', protocol: 'anytls', engine: 'singbox', label: 'AnyTLS' },

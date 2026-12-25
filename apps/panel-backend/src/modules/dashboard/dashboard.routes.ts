@@ -35,15 +35,13 @@ const overviewResponseSchema = {
       properties: {
         todayBytes: { type: 'number' },
         yesterdayBytes: { type: 'number' },
-        last7dBytes: { type: 'number' },
-        last30dBytes: { type: 'number' },
         calendarMonthBytes: { type: 'number' },
         currentYearBytes: { type: 'number' },
-        prev7dBytes: { type: 'number' },
-        prev30dBytes: { type: 'number' },
         lastCalendarMonthBytes: { type: 'number' },
         lastYearBytes: { type: 'number' },
-        last24hHourly: {
+        allTimeBytes: { type: 'number' },
+        historyFrom: nullableStr,
+        todayHourly: {
           type: 'array',
           items: {
             type: 'object',

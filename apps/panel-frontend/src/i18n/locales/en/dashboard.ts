@@ -17,15 +17,15 @@ export const dashboard = {
       someNodesDown: 'Some nodes unreachable',
     },
     traffic: {
-      title: 'Traffic last 24h',
-      subtitle: 'Sum across all nodes, hourly',
+      title: 'Traffic by calendar period',
+      subtitle: 'Sum across all nodes · UTC · today by hour',
       labels: {
         today: 'Today',
-        week: 'Week',
-        d30: '30 days',
-        month: 'Month',
-        year: 'Year',
+        month: 'This month',
+        year: 'This year',
+        allTime: 'All time',
       },
+      partial: 'Traffic history is available from {{date}} — earlier periods are incomplete.',
       noChartData: 'Not enough data - chart fills after the first hour of traffic',
     },
     userStatus: {

@@ -350,7 +350,7 @@ export function NodeSelect({
             )}
             {/* What a pairing COSTS, which the two names cannot say. Silent for
                 every pair the panel can show today: the first one with a caveat
-                is Hysteria 2 on xray, and the backend does not offer it yet.
+                is Hysteria2 on xray, and the backend does not offer it yet.
                 The slot stands so it does not have to be bolted on later. */}
             {node?.engines?.flatMap((engine) =>
               pairCaveats({ protocol: node.protocol, engine }).map((key) => (

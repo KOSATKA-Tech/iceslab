@@ -37,8 +37,8 @@ export const hosts = {
     // invented: it is shown as it came, being the only handle for finding that
     // service on the machine.
     owner: {
-      'hysteria-auth': 'the Hysteria 2 auth endpoint',
-      'hysteria-stats': 'the Hysteria 2 stats endpoint',
+      'hysteria-auth': 'the Hysteria2 auth endpoint',
+      'hysteria-stats': 'the Hysteria2 stats endpoint',
       // Interface names are exact: xray speaks gRPC, sing-box historically
       // exposes the v2ray API. A plain "API" reads easier and searches worse
       // when the operator goes looking in the config on the machine.
