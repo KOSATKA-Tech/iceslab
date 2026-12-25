@@ -500,7 +500,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Суммарный трафик Iceslab: сутки / неделя / месяц (байты)",
+      "title": "Суммарный трафик Iceslab: сегодня / месяц / год (байты)",
       "description": "Точный учёт трафика из node_usage_history Iceslab (download+upload).",
       "datasource": {
         "type": "prometheus",
@@ -523,8 +523,8 @@
           }
         },
         {
-          "expr": "kosatka_traffic_bytes{window=\"week\"}",
-          "legendFormat": "неделя",
+          "expr": "kosatka_traffic_bytes{window=\"year\"}",
+          "legendFormat": "год",
           "refId": "B",
           "datasource": {
             "type": "prometheus",

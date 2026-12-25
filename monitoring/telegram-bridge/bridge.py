@@ -476,9 +476,9 @@ def _render_card(
     severity = str((stored or {}).get("severity") or labels.get("severity") or "warning").lower()
     severity_label = SEVERITY_LABEL.get(severity, SEVERITY_LABEL["warning"])
     if status == "resolved":
-        heading = "Восстановлено"
+        heading = "Проблема устранена"
         problem = (stored or {}).get("problem") or _problem(name, labels, ann)
-        impact = (stored or {}).get("impact") or _impact_for_alerts(name, alerts)
+        impact = "Сервис снова работает в штатном режиме"
         rows = (stored or {}).get("rows") or _enrich_affected(name, alerts)[0]
         note = (stored or {}).get("note") or ""
         starts = parse_ts((stored or {}).get("startsAt")) or _common_start(alerts)
@@ -723,8 +723,8 @@ def render_daily_summary(now: datetime | None = None) -> tuple[str, str]:
         exit_ok = _one('sum(kosatka_vpn_probe_exit_match)')
         exit_total = _one('count(kosatka_vpn_probe_exit_match)')
         traffic_today = _one('sum(kosatka_traffic_bytes{window="today"})')
-        traffic_week = _one('sum(kosatka_traffic_bytes{window="week"})')
         traffic_month = _one('sum(kosatka_traffic_bytes{window="month"})')
+        traffic_year = _one('sum(kosatka_traffic_bytes{window="year"})')
         firing = _one('count(ALERTS{alertstate="firing"})')
         critical = _one('count(ALERTS{alertstate="firing",severity="critical"})')
         top_rows = prom_query('topk(1, kosatka_top_user_bytes)', strict=True)
@@ -752,12 +752,12 @@ def render_daily_summary(now: datetime | None = None) -> tuple[str, str]:
         ("Узлы доступны", infra_ok),
         ("VPN-профили", profiles),
         ("Выход соответствует узлу", exits),
-        ("Трафик сегодня / 7д / 30д", f"{_fmt_decimal_bytes(traffic_today)} / {_fmt_decimal_bytes(traffic_week)} / {_fmt_decimal_bytes(traffic_month)}"),
+        ("Трафик сегодня / месяц / год", f"{_fmt_decimal_bytes(traffic_today)} / {_fmt_decimal_bytes(traffic_month)} / {_fmt_decimal_bytes(traffic_year)}"),
         ("Инциденты", incident),
         ("Топ пользователь за сутки", top_user or "—"),
     ]
     table = "".join(f'<tr><td>{esc(k)}</td><td align="right"><b>{esc(v)}</b></td></tr>' for k, v in rows)
-    period = "сегодня, 7 дней, 30 дней"
+    period = "сегодня, месяц, год"
     html_body = (
         "<p><b>Ежедневная сводка KOSATKA</b></p>"
         f"<p><i>{esc(fmt_time(now))} НСК</i></p>"

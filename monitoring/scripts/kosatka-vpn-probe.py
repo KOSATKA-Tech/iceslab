@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """KOSATKA end-to-end VPN probe for Prometheus (node_exporter textfile)."""
+from __future__ import annotations
 import ipaddress, json, os, re, socket, subprocess, tempfile, time, urllib.parse, urllib.request
 
 SUB_URL_FILE = os.environ.get('KOSATKA_PROBE_SUB_URL_FILE', '/etc/kosatka-probe/sub_url')
@@ -202,7 +203,12 @@ def probe_one(e, idx):
                            capture_output=True, text=True)
         if r.returncode != 0 or not r.stdout.strip().isdigit() or not 200 <= int(r.stdout.strip()) < 400:
             return {'name': name, 'label': label, 'success': 0, 'ttfb': 0.0, 'speed_mbps': 0.0, 'http': 0, 'expected_exit': '', 'exit_ip': '', 'exit_match': 0}
+        # For relayed profiles `sni` is the exit node's own domain; for a
+        # direct REALITY node `sni` may be a camouflage name (cloudflare) and
+        # the actual exit host is `host`. Prefer a *.kosatka.tech name.
         expected_host = e.get('sni') or e.get('host') or ''
+        if expected_host and not expected_host.endswith('.kosatka.tech'):
+            expected_host = e.get('host') or expected_host
         expected_ips = expected_exit_ips(expected_host)
         actual_ip = fetch_exit_ip(proxy)
         em = exit_match(expected_ips, actual_ip)

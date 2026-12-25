@@ -25,7 +25,7 @@ IS_NODE=0
       echo "kosatka_process_up{process=\"xray\"} $x"
     fi
     if [ -f /etc/amnezia/amneziawg/awg3.conf ] || [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
-      pgrep -f 'amneziawg-go' >/dev/null 2>&1 && a=1 || a=0
+      if pgrep -f 'amneziawg-go' >/dev/null 2>&1 || (command -v awg >/dev/null 2>&1 && awg show awg3 >/dev/null 2>&1); then a=1; else a=0; fi
       echo "kosatka_process_up{process=\"amneziawg\"} $a"
     fi
     echo "# HELP kosatka_tcp_port_up listener present on TCP port"
@@ -65,7 +65,7 @@ IS_NODE=0
       q "select 'now', count(distinct ut.user_id) from user_traffic ut join users u on u.id=ut.user_id where u.deleted_at is null and ut.online_at > now() - interval '5 minutes' union all select 'today', count(distinct ut.user_id) from user_traffic ut join users u on u.id=ut.user_id where u.deleted_at is null and ut.online_at > date_trunc('day', now() at time zone 'utc') union all select 'week', count(distinct ut.user_id) from user_traffic ut join users u on u.id=ut.user_id where u.deleted_at is null and ut.online_at > now() - interval '7 days' union all select 'month', count(distinct ut.user_id) from user_traffic ut join users u on u.id=ut.user_id where u.deleted_at is null and ut.online_at > now() - interval '30 days'" | while IFS='|' read -r w v; do [ -n "$w" ] && echo "kosatka_users_online{window=\"$w\"} $v"; done
       echo "# HELP kosatka_traffic_bytes VPN traffic from node usage history"
       echo "# TYPE kosatka_traffic_bytes gauge"
-      q "select 'today', coalesce(sum(download_bytes+upload_bytes),0) from node_usage_history where hour >= date_trunc('day', now() at time zone 'utc') union all select 'week', coalesce(sum(download_bytes+upload_bytes),0) from node_usage_history where hour >= now() - interval '7 days' union all select 'month', coalesce(sum(download_bytes+upload_bytes),0) from node_usage_history where hour >= now() - interval '30 days'" | while IFS='|' read -r w v; do [ -n "$w" ] && echo "kosatka_traffic_bytes{window=\"$w\"} $v"; done
+      q "select 'today', coalesce(sum(download_bytes+upload_bytes),0) from node_usage_history where hour >= date_trunc('day', now() at time zone 'utc') union all select 'month', coalesce(sum(download_bytes+upload_bytes),0) from node_usage_history where hour >= date_trunc('month', now() at time zone 'utc') union all select 'year', coalesce(sum(download_bytes+upload_bytes),0) from node_usage_history where hour >= date_trunc('year', now() at time zone 'utc') union all select 'all', coalesce((select sum(lifetime_traffic_bytes) from user_traffic),0)" | while IFS='|' read -r w v; do [ -n "$w" ] && echo "kosatka_traffic_bytes{window=\"$w\"} $v"; done
       echo "# HELP kosatka_top_user_bytes Top users by traffic today"
       echo "# TYPE kosatka_top_user_bytes gauge"
       q "select regexp_replace(u.username, '[^A-Za-z0-9_.@-]', '_', 'g'), sum(nu.bytes_in+nu.bytes_out) from node_user_usage_history nu join users u on u.id=nu.user_id where nu.date=(now() at time zone 'utc')::date group by u.username order by 2 desc limit 10" | while IFS='|' read -r name v; do [ -n "$name" ] && echo "kosatka_top_user_bytes{user=\"$name\"} $v"; done
