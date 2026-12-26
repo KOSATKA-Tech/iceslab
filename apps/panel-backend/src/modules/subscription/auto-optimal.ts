@@ -33,11 +33,15 @@ export const AutoOptimalPolicySchema = z.object({
   allowedRelays: z.array(z.string().min(1).max(128)).max(128).default([]),
   excludedRelays: z.array(z.string().min(1).max(128)).max(128).default([]),
   excludedCandidates: z.array(z.string().min(1).max(256)).max(512).default([]),
-  // Default: concurrent leastPing observatory at 1s. Xray clamps
+  // Default: concurrent leastPing observatory at 2s. Xray clamps
   // burstObservatory's health-check interval to a 10s minimum (verified on
   // 26.11.9), so leastLoad cannot meet the Auto <=5s failover target.
+  // 1s double-sampled routes unnecessarily (median lifetime ~7s, 96 switches/hr,
+  // 39% of slow requests were first connections after a switch); 2s keeps
+  // home-path failover under 5s while halving probe cycles, and 3s+ measured
+  // over the 5s emergency target. See MASTER_TASKS 2026-12-26 experiments.
   strategy: z.enum(AUTO_STRATEGIES).default('leastPing'),
-  probeIntervalSec: z.number().int().min(1).max(120).default(1),
+  probeIntervalSec: z.number().int().min(1).max(120).default(2),
   probeUrl: z.string().url().default('https://www.gstatic.com/generate_204'),
   enableConcurrency: z.boolean().default(true),
   thresholds: ThresholdsSchema.default({

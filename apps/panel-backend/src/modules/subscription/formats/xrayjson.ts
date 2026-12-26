@@ -494,10 +494,11 @@ export function buildXrayJson(
   const probeUrl = opts.probeUrl ?? 'https://www.gstatic.com/generate_204';
   // Manual balancer callers keep the legacy 300s default / policy interval
   // byte-identically. Auto · Optimal (fastFailover) uses the concurrent
-  // observatory/leastPing path at 1s; its 3-strike detection measured ~4s
-  // failover on the exact production config. leastLoad (burstObservatory) is
-  // still selectable but Xray clamps its health-check interval to >=10s.
-  const fastProbeSec = Math.max(1, Math.min(opts.probeIntervalSec ?? 1, 3));
+  // observatory/leastPing path; 2s is the measured balance between route
+  // stability and <=5s emergency failover (1s flapped too often, 3s+ exceeded
+  // the target). leastLoad (burstObservatory) is still selectable but Xray
+  // clamps its health-check interval to >=10s.
+  const fastProbeSec = Math.max(1, Math.min(opts.probeIntervalSec ?? 2, 3));
   const probeInterval = opts.fastFailover
     ? `${opts.fastFailover && strategy === 'leastLoad' ? Math.max(10, fastProbeSec) : fastProbeSec}s`
     : `${opts.probeIntervalSec ?? 300}s`;
