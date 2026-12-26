@@ -4,6 +4,11 @@ from __future__ import annotations
 import ipaddress, json, os, re, socket, subprocess, tempfile, time, urllib.parse, urllib.request
 
 SUB_URL_FILE = os.environ.get('KOSATKA_PROBE_SUB_URL_FILE', '/etc/kosatka-probe/sub_url')
+# Optional local endpoint (host:port) used instead of the public subscription
+# address. The probe host can be cut off from the panel's public 443 by the
+# upstream network; a local SSH forward to a node that can reach the panel
+# keeps the subscription fetch working without changing DNS or the URL.
+SUB_CONNECT_TO = os.environ.get('KOSATKA_PROBE_SUB_CONNECT_TO', '').strip()
 XRAY = '/opt/kosatka-probe/xray'
 XRAY_FM = '/opt/kosatka-probe/xray-26.11.9'
 HYSTERIA = '/opt/kosatka-probe/hysteria'
@@ -76,11 +81,30 @@ def item_expected_host(item: dict) -> str:
     return ''
 
 
+def fetch_subscription_json(url, timeout=15):
+    """Fetch JSON from the subscription URL, optionally via a local forward."""
+    ua = 'KOSATKA-probe/1.0'
+    if SUB_CONNECT_TO:
+        p = urllib.parse.urlparse(url)
+        port = p.port or (443 if p.scheme == 'https' else 80)
+        # --connect-to changes only the TCP destination; Host, SNI and
+        # certificate hostname verification still use the URL hostname.
+        r = subprocess.run(
+            ['curl', '-fsS', '--max-time', str(timeout), '-A', ua,
+             '--connect-to', f'{p.hostname}:{port}:{SUB_CONNECT_TO}', url],
+            capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            raise RuntimeError(f'subscription fetch failed: {r.stderr.strip()[:200]}')
+        return json.loads(r.stdout)
+    req = urllib.request.Request(url, headers={'User-Agent': ua})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
 def fetch_endpoints():
     url = open(SUB_URL_FILE).read().strip()
-    req = urllib.request.Request(url, headers={'User-Agent': 'KOSATKA-probe/1.0'})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        return json.loads(r.read().decode())['endpoints']
+    return fetch_subscription_json(url, timeout=15)['endpoints']
 
 def free_port(start=19100):
     for p in range(start, start + 200):
@@ -243,9 +267,7 @@ def fetch_xray_array():
     q = urllib.parse.parse_qs(p.query, keep_blank_values=True)
     q['format'] = ['xrayjson-array']
     url = urllib.parse.urlunparse(p._replace(query=urllib.parse.urlencode(q, doseq=True)))
-    req = urllib.request.Request(url, headers={'User-Agent': 'KOSATKA-probe/1.0'})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        data = json.loads(r.read().decode())
+    data = fetch_subscription_json(url, timeout=20)
     return data if isinstance(data, list) else []
 
 
