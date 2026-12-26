@@ -25,11 +25,12 @@ scrape_configs:
         labels: {host: moscow, hostname: moscow, node_id: transit-ru-moscow, country: ru, city: Moscow, role: transit, provider: global-internet, protocol: xray}
       - targets: ['95.182.80.221:9100']
         labels: {host: riga2, hostname: riga2, node_id: exit13, country: lv, city: Riga, role: entry, provider: legacy-riga, protocol: xray,hysteria,amneziawg}
-  # Foreign nodes are scraped through the SSH tunnel to exit6 (restricted HTTP
-  # proxy 127.0.0.1:3133) because the RU VPS provider filters direct/WireGuard
-  # paths to some foreign networks. Same labels and alerts as the local job.
+  # Foreign nodes are scraped through the monitoring relay on exit3 via the
+  # mgmt WireGuard address (10.77.0.13:3129): the bot host can reach exit3
+  # over mgmt, and exit3 reaches the foreign exit node_exporters. Same labels
+  # and alerts as the local job.
   - job_name: node_remote
-    proxy_url: http://127.0.0.1:3133
+    proxy_url: http://10.77.0.13:3129
     static_configs:
       - targets: ['132.243.160.174:9100']
         labels: {host: frankfurt, hostname: frankfurt, node_id: exit-de, country: de, city: Frankfurt, role: exit, provider: edge-core, protocol: xray,hysteria,amneziawg}
@@ -37,7 +38,7 @@ scrape_configs:
         labels: {host: netherlands, hostname: netherlands, node_id: exit-nl, country: nl, city: Eygelshoven, role: exit, provider: global-connectivity, protocol: xray,hysteria,amneziawg}
       - targets: ['62.133.63.41:9100']
         labels: {host: istanbul, hostname: istanbul, node_id: exit-tr, country: tr, city: Istanbul, role: exit, provider: global-connectivity, protocol: xray,hysteria,amneziawg}
-      - targets: ['31.57.28.250:9100']
+      - targets: ['10.77.0.13:9100']
         labels: {host: riga, hostname: riga, node_id: entry-lv, country: lv, city: Riga, role: entry, provider: cloud, protocol: xray,hysteria,amneziawg}
   - job_name: blackbox_tcp
     metrics_path: /probe
@@ -81,7 +82,7 @@ scrape_configs:
       - source_labels: [__param_target]
         target_label: instance
       - target_label: __address__
-        replacement: 127.0.0.1:9116
+        replacement: 10.77.0.13:3129
   - job_name: blackbox_tcp_local
     metrics_path: /probe
     params:
@@ -122,4 +123,4 @@ scrape_configs:
         target_label: __param_target
       - target_label: instance
       - target_label: __address__
-        replacement: 127.0.0.1:9116
+        replacement: 10.77.0.13:3129
