@@ -131,6 +131,7 @@ async function buildAutoXrayConfig(
       probeUrl: policy.probeUrl,
       enableConcurrency: policy.enableConcurrency,
       fallbackToFirst: true,
+      fastFailover: true,
       ...(fallbackCandidate?.endpoint.key
         ? { fallbackEndpointKey: fallbackCandidate.endpoint.key }
         : {}),

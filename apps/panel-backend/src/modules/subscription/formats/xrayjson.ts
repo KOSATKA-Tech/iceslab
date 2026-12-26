@@ -125,6 +125,9 @@ export interface XrayJsonBuildOpts {
    *  Auto · Optimal passes the direct candidate so failover does not depend on
    *  the primary relay/entry; absent falls back to the first proxy tag. */
   fallbackEndpointKey?: string;
+  /** Auto · Optimal fast failover: probe at most every 3s with a 2s timeout.
+   *  Off by default so manual balancer output stays byte-identical. */
+  fastFailover?: boolean;
   enableConcurrency?: boolean;
   /** Optional top-level `remarks` (Xray JSON clients show it as the config
    *  name; INCY stores it). */
@@ -467,12 +470,12 @@ export function buildXrayJson(
   const balancerActive = bundle === 'balancer' && proxyTags.length >= 2;
   const strategy = opts.balancerStrategy ?? 'leastPing';
   const probeUrl = opts.probeUrl ?? 'https://www.gstatic.com/generate_204';
-  // Auto · Optimal failover target is <= 5s: burstObservatory probes at most
-  // every 3s and a dead outbound times out in 2s (3 + 2 = 5s worst case).
-  // Manual xrayjson (bundle flat) never reaches this, so its output is
-  // unchanged; balancer callers still pass their policy interval.
-  const probeIntervalSec = Math.max(1, Math.min(opts.probeIntervalSec ?? 3, 3));
-  const probeInterval = `${probeIntervalSec}s`;
+  // Auto · Optimal failover target is <= 5s: probes run at most every 3s and
+  // a dead outbound times out in 2s (3 + 2 = 5s worst case). Manual balancer
+  // callers keep the legacy 300s default / policy interval byte-identically.
+  const probeInterval = opts.fastFailover
+    ? `${Math.max(1, Math.min(opts.probeIntervalSec ?? 3, 3))}s`
+    : `${opts.probeIntervalSec ?? 300}s`;
   const observatory = balancerActive && strategy === 'leastPing'
     ? {
         subjectSelector: proxyTags,
@@ -487,10 +490,10 @@ export function buildXrayJson(
         pingConfig: {
           destination: probeUrl,
           interval: probeInterval,
-          // One quick sample per outbound per interval: sampling=3 with a
-          // multi-second timeout pushed detection past the 5s failover budget.
-          sampling: 1,
-          timeout: '2s',
+          // Auto · Optimal: one quick sample per outbound per interval;
+          // manual callers keep the previous sampling/timeout defaults.
+          sampling: opts.fastFailover ? 1 : 3,
+          timeout: opts.fastFailover ? '2s' : '5s',
         },
       }
     : undefined;

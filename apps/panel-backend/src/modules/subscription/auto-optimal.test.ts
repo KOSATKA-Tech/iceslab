@@ -146,6 +146,7 @@ describe('Auto Optimal policy', () => {
         balancerStrategy: policy.strategy,
         probeIntervalSec: policy.probeIntervalSec,
         fallbackToFirst: true,
+        fastFailover: true,
       }),
     );
     expect(cfg.outbounds.some((o: { protocol: string }) => o.protocol === 'hysteria')).toBe(true);
@@ -228,6 +229,7 @@ describe('Auto Optimal policy', () => {
         balancerStrategy: 'leastLoad',
         probeIntervalSec: 10,
         fallbackToFirst: true,
+        fastFailover: true,
         fallbackEndpointKey: direct.endpoint.key,
         customDomainLists: { direct: [], proxy: ['youtube.com'], block: [] },
       }),
