@@ -408,7 +408,7 @@ describe('GET /sub/:token - multi-format (slice 21)', () => {
     expect(balancers).toHaveLength(1);
     expect(balancers![0]!.strategy?.type).toBe('leastPing');
     const observatory = arr[0]!.observatory as { probeInterval?: string; enableConcurrency?: boolean } | undefined;
-    expect(observatory?.probeInterval).toBe('1s');
+    expect(observatory?.probeInterval).toBe('2s');
     expect(observatory?.enableConcurrency).toBe(true);
     expect(arr[0]!.burstObservatory).toBeUndefined();
     // Every manual profile follows the Auto config: two xray configs and the

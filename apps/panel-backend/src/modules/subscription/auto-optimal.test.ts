@@ -164,10 +164,10 @@ describe('Auto Optimal policy', () => {
     expect(empty.routing.rules.at(-1).outboundTag).toBe('block');
   });
 
-  it('defaults to 1s concurrent leastPing for <=5s failover and never excludes on one transient failed probe', () => {
+  it('defaults to 2s concurrent leastPing for <=5s failover and never excludes on one transient failed probe', () => {
     const defaults = parseAutoOptimalPolicy({});
     expect(defaults.strategy).toBe('leastPing');
-    expect(defaults.probeIntervalSec).toBe(1);
+    expect(defaults.probeIntervalSec).toBe(2);
     const cfg = JSON.parse(
       buildXrayJson([vlessReality, vlessXhttp].map((e) => ({ ...e, relayCandidates: undefined })), {
         bundle: 'balancer',
@@ -179,7 +179,7 @@ describe('Auto Optimal policy', () => {
         fastFailover: true,
       }),
     );
-    expect(cfg.observatory.probeInterval).toBe('1s');
+    expect(cfg.observatory.probeInterval).toBe('2s');
     expect(cfg.observatory.enableConcurrency).toBe(true);
     expect(cfg.burstObservatory).toBeUndefined();
     expect(cfg.routing.balancers[0].strategy.type).toBe('leastPing');
