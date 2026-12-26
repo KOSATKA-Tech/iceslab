@@ -130,6 +130,9 @@ scrape_configs:
   # TLS certificate probes, split by trust model:
   # - edge: DNS resolves to Cloudflare, validates the public edge certificate;
   # - origin: direct panel IP with explicit SNI/Host, validates the origin cert.
+  # NOTE: sub.kosatka.tech is currently DNS-only (public resolvers return
+  # 62.60.187.171), so it has origin checks only; kosatka.tech keeps the edge
+  # check while it is proxied through Cloudflare.
   # Origin site (exit5) is only reachable from localhost; its live probe is
   # emitted by kosatka-vpn-metrics.sh on exit5 and scraped directly by bot.
   - job_name: blackbox_https_cert
@@ -137,8 +140,6 @@ scrape_configs:
     params:
       module: [http_2xx]
     static_configs:
-      - targets: ['https://sub.kosatka.tech/']
-        labels: {probe: cert-edge-sub, cert: edge:sub.kosatka.tech, layer: edge, host: cloudflare, service: cloudflare-edge}
       - targets: ['https://kosatka.tech/']
         labels: {probe: cert-edge-site, cert: edge:kosatka.tech, layer: edge, host: cloudflare, service: cloudflare-edge}
     relabel_configs:
