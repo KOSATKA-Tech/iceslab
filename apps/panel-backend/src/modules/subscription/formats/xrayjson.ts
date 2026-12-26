@@ -7,7 +7,7 @@ import {
 } from '../subscription.formats.js';
 import { endpointTag, makeTagger } from '../endpoint-identity.js';
 import { BUILTIN_PRESET_RULES, type DeviceRouteRule } from '../../routing-presets/routing-presets.builtins.js';
-import { xrayDeviceRules } from '../subscription.device-rules.js';
+import { xrayDeviceRules, type XrayProxyTarget } from '../subscription.device-rules.js';
 import { asArray, asObject, defaultFrame, insertAfter, openFrame, type Frame } from '../subscription.frames.js';
 import { INCY_GEODATA } from '../incy-geodata.js';
 
@@ -121,6 +121,13 @@ export interface XrayJsonBuildOpts {
    *  fallback when the observatory marks every member not alive, and probe
    *  members concurrently. */
   fallbackToFirst?: boolean;
+  /** Explicit endpoint key whose outbound should be the balancer fallback.
+   *  Auto · Optimal passes the direct candidate so failover does not depend on
+   *  the primary relay/entry; absent falls back to the first proxy tag. */
+  fallbackEndpointKey?: string;
+  /** Auto · Optimal fast failover: probe at most every 3s with a 2s timeout.
+   *  Off by default so manual balancer output stays byte-identical. */
+  fastFailover?: boolean;
   enableConcurrency?: boolean;
   /** Optional top-level `remarks` (Xray JSON clients show it as the config
    *  name; INCY stores it). */
@@ -389,7 +396,7 @@ function buildHysteriaOutbound(e: SubscriptionEndpoint, tag: string): Record<str
  */
 function customDomainListRules(
   cdl: { direct: string[]; proxy: string[]; block: string[] } | undefined,
-  proxyTag: string | null,
+  proxyTarget: Record<string, unknown> | null,
 ): Record<string, unknown>[] {
   if (!cdl) return [];
   const bucket = (list: readonly string[], target: Record<string, unknown>) => {
@@ -410,7 +417,7 @@ function customDomainListRules(
   return [
     ...bucket(cdl.block, { outboundTag: 'block' }),
     ...bucket(cdl.direct, { outboundTag: 'direct' }),
-    ...(proxyTag !== null ? bucket(cdl.proxy, { outboundTag: proxyTag }) : []),
+    ...(proxyTarget !== null ? bucket(cdl.proxy, proxyTarget) : []),
   ];
 }
 
@@ -463,7 +470,12 @@ export function buildXrayJson(
   const balancerActive = bundle === 'balancer' && proxyTags.length >= 2;
   const strategy = opts.balancerStrategy ?? 'leastPing';
   const probeUrl = opts.probeUrl ?? 'https://www.gstatic.com/generate_204';
-  const probeInterval = `${opts.probeIntervalSec ?? 300}s`;
+  // Auto · Optimal failover target is <= 5s: probes run at most every 3s and
+  // a dead outbound times out in 2s (3 + 2 = 5s worst case). Manual balancer
+  // callers keep the legacy 300s default / policy interval byte-identically.
+  const probeInterval = opts.fastFailover
+    ? `${Math.max(1, Math.min(opts.probeIntervalSec ?? 3, 3))}s`
+    : `${opts.probeIntervalSec ?? 300}s`;
   const observatory = balancerActive && strategy === 'leastPing'
     ? {
         subjectSelector: proxyTags,
@@ -478,11 +490,21 @@ export function buildXrayJson(
         pingConfig: {
           destination: probeUrl,
           interval: probeInterval,
-          sampling: 3,
-          timeout: '5s',
+          // Auto · Optimal: one quick sample per outbound per interval;
+          // manual callers keep the previous sampling/timeout defaults.
+          sampling: opts.fastFailover ? 1 : 3,
+          timeout: opts.fastFailover ? '2s' : '5s',
         },
       }
     : undefined;
+  const explicitFallbackTag = opts.fallbackEndpointKey
+    ? (() => {
+        const idx = proxyEps.findIndex((e) => (e.key ?? '') === opts.fallbackEndpointKey);
+        return idx >= 0 ? xrayTags[idx] : undefined;
+      })()
+    : undefined;
+  const fallbackTag =
+    opts.fallbackToFirst || opts.fallbackEndpointKey ? (explicitFallbackTag ?? proxyTags[0]) : undefined;
   const balancers = balancerActive
     ? [{
         tag: 'balancer-auto',
@@ -499,10 +521,11 @@ export function buildXrayJson(
                 settings: { expected: 1, maxRTT: '5s', tolerance: 0.2 },
               }
             : { type: strategy },
-        // Requirement (Auto · Optimal): if every member is dead, keep the
-        // operator-verified first outbound as the fallback instead of leaving
-        // the balancer with no target. First proxy is foreign; never direct.
-        ...(opts.fallbackToFirst && proxyTags[0] ? { fallbackTag: proxyTags[0] } : {}),
+        // Requirement (Auto · Optimal): if every member is dead, keep a
+        // known-foreign outbound as fallback instead of leaving the balancer
+        // with no target. Prefer the explicit direct candidate (independent of
+        // the primary entry/relay), then the first proxy; never `direct`.
+        ...(fallbackTag ? { fallbackTag } : {}),
       }]
     : undefined;
 
@@ -510,18 +533,16 @@ export function buildXrayJson(
   // Order block -> direct -> proxy so a block listing wins over a direct/proxy
   // listing of an overlapping domain. The proxy bucket needs an actual proxy
   // outbound to target; with no xray endpoints it is dropped (no valid tag).
-  const customDomainRules = customDomainListRules(opts.customDomainLists, proxyTags[0] ?? null);
+  const proxyTarget: XrayProxyTarget = balancerActive
+    ? { balancerTag: 'balancer-auto' }
+    : proxyTags.length > 0
+      ? { outboundTag: proxyTags[0]! }
+      : null;
+  const customDomainRules = customDomainListRules(opts.customDomainLists, proxyTarget);
 
   // A `proxy` rule goes where the catch-all goes: the balancer, else the first
   // proxy; with no proxy at all it is left out (the catch-all is direct).
-  const splitRules = xrayDeviceRules(
-    deviceRules,
-    balancerActive
-      ? { balancerTag: 'balancer-auto' }
-      : proxyTags.length > 0
-        ? { outboundTag: proxyTags[0]! }
-        : null,
-  );
+  const splitRules = xrayDeviceRules(deviceRules, proxyTarget);
 
   // A-236 step 3: all of it goes into the frame, the operator's xray-json
   // template or the Default (templates.defaults.ts: log, the client SOCKS
@@ -669,7 +690,7 @@ export function buildXrayJsonArray(
       : [];
 
     // R3 custom domain lists, this config's own outbound is the only proxy target.
-    const customDomainRules = customDomainListRules(cdl, tag);
+    const customDomainRules = customDomainListRules(cdl, { outboundTag: tag });
 
     // A `proxy` rule goes to this config's own proxy.
     const splitRules = xrayDeviceRules(deviceRules, { outboundTag: tag });

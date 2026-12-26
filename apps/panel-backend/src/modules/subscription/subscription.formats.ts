@@ -176,6 +176,11 @@ interface SubscriptionEndpointBase {
    *  otherwise the direct endpoint. Auto · Optimal expands these into
    *  independent client-side candidates; manual lists stay deduplicated. */
   relayCandidates?: { id: string; name: string; host: string; port: number; priority: number; advertiseDirect: boolean }[];
+  /** Direct endpoint address saved before relay selection overwrote
+   *  `host`/`port`. Present only when at least one relay route advertises the
+   *  direct candidate; Auto · Optimal uses it instead of the primary relay. */
+  directHost?: string;
+  directPort?: number;
   /** Pre-built URI for plain-list/JSON formats. Format-specific builders
    *  (Clash, Sing-box, ...) consume the structured fields below instead. */
   uri: string;

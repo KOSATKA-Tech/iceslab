@@ -119,6 +119,8 @@ async function buildAutoXrayConfig(
   const quality = await fetchAutoQuality();
   const built = buildAutoCandidates((opts.autoPool ?? served).filter(isAutoOptimalEndpoint), policy, quality.samples);
   if (built.candidates.length === 0) return null;
+  const fallbackCandidate =
+    built.candidates.find((c) => c.relayId === null) ?? built.candidates[0];
   const text = buildXrayJson(
     built.candidates.map((c) => c.endpoint),
     {
@@ -129,6 +131,10 @@ async function buildAutoXrayConfig(
       probeUrl: policy.probeUrl,
       enableConcurrency: policy.enableConcurrency,
       fallbackToFirst: true,
+      fastFailover: true,
+      ...(fallbackCandidate?.endpoint.key
+        ? { fallbackEndpointKey: fallbackCandidate.endpoint.key }
+        : {}),
       remarks: AUTO_OPTIMAL_REMARK,
       routingPreset: opts.routingPreset,
       ownPresetRules: opts.ownPresetRules,

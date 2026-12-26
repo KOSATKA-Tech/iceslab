@@ -34,7 +34,7 @@ export const AutoOptimalPolicySchema = z.object({
   excludedRelays: z.array(z.string().min(1).max(128)).max(128).default([]),
   excludedCandidates: z.array(z.string().min(1).max(256)).max(512).default([]),
   strategy: z.enum(AUTO_STRATEGIES).default('leastLoad'),
-  probeIntervalSec: z.number().int().min(3).max(120).default(10),
+  probeIntervalSec: z.number().int().min(3).max(120).default(5),
   probeUrl: z.string().url().default('https://www.gstatic.com/generate_204'),
   enableConcurrency: z.boolean().default(true),
   thresholds: ThresholdsSchema.default({
@@ -221,7 +221,7 @@ export function buildAutoCandidates(
     }
     candidates.push({
       id,
-      endpoint: { ...e, relayCandidates: undefined },
+      endpoint: { ...e },
       protocol,
       country,
       relayId,
@@ -229,6 +229,11 @@ export function buildAutoCandidates(
       label,
       quality: q,
     });
+  };
+
+  const stripDirect = (e: SubscriptionEndpoint): SubscriptionEndpoint => {
+    const { directHost: _dh, directPort: _dp, relayCandidates: _rc, ...rest } = e;
+    return rest;
   };
 
   for (const e of endpoints) {
@@ -240,7 +245,7 @@ export function buildAutoCandidates(
       for (const c of relays) {
         const id = `${e.key ?? e.nodeId}:relay:${c.id}`;
         add(
-          { ...e, host: c.host, port: c.port, key: id, relayCandidates: undefined },
+          { ...stripDirect(e), host: c.host, port: c.port, key: id },
           protocol,
           id,
           c.id,
@@ -248,10 +253,20 @@ export function buildAutoCandidates(
         );
       }
       if (relays.some((c) => c.advertiseDirect)) {
-        add(e, protocol, e.key ?? `${e.nodeId}:direct`, null, null);
+        add(
+          {
+            ...stripDirect(e),
+            host: e.directHost ?? e.host,
+            port: e.directPort ?? e.port,
+          },
+          protocol,
+          e.key ?? `${e.nodeId}:direct`,
+          null,
+          null,
+        );
       }
     } else {
-      add(e, protocol, e.key ?? `${e.nodeId}:direct`, null, null);
+      add(stripDirect(e), protocol, e.key ?? `${e.nodeId}:direct`, null, null);
     }
   }
 
