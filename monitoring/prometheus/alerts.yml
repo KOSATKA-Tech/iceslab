@@ -60,7 +60,19 @@ groups:
           impact: "администраторы не могут управлять подписками и маршрутами"
           current: "HTTP health не отвечает"
           threshold: "HTTP 2xx"
-          description: "Проверка https://panel.kosatka.tech/health не проходит дольше 2 минут."
+          description: "Публичная проверка https://panel.kosatka.tech/health с bot host (напрямую, без внутреннего туннеля) не проходит дольше 2 минут."
+      - alert: SubscriptionFrontDown
+        expr: probe_success{job="blackbox_http", probe="subscription-front"} == 0
+        for: 2m
+        keep_firing_for: 5m
+        labels: {severity: critical, scope: host}
+        annotations:
+          summary: "Публичная выдача подписок недоступна"
+          problem: "недоступна публичная выдача подписки"
+          impact: "клиенты не могут получить или обновить подписку без VPN; уже настроенные подключения могут работать"
+          current: "HTTP проверка https://sub.kosatka.tech/ не проходит"
+          threshold: "HTTP 2xx"
+          description: "Публичная проверка https://sub.kosatka.tech/ с bot host (без внутреннего туннеля) не проходит дольше 2 минут. Доступность VPN-профилей и внутренних туннелей проверяется отдельно."
       - alert: BotContainerDown
         expr: kosatka_bot_container_up == 0
         for: 2m
@@ -108,7 +120,7 @@ groups:
           impact: "профили не проверяются, возможен незамеченный отказ VPN"
           current: "0"
           threshold: "run_success = 1"
-          impact_note: "проверьте панель, сеть и /etc/kosatka-probe/sub_url на bot host"
+          impact_note: "проверьте панель, сеть, /etc/kosatka-probe/sub_url и loopback-туннель 9443 на exit12"
           description: "Серверная VPN-проба завершилась без получения подписки дольше 10 минут."
       - alert: VpnExitMismatch
         expr: kosatka_vpn_probe_exit_match == 0
@@ -404,7 +416,7 @@ groups:
           impact: "проверки продления могли не выполняться"
           description: "Файл /var/log/letsencrypt/letsencrypt.log на {{ $labels.host }} не обновлялся более 48 часов при активном certbot.timer."
       - alert: KosatkaCertInventoryStale
-        expr: time() - kosatka_cert_inventory_timestamp_seconds > 900
+        expr: (time() - kosatka_cert_inventory_timestamp_seconds > 900) or (up{job=~"node|node_remote"} == 1 unless on(instance) kosatka_cert_inventory_timestamp_seconds)
         for: 10m
         keep_firing_for: 10m
         labels: {severity: warning, scope: certificate}
