@@ -32,6 +32,7 @@ import {
 import { getSubscriptionSettings } from '../settings/settings.service.js';
 import { entriesSwitchedOff } from '../users/user-reach.js';
 import { getCachedBindings, bindingsCacheKey } from './subscription.bindings-cache.js';
+import { collectObfuscatedRelayPins, relayCompatibleWithHost } from './relay-candidates.js';
 import { buildNaiveUri } from '../../core-adapters/naive/index.js';
 import { deriveTuicPassword, deriveAnytlsPassword, deriveShadowtlsPassword, deriveSsPassword } from '../../lib/auth/credentials.js';
 import {
@@ -1050,6 +1051,7 @@ export async function generateSubscription(
     //
     // Zero hosts is now a state an operator can deliberately reach, so it
     // means what it says.
+    const obfuscatedRelayPins = collectObfuscatedRelayPins(b.hosts, resolveOverrideIp);
     for (const hostRow of b.hosts) {
       // IP-first: subscriptions dial the static public ingress IP (node for a
       // direct binding, entry node for a relay) when the inventory has it.
@@ -1068,13 +1070,22 @@ export async function generateSubscription(
       // the legacy manual address override is still present.
       const relayTransport = (b.transport ?? (b.profile.protocol === 'hysteria' || b.profile.protocol === 'amneziawg' ? 'udp' : 'tcp')).toLowerCase();
       const manualHost = hostRow?.addressOverride;
+      const hostTemplateMethod = hostRow?.obfuscationTemplate?.enabled
+        ? (hostRow.obfuscationTemplate.method ?? null)
+        : null;
       const bindingRelays = manualHost
         ? []
         : relayRows.filter(
             (r) =>
               r.targetNodeId === b.node.id &&
               r.transport === relayTransport &&
-              r.targetPort === b.port,
+              r.targetPort === b.port &&
+              relayCompatibleWithHost(
+                obfuscatedRelayPins,
+                [relayEntryHost(r), hostFromAddress(r.entryNode.address)],
+                r.listenPort,
+                hostTemplateMethod,
+              ),
           );
       const primaryRelay = bindingRelays[0];
       const originalRelayHost = primaryRelay ? hostFromAddress(primaryRelay.entryNode.address) : undefined;
