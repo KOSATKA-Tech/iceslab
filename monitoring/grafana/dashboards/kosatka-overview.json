@@ -1213,7 +1213,7 @@
       "id": 107,
       "type": "stat",
       "title": "Срок действия сертификатов на узлах (дни)",
-      "description": "Источник: kosatka_cert_expiry_timestamp_seconds из kosatka-vpn-metrics.sh: LE (certbot), hysteria ACME, Caddy. Порог: 21 день предупреждение, 7 дней критично.",
+      "description": "Источник: kosatka_cert_expiry_timestamp_seconds из kosatka-vpn-metrics.sh: LE (certbot), hysteria ACME, Caddy. Порог: 21 день предупреждение, 7 дней критично. Плюс внутренние mTLS-сертификаты нод из БД панели (порог 14/7 дней).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1229,6 +1229,17 @@
           "expr": "(kosatka_cert_expiry_timestamp_seconds - time()) / 86400",
           "legendFormat": "{{host}} · {{cert}}",
           "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "expr": "(kosatka_node_cert_expiry_timestamp_seconds - time()) / 86400",
+          "legendFormat": "panel · mTLS {{node}}",
+          "refId": "B",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

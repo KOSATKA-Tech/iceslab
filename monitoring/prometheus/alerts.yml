@@ -392,7 +392,7 @@ groups:
           impact: "сертификат не обновится автоматически"
           description: "Для {{ $labels.cert }} на {{ $labels.host }} механизм {{ $labels.mechanism }} не активен."
       - alert: KosatkaCertbotTimerStale
-        expr: time() - kosatka_cert_autorenew_last_run_timestamp_seconds{mechanism="certbot"} > 48 * 3600
+        expr: (time() - kosatka_cert_autorenew_last_run_timestamp_seconds{mechanism="certbot"} > 48 * 3600) and on(host) (count by(host) (kosatka_cert_autorenew_enabled{mechanism="certbot"} == 1) > 0)
         for: 15m
         keep_firing_for: 10m
         labels: {severity: warning, scope: certificate}
@@ -415,3 +415,28 @@ groups:
           threshold: "15 минут"
           impact: "мониторинг сертификатов ослеп"
           description: "kosatka-vpn-metrics.sh на {{ $labels.host }} не обновлял метрики сертификатов более 15 минут."
+
+      - alert: KosatkaNodeMtlsCertExpiringSoon
+        expr: (kosatka_node_cert_expiry_timestamp_seconds - time()) < 14 * 86400 and (kosatka_node_cert_expiry_timestamp_seconds - time()) >= 7 * 86400
+        for: 30m
+        keep_firing_for: 20m
+        labels: {severity: warning, scope: certificate}
+        annotations:
+          summary: "Внутренний mTLS-сертификат ноды {{ $labels.node }} истекает через {{ $value | humanizeDuration }}"
+          problem: "сертификат агента ноды истекает менее чем через 14 дней"
+          current: "{{ $value | humanizeDuration }} до истечения"
+          threshold: "14 дней"
+          impact: "панель потеряет управление агентом ноды после истечения mTLS"
+          description: "Панель-выпущенный mTLS-сертификат ноды {{ $labels.node }} истекает менее чем через 14 дней. Проверьте cron ротации сертификатов нод."
+      - alert: KosatkaNodeMtlsCertCritical
+        expr: (kosatka_node_cert_expiry_timestamp_seconds - time()) < 7 * 86400
+        for: 10m
+        keep_firing_for: 10m
+        labels: {severity: critical, scope: certificate}
+        annotations:
+          summary: "Внутренний mTLS-сертификат ноды {{ $labels.node }} истекает/истёк"
+          problem: "сертификат агента ноды истекает менее чем через 7 дней или истёк"
+          current: "{{ $value | humanizeDuration }} до истечения"
+          threshold: "7 дней"
+          impact: "управление нодой из панели перестанет работать"
+          description: "Панель-выпущенный mTLS-сертификат ноды {{ $labels.node }} истекает менее чем через 7 дней или уже истёк. Требуется ручное вмешательство."

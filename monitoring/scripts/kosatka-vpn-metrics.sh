@@ -90,6 +90,9 @@ IS_NODE=0
       echo "# TYPE kosatka_subscription_requests gauge"
       sreq=$(q "select count(*) from subscription_request_history where requested_at > now() - interval '24 hours'")
       echo "kosatka_subscription_requests{window=\"24h\"} ${sreq:-0}"
+      echo "# HELP kosatka_node_cert_expiry_timestamp_seconds Panel-issued mTLS server certificate notAfter per node"
+      echo "# TYPE kosatka_node_cert_expiry_timestamp_seconds gauge"
+      q "select regexp_replace(lower(name), '[^a-z0-9_-]', '_', 'g') || '|' || extract(epoch from cert_not_after)::bigint from nodes where deleted_at is null and cert_not_after is not null" | while IFS='|' read -r name v; do [ -n "$name" ] && [ -n "$v" ] && echo "kosatka_node_cert_expiry_timestamp_seconds{node=\"$name\"} $v"; done
     )
   fi
   # Bot host Docker application container state.
