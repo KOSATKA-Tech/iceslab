@@ -264,3 +264,25 @@ groups:
           threshold: "3 профиля"
           impact: "клиенты в данной внешней сети не могут подключиться через несколько профилей"
           description: "Опциональный внешний probe-агент {{ $labels.agent }} ({{ $labels.source }}) фиксирует отказ минимум трёх профилей дольше 10 минут."
+      - alert: KosatkaCertExpiringSoon
+        expr: (kosatka_cert_expiry_timestamp_seconds - time()) < 21 * 86400 and (kosatka_cert_expiry_timestamp_seconds - time()) >= 7 * 86400
+        for: 10m
+        labels: {severity: warning, scope: certificate}
+        annotations:
+          summary: "Сертификат {{ $labels.cert }} на {{ $labels.host }} истекает через {{ $value | humanizeDuration }}"
+          problem: "сертификат истекает менее чем через 21 день"
+          current: "{{ $value | humanizeDuration }} до истечения"
+          threshold: "21 день"
+          impact: "после истечения сломается TLS/ACME-сервис, использующий этот сертификат"
+          description: "Срок действия сертификата {{ $labels.cert }} на узле {{ $labels.host }} истекает менее чем через 21 день. Проверьте автопродление (certbot.timer / ACME ядра)."
+      - alert: KosatkaCertExpiringCritical
+        expr: (kosatka_cert_expiry_timestamp_seconds - time()) < 7 * 86400
+        for: 5m
+        labels: {severity: critical, scope: certificate}
+        annotations:
+          summary: "Сертификат {{ $labels.cert }} на {{ $labels.host }} истекает/истёк ({{ $value | humanizeDuration }})"
+          problem: "сертификат истекает менее чем через 7 дней или уже истёк"
+          current: "{{ $value | humanizeDuration }} до истечения"
+          threshold: "7 дней"
+          impact: "TLS/ACME-сервис узла может перестать работать для клиентов"
+          description: "Срок действия сертификата {{ $labels.cert }} на узле {{ $labels.host }} истекает менее чем через 7 дней или уже истёк. Требуется ручное вмешательство."

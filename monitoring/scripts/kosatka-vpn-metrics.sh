@@ -122,6 +122,38 @@ IS_NODE=0
     echo "# TYPE kosatka_bot_payments gauge"
     bq "select status, count(*) from payments where created_at > now() - interval '24 hours' group by status" | while IFS='|' read -r st v; do [ -n "$st" ] && echo "kosatka_bot_payments{status=\"$st\"} $v"; done
   fi
+  # Certificate expiry (Unix seconds) for active TLS/ACME certs.
+  emit_cert() {
+    _name="$1"; _file="$2"
+    [ -r "$_file" ] || return 0
+    _end=$(openssl x509 -in "$_file" -enddate -noout 2>/dev/null | sed 's/^notAfter=//')
+    [ -n "$_end" ] || return 0
+    _epoch=$(date -d "$_end" +%s 2>/dev/null) || return 0
+    echo "kosatka_cert_expiry_timestamp_seconds{cert=\"$_name\"} $_epoch"
+  }
+  echo "# HELP kosatka_cert_expiry_timestamp_seconds Certificate notAfter as Unix time"
+  echo "# TYPE kosatka_cert_expiry_timestamp_seconds gauge"
+  for _d in /etc/letsencrypt/live/*; do
+    [ -d "$_d" ] || continue
+    emit_cert "le:$(basename "$_d")" "$_d/fullchain.pem"
+  done
+  if [ -r /etc/hysteria/config.yaml ]; then
+    _hcert=$(awk -F': *' '/^[[:space:]]*cert:/{print $2; exit}' /etc/hysteria/config.yaml | tr -d '"')
+    case "$_hcert" in
+      /etc/letsencrypt/live/*) ;;  # already covered by the le: series
+      "") ;;
+      *) emit_cert "hysteria:$(basename "$(dirname "$_hcert")")" "$_hcert" ;;
+    esac
+    if grep -qE '^[[:space:]]*acme:' /etc/hysteria/config.yaml 2>/dev/null; then
+      for _f in /acme/certificates/*/*/*.crt; do
+        [ -f "$_f" ] && emit_cert "hysteria-acme:$(basename "$_f" .crt)" "$_f"
+      done
+    fi
+  fi
+  emit_cert "singbox:self-signed" /etc/sing-box/cert.pem
+  for _f in /var/lib/caddy/.local/share/caddy/certificates/*/*/*.crt; do
+    [ -f "$_f" ] && emit_cert "caddy:$(basename "$_f" .crt)" "$_f"
+  done
 } > "$OUT"
 chmod 644 "$OUT"
 mv -f "$OUT" "$DIR/vpn.prom"
