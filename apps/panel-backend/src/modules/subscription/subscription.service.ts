@@ -1002,6 +1002,18 @@ export async function generateSubscription(
     include: { entryNode: { select: { address: true, publicIp: true } } },
     orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
   });
+  // IP-first inventory: resolve operator hostname overrides that name an
+  // active node's domain to that node's static public IP. CDN/front domains
+  // not present in the node inventory stay as explicit overrides.
+  const nodeIpRows = await prisma.node.findMany({
+    where: { deletedAt: null, domain: { not: null }, publicIp: { not: null } },
+    select: { domain: true, publicIp: true },
+  });
+  const publicIpByDomain = new Map<string, string>();
+  for (const n of nodeIpRows) {
+    if (n.domain && n.publicIp) publicIpByDomain.set(n.domain.toLowerCase(), n.publicIp);
+  }
+  const resolveOverrideIp = (h: string): string => publicIpByDomain.get(h.toLowerCase()) ?? h;
 
   const endpoints: SubscriptionEndpoint[] = [];
   for (const b of bindings) {
@@ -1044,7 +1056,8 @@ export async function generateSubscription(
       // publicHost / host.addressOverride stay explicit operator overrides
       // (CDN fronts and the like). SNI and HTTP Host are never replaced here.
       const originalNodeHost = hostFromAddress(b.node.address);
-      const directHost = b.publicHost ?? b.node.publicIp ?? originalNodeHost;
+      const publicHost = b.publicHost ? resolveOverrideIp(b.publicHost) : undefined;
+      const directHost = publicHost ?? b.node.publicIp ?? originalNodeHost;
       const basePort = b.publicPort ?? b.port;
       const relayEntryHost = (r: (typeof relayRows)[number]): string =>
         r.entryNode.publicIp ?? hostFromAddress(r.entryNode.address);
@@ -1065,7 +1078,8 @@ export async function generateSubscription(
           );
       const primaryRelay = bindingRelays[0];
       const originalRelayHost = primaryRelay ? hostFromAddress(primaryRelay.entryNode.address) : undefined;
-      const host = manualHost ?? (primaryRelay ? relayEntryHost(primaryRelay) : directHost);
+      const resolvedManualHost = manualHost ? resolveOverrideIp(manualHost) : undefined;
+      const host = resolvedManualHost ?? (primaryRelay ? relayEntryHost(primaryRelay) : directHost);
       const port = hostRow?.portOverride ?? (primaryRelay ? primaryRelay.listenPort : basePort);
       const sniOverride = hostRow?.sniOverride ?? (primaryRelay ? (b.node.domain ?? undefined) : undefined);
       const relayCandidates = bindingRelays.map((r) => ({
