@@ -318,4 +318,39 @@ describe('subscription contents follow hosts', () => {
     expect(names).toHaveLength(1);
     expect(names[0]).toContain('CDN');
   });
+
+  it('IP-first: dials node.publicIp while keeping Reality SNI and domain Host', async () => {
+    const { node, user } = await seed();
+    const upd = await app.inject({
+      method: 'PUT',
+      url: `/api/nodes/${node.id}`,
+      headers: auth(),
+      payload: { publicIp: '203.0.113.10' },
+    });
+    expect(upd.statusCode, upd.body).toBe(200);
+    expect(JSON.parse(upd.body).publicIp).toBe('203.0.113.10');
+
+    const plain = await app.inject({ method: 'GET', url: `/sub/${user.subscriptionToken}?format=plain` });
+    expect(plain.statusCode).toBe(200);
+    const line = Buffer.from(plain.body, 'base64').toString('utf8').split('\n').find(Boolean)!;
+    const uri = new URL(line);
+    expect(uri.hostname).toBe('203.0.113.10');
+    expect(uri.searchParams.get('sni')).toBe('www.microsoft.com');
+
+    const xj = await app.inject({ method: 'GET', url: `/sub/${user.subscriptionToken}?format=xrayjson` });
+    expect(xj.statusCode).toBe(200);
+    const out = JSON.parse(xj.body).outbounds.find((o: { protocol: string }) => o.protocol === 'vless');
+    expect(out.settings.vnext[0].address).toBe('203.0.113.10');
+    expect(out.streamSettings.realitySettings.serverName).toBe('www.microsoft.com');
+
+    // Clearing publicIp restores the legacy hostname fallback.
+    const cleared = await app.inject({
+      method: 'PUT',
+      url: `/api/nodes/${node.id}`,
+      headers: auth(),
+      payload: { publicIp: null },
+    });
+    expect(cleared.statusCode, cleared.body).toBe(200);
+    expect(JSON.parse(cleared.body).publicIp).toBeNull();
+  });
 });

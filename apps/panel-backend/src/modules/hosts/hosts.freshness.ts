@@ -61,7 +61,7 @@ export const PROFILE_LINK_FIELDS = ['config', 'engine', 'awgProtocol', 'enabled'
  *  and the self-steal SNI. The hysteria pin and the AmneziaWG 3.1 geometry
  *  are written at push time and stamp there (hysteria-tls.ts,
  *  awg3-geometry.ts). `name` and `countryCode` are only in the label. */
-export const NODE_LINK_FIELDS = ['address', 'domain'] as const;
+export const NODE_LINK_FIELDS = ['address', 'publicIp', 'domain'] as const;
 
 export interface HostFreshnessDto {
   configChangedAt: string;

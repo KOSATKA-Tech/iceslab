@@ -394,6 +394,22 @@ function buildHysteriaOutbound(e: SubscriptionEndpoint, tag: string): Record<str
  * "geoip:direct") and never applies the bypass. Emit one rule per matcher
  * kind with the same target, keeping block -> direct -> proxy order.
  */
+/**
+ * Operator custom lists predate the current full MetaCubeX / Loyalsoldier
+ * geodata packs. Keep the legacy alias in the stored settings, but emit names
+ * that exist in current full packs (their intersection):
+ *   - torrent list -> public trackers + tracker networks;
+ *   - twitch-ads -> twitch (the ads subcategory is absent from full packs);
+ *   - direct IP list (`geoip:direct` in INCY's compact pack) -> geoip:ru.
+ * INCY's post-processor translates these back to its compact-pack names.
+ */
+function canonicalXrayGeoItems(item: string): string[] {
+  if (item === 'geosite:torrent') return ['geosite:category-public-tracker', 'geosite:trackernetwork'];
+  if (item === 'geosite:twitch-ads') return ['geosite:twitch'];
+  if (item === 'geoip:direct') return ['geoip:ru'];
+  return [item];
+}
+
 function customDomainListRules(
   cdl: { direct: string[]; proxy: string[]; block: string[] } | undefined,
   proxyTarget: Record<string, unknown> | null,
@@ -403,10 +419,16 @@ function customDomainListRules(
     const domains: string[] = [];
     const ips: string[] = [];
     const protocols: string[] = [];
-    for (const item of list) {
-      if (item === 'bittorrent') protocols.push('bittorrent');
-      else if (item.startsWith('geoip:')) ips.push(item);
-      else domains.push(item);
+    const seen = new Set<string>();
+    const push = (arr: string[], v: string) => {
+      if (!seen.has(v)) { seen.add(v); arr.push(v); }
+    };
+    for (const raw of list) {
+      for (const item of canonicalXrayGeoItems(raw)) {
+        if (item === 'bittorrent') push(protocols, 'bittorrent');
+        else if (item.startsWith('geoip:')) push(ips, item);
+        else push(domains, item);
+      }
     }
     return [
       ...(domains.length ? [{ type: 'field', domain: domains, ...target }] : []),
@@ -803,11 +825,38 @@ export function isIncyMissingGeo(value: unknown): boolean {
   return false;
 }
 
+// Canonical full-pack names -> INCY compact-pack names (and legacy aliases
+// some existing configs still carry directly). Empty = drop the code.
+const INCY_GEO_ALIASES: Record<string, readonly string[]> = {
+  'geosite:category-public-tracker': ['geosite:torrent'],
+  'geosite:trackernetwork': ['geosite:torrent'],
+  'geoip:ru': ['geoip:direct'],
+};
+
+function incyGeoValues(value: string): string[] {
+  const alias = INCY_GEO_ALIASES[value.toLowerCase()];
+  const out = (alias ?? [value]).filter((v) => !isIncyMissingGeo(v));
+  return out;
+}
+
 function cleanGeoInValue(value: unknown): unknown {
   if (Array.isArray(value)) {
-    return value
-      .filter((item) => !isIncyMissingGeo(item))
-      .map((item) => cleanGeoInValue(item));
+    const out: unknown[] = [];
+    const seen = new Set<string>();
+    for (const item of value) {
+      if (typeof item === 'string') {
+        for (const mapped of incyGeoValues(item)) {
+          if (!seen.has(mapped)) { seen.add(mapped); out.push(mapped); }
+        }
+      } else {
+        out.push(cleanGeoInValue(item));
+      }
+    }
+    return out;
+  }
+  if (typeof value === 'string') {
+    const vals = incyGeoValues(value);
+    return vals.length === 1 ? vals[0] : value;
   }
   if (value && typeof value === 'object') {
     const obj = value as Record<string, unknown>;

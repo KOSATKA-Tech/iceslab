@@ -522,7 +522,32 @@ describe('buildXrayJson', () => {
       expect(rules[rules.length - 1].network).toBe('tcp,udp');
     });
 
-    it('turns the bittorrent block token into an Xray protocol rule', () => {
+    it('maps legacy geodata aliases to full-pack compatible categories', () => {
+    const cfg = parse(
+      buildXrayJson([xrayEp], {
+        customDomainLists: {
+          block: ['geosite:torrent', 'geosite:win-spy', 'geosite:category-ads'],
+          direct: ['geoip:direct'],
+          proxy: ['geosite:twitch-ads', 'geosite:youtube'],
+        },
+      }),
+    );
+    const rules = cfg.routing.rules;
+    expect(rules[0].domain).toEqual([
+      'geosite:category-public-tracker',
+      'geosite:trackernetwork',
+      'geosite:win-spy',
+      'geosite:category-ads',
+    ]);
+    expect(rules.find((r: { ip?: string[] }) => r.ip)).toEqual({
+      type: 'field', ip: ['geoip:ru'], outboundTag: 'direct',
+    });
+    expect(rules.find((r: { domain?: string[] }) => r.domain?.includes('geosite:youtube')).domain).toEqual([
+      'geosite:twitch', 'geosite:youtube',
+    ]);
+  });
+
+  it('turns the bittorrent block token into an Xray protocol rule', () => {
     const cfg = parse(
       buildXrayJson([xrayEp], {
         customDomainLists: { block: ['bittorrent', 'ads.example'], direct: [], proxy: [] },
@@ -550,7 +575,7 @@ describe('buildXrayJson', () => {
       outboundTag: 'block',
     });
     expect(rules[1]).toEqual({ type: 'field', domain: ['domain:ru'], outboundTag: 'direct' });
-    expect(rules[2]).toEqual({ type: 'field', ip: ['geoip:private', 'geoip:direct'], outboundTag: 'direct' });
+    expect(rules[2]).toEqual({ type: 'field', ip: ['geoip:private', 'geoip:ru'], outboundTag: 'direct' });
     expect(rules[3]).toEqual({ type: 'field', domain: ['geosite:youtube'], outboundTag: endpointTag(xrayEp) });
   });
 
@@ -1007,7 +1032,8 @@ describe('INCY geosite compatibility', () => {
     expect(rules).toHaveLength(4);
     expect(rules[0]!.domain).toEqual(['geosite:category-ads', 'geosite:torrent']);
     expect(rules[1]!.domain).toEqual(['geosite:category-ru']);
-    expect(rules[2]!.ip).toEqual(['geoip:private']);
+    // geoip:ru is translated to INCY's compact geoip:direct, not dropped.
+    expect(rules[2]!.ip).toEqual(['geoip:private', 'geoip:direct']);
     expect(rules[3]!.protocol).toEqual(['bittorrent']);
   });
 
@@ -1025,6 +1051,7 @@ describe('INCY geosite compatibility', () => {
     makeXrayJsonIncyCompatible(cfg);
     const rules = (cfg.routing as { rules: Array<Record<string, unknown>> }).rules;
     expect(rules).toEqual([
+      { type: 'field', ip: ['geoip:direct'], outboundTag: 'direct' },
       { type: 'field', ip: ['geoip:private', 'geoip:direct'], outboundTag: 'direct' },
       { type: 'field', domain: ['geosite:category-ru'], outboundTag: 'direct' },
       { type: 'field', ip: ['geoip:whitelist'], outboundTag: 'direct' },

@@ -143,6 +143,7 @@ export async function createNode(
     node = await repo.create({
       name: input.name,
       address: input.address,
+      publicIp: input.publicIp ?? null,
       protocol: engines.protocol,
       intendedEngines: engines.intendedEngines,
       countryCode: input.countryCode ?? null,
@@ -512,6 +513,7 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
   const data: Parameters<typeof repo.updateById>[1] = {};
   if (input.name !== undefined) data.name = input.name;
   if (input.address !== undefined) data.address = input.address;
+  if (input.publicIp !== undefined) data.publicIp = input.publicIp;
   // The set, its label and the sing-box flag are not edited here (E42): they
   // follow what the node's env declares, written by the poller on every report
   // (intendedFromReport). `protocol` in a body is no edit either (25.09).

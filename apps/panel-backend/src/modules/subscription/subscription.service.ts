@@ -10,6 +10,7 @@ import {
   resolveSquadPreset,
   type ResolvedPreset,
 } from '../routing-presets/routing-presets.resolve.js';
+import { isIP } from 'node:net';
 import { prisma } from '../../prisma.js';
 import {
   lookupClientCountry,
@@ -750,6 +751,7 @@ export async function generateSubscription(
                   id: true,
                   name: true,
                   address: true,
+                  publicIp: true,
                   // B3/G - node FQDN, used as the REALITY serverName/SNI for
                   // self-steal xray endpoints (per-node, must resolve to node IP).
                   domain: true,
@@ -997,9 +999,21 @@ export async function generateSubscription(
   // relays become independent client-side candidates (see routes).
   const relayRows = await prisma.relayRoute.findMany({
     where: { enabled: true, entryNode: { deletedAt: null }, targetNode: { deletedAt: null } },
-    include: { entryNode: { select: { address: true } } },
+    include: { entryNode: { select: { address: true, publicIp: true } } },
     orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
   });
+  // IP-first inventory: resolve operator hostname overrides that name an
+  // active node's domain to that node's static public IP. CDN/front domains
+  // not present in the node inventory stay as explicit overrides.
+  const nodeIpRows = await prisma.node.findMany({
+    where: { deletedAt: null, domain: { not: null }, publicIp: { not: null } },
+    select: { domain: true, publicIp: true },
+  });
+  const publicIpByDomain = new Map<string, string>();
+  for (const n of nodeIpRows) {
+    if (n.domain && n.publicIp) publicIpByDomain.set(n.domain.toLowerCase(), n.publicIp);
+  }
+  const resolveOverrideIp = (h: string): string => publicIpByDomain.get(h.toLowerCase()) ?? h;
 
   const endpoints: SubscriptionEndpoint[] = [];
   for (const b of bindings) {
@@ -1037,8 +1051,16 @@ export async function generateSubscription(
     // Zero hosts is now a state an operator can deliberately reach, so it
     // means what it says.
     for (const hostRow of b.hosts) {
-      const baseHost = b.publicHost ?? hostFromAddress(b.node.address);
+      // IP-first: subscriptions dial the static public ingress IP (node for a
+      // direct binding, entry node for a relay) when the inventory has it.
+      // publicHost / host.addressOverride stay explicit operator overrides
+      // (CDN fronts and the like). SNI and HTTP Host are never replaced here.
+      const originalNodeHost = hostFromAddress(b.node.address);
+      const publicHost = b.publicHost ? resolveOverrideIp(b.publicHost) : undefined;
+      const directHost = publicHost ?? b.node.publicIp ?? originalNodeHost;
       const basePort = b.publicPort ?? b.port;
+      const relayEntryHost = (r: (typeof relayRows)[number]): string =>
+        r.entryNode.publicIp ?? hostFromAddress(r.entryNode.address);
 
       // Per-host overrides win over binding/profile values. NULL fields on
       // the host row preserve the underlying value. A declarative relay route
@@ -1055,13 +1077,15 @@ export async function generateSubscription(
               r.targetPort === b.port,
           );
       const primaryRelay = bindingRelays[0];
-      const host = manualHost ?? (primaryRelay ? hostFromAddress(primaryRelay.entryNode.address) : baseHost);
+      const originalRelayHost = primaryRelay ? hostFromAddress(primaryRelay.entryNode.address) : undefined;
+      const resolvedManualHost = manualHost ? resolveOverrideIp(manualHost) : undefined;
+      const host = resolvedManualHost ?? (primaryRelay ? relayEntryHost(primaryRelay) : directHost);
       const port = hostRow?.portOverride ?? (primaryRelay ? primaryRelay.listenPort : basePort);
       const sniOverride = hostRow?.sniOverride ?? (primaryRelay ? (b.node.domain ?? undefined) : undefined);
       const relayCandidates = bindingRelays.map((r) => ({
         id: r.id,
         name: r.name,
-        host: hostFromAddress(r.entryNode.address),
+        host: relayEntryHost(r),
         port: r.listenPort,
         priority: r.priority,
         advertiseDirect: r.advertiseDirect,
@@ -1125,7 +1149,7 @@ export async function generateSubscription(
       // Relay routes may advertise a direct candidate; keep the real direct
       // host/port before `host`/`port` above (primary relay) shadow them.
       ...(relayCandidates.some((r) => r.advertiseDirect)
-        ? { directHost: baseHost, directPort: basePort }
+        ? { directHost, directPort: basePort }
         : {}),
       ...(hostOverrides?.obfuscationTemplate?.enabled
         ? {
@@ -1169,6 +1193,16 @@ export async function generateSubscription(
       // has no FQDN (then ACME, no pin) and only on the native core (sing-box
       // brings its own certificate).
       const tlsPin = hysteriaPinFor(ib.engine, b.node.address, b.node.hysteriaTls);
+      // IP-first: TLS SNI is a certificate name, not the dial address. When
+      // the dial host is an IP and no SNI override was configured, keep the
+      // node's domain (or the original hostname) so certificate validation
+      // still matches. Explicit CDN/SNI overrides always win.
+      const hostIsIp = isIP(host) !== 0;
+      const hysteriaSni =
+        sniOverride ??
+        (manualHost
+          ? (hostIsIp ? (b.node.domain ?? undefined) : undefined)
+          : (b.node.domain ?? (hostIsIp ? (originalRelayHost ?? originalNodeHost) : undefined)));
       // A-154: the client's claim is the profile's bandwidth turned over, or none.
       const claim = clientBandwidthClaim(hyCfg);
       endpoints.push({
@@ -1178,7 +1212,7 @@ export async function generateSubscription(
         port,
         ...hostMeta,
         password: user.hysteriaPassword,
-        ...(sniOverride ? { sni: sniOverride } : {}),
+        ...(hysteriaSni ? { sni: hysteriaSni } : {}),
         obfsPassword,
         ...claim,
         portHoppingStart: hyCfg?.portHoppingStart,
@@ -1189,7 +1223,8 @@ export async function generateSubscription(
           host,
           port,
           name: nodeName,
-          ...(sniOverride ? { sni: sniOverride } : {}),
+          ...(hysteriaSni ? { sni: hysteriaSni } : {}),
+          ...(tlsPin ? { sni: tlsPin.serverName } : {}),
           obfsPassword,
           ...claim,
           portHoppingStart: hyCfg?.portHoppingStart,

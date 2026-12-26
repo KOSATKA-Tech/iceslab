@@ -10,6 +10,9 @@ model Node {
   // the DB layer as a defense-in-depth.
   name                  String    @db.VarChar(64)
   address               String    @db.VarChar(255)
+  // Static public ingress IP that client subscriptions dial (IP-first).
+  // NULL = legacy hostname from address/domain; SNI/Host stay domain-based.
+  publicIp              String?   @map("public_ip") @db.VarChar(45)
   protocol              String    @default("xray") @db.VarChar(32)
   // E30a: the self-signed pair native hysteria serves when the node is
   // addressed by IP and no public CA issues for it, minted by the panel

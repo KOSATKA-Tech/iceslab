@@ -108,6 +108,14 @@ export function NodeParamsForm({
                   />
                 </Box>
 
+                <TextInput
+                  {...FIELD}
+                  label={t('nodes.form.publicIp')}
+                  description={t('nodes.form.publicIpDesc')}
+                  placeholder="203.0.113.10"
+                  {...form.getInputProps('publicIp')}
+                />
+
                 <Box style={{ display: 'flex', alignItems: 'flex-start', gap: 20, width: '100%' }}>
                   <Select
                     {...FIELD}

@@ -58,6 +58,8 @@ export const nodes = {
         'How much traffic a user is charged for each gigabyte through this node. 1: as is, 0.5: half, 2: double, 0: the node is free. From 0 to 100, step 0.1.',
       domain: 'Domain (FQDN, optional)',
       domainDesc: 'A-record this to the node IP. Used as REALITY serverName for self-steal profiles (SNI matches IP, survives RU DPI). Not the hysteria certificate name, that follows the address above.',
+      publicIp: 'Public ingress IP (optional)',
+      publicIpDesc: 'Static IP clients dial in subscriptions instead of the DNS name. SNI and HTTP Host stay domain-based. Empty = legacy DNS address.',
       singboxEngine: 'Also install sing-box engine',
       coreVersionsTitle: 'Core versions',
       enginesTitle: 'Node cores',

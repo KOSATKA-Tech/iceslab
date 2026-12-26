@@ -498,6 +498,26 @@ describe('buildClashYaml', () => {
       expect(rules[rules.length - 1]).toBe('- MATCH,Auto');
     });
 
+    it('emits GEOSITE/GEOIP rules for xray geodata tokens with legacy aliases mapped', () => {
+      const out = buildClashYaml([xrayEp], {
+        customDomainLists: {
+          block: ['geosite:torrent', 'geosite:category-ads'],
+          direct: ['geoip:direct', 'geoip:private'],
+          proxy: ['geosite:twitch-ads', 'geosite:youtube'],
+        },
+      });
+      const rules = ruleLines(out);
+      expect(rules).toContain('- GEOSITE,category-public-tracker,REJECT');
+      expect(rules).toContain('- GEOSITE,trackernetwork,REJECT');
+      expect(rules).toContain('- GEOSITE,category-ads,REJECT');
+      expect(rules).toContain('- GEOIP,RU,DIRECT');
+      expect(rules).toContain('- GEOIP,LAN,DIRECT');
+      expect(rules).toContain('- GEOSITE,twitch,Auto');
+      expect(rules).toContain('- GEOSITE,youtube,Auto');
+      expect(out).not.toContain('DOMAIN-SUFFIX,geosite:');
+      expect(out).not.toContain('DOMAIN-SUFFIX,geoip:');
+    });
+
     it('strips xray geosite-style prefixes Clash cannot parse', () => {
       const out = buildClashYaml([xrayEp], {
         customDomainLists: {

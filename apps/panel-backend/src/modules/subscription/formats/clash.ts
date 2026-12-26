@@ -626,6 +626,26 @@ export function renderClashFrame(
       // rules go, and only when there is such a group.
       const cdl = routing ? p.customDomainLists : undefined;
       const stripPfx = (d: string): string => d.replace(/^(domain|full|regexp|keyword):/, '');
+      // xray geosite/geoip tokens must become Clash GEOSITE/GEOIP rules, not
+      // dead DOMAIN-SUFFIX,geosite:... literals. Legacy aliases are mapped to
+      // names present in the MetaCubeX geosite/geoip packs this template
+      // downloads (torrent -> public trackers + tracker networks, etc.).
+      const clashGeoRules = (d: string, target: string): string[] => {
+        if (d.startsWith('geosite:')) {
+          const code = d.slice(8).toLowerCase();
+          const mapped =
+            code === 'torrent' ? ['category-public-tracker', 'trackernetwork'] :
+            code === 'twitch-ads' ? ['twitch'] :
+            [code];
+          return mapped.map((c) => `  - GEOSITE,${c},${target}`);
+        }
+        if (d.startsWith('geoip:')) {
+          const code = d.slice(6).toLowerCase();
+          const mapped = code === 'direct' ? 'ru' : code === 'private' ? 'lan' : code;
+          return [`  - GEOIP,${mapped.toUpperCase()},${target}`];
+        }
+        return [`  - DOMAIN-SUFFIX,${stripPfx(d)},${target}`];
+      };
       const panel = routing
         ? [
             ...(cdl
@@ -633,10 +653,10 @@ export function renderClashFrame(
                   ...cdl.block.flatMap((d) =>
                     d === 'bittorrent'
                       ? ['  - DST-PORT,6881-6889,REJECT', '  - DOMAIN-KEYWORD,torrent,REJECT']
-                      : [`  - DOMAIN-SUFFIX,${stripPfx(d)},REJECT`],
+                      : clashGeoRules(d, 'REJECT'),
                   ),
-                  ...cdl.direct.filter((d) => d !== 'bittorrent').map((d) => `  - DOMAIN-SUFFIX,${stripPfx(d)},DIRECT`),
-                  ...(target ? cdl.proxy.filter((d) => d !== 'bittorrent').map((d) => `  - DOMAIN-SUFFIX,${stripPfx(d)},${target}`) : []),
+                  ...cdl.direct.filter((d) => d !== 'bittorrent').flatMap((d) => clashGeoRules(d, 'DIRECT')),
+                  ...(target ? cdl.proxy.filter((d) => d !== 'bittorrent').flatMap((d) => clashGeoRules(d, target)) : []),
                 ]
               : []),
             ...clashDeviceRuleLines(p.deviceRules, target ?? null),

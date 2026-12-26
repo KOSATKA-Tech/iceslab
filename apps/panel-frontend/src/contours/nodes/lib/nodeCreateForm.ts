@@ -10,6 +10,7 @@ export interface FormValues {
   coreVersions: NodeCoreVersions;
   name: string;
   host: string;
+  publicIp: string;
   port: number | '';
   protocol: NodeProtocol;
   countryCode: string;
