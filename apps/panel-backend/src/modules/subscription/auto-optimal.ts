@@ -33,8 +33,11 @@ export const AutoOptimalPolicySchema = z.object({
   allowedRelays: z.array(z.string().min(1).max(128)).max(128).default([]),
   excludedRelays: z.array(z.string().min(1).max(128)).max(128).default([]),
   excludedCandidates: z.array(z.string().min(1).max(256)).max(512).default([]),
-  strategy: z.enum(AUTO_STRATEGIES).default('leastLoad'),
-  probeIntervalSec: z.number().int().min(3).max(120).default(5),
+  // Default: concurrent leastPing observatory at 1s. Xray clamps
+  // burstObservatory's health-check interval to a 10s minimum (verified on
+  // 26.11.9), so leastLoad cannot meet the Auto <=5s failover target.
+  strategy: z.enum(AUTO_STRATEGIES).default('leastPing'),
+  probeIntervalSec: z.number().int().min(1).max(120).default(1),
   probeUrl: z.string().url().default('https://www.gstatic.com/generate_204'),
   enableConcurrency: z.boolean().default(true),
   thresholds: ThresholdsSchema.default({

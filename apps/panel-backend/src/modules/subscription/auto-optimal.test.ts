@@ -151,8 +151,8 @@ describe('Auto Optimal policy', () => {
     );
     expect(cfg.outbounds.some((o: { protocol: string }) => o.protocol === 'hysteria')).toBe(true);
     expect(cfg.outbounds.some((o: { protocol: string; streamSettings?: { finalmask?: unknown } }) => o.protocol === 'hysteria' && o.streamSettings?.finalmask)).toBe(true);
-    // probe interval is capped at 3s and timeout 2s for <=5s failover.
-    expect(cfg.burstObservatory.pingConfig.interval).toBe('3s');
+    // leastLoad's burstObservatory is clamped by Xray to a >=10s interval.
+    expect(cfg.burstObservatory.pingConfig.interval).toBe('10s');
     expect(cfg.burstObservatory.pingConfig.sampling).toBe(1);
     expect(cfg.burstObservatory.pingConfig.timeout).toBe('2s');
     expect(cfg.routing.balancers[0].strategy.type).toBe('leastLoad');
@@ -164,8 +164,25 @@ describe('Auto Optimal policy', () => {
     expect(empty.routing.rules.at(-1).outboundTag).toBe('block');
   });
 
-  it('defaults to anti-flap leastLoad and never excludes on one transient failed probe', () => {
-    expect(parseAutoOptimalPolicy({}).strategy).toBe('leastLoad');
+  it('defaults to 1s concurrent leastPing for <=5s failover and never excludes on one transient failed probe', () => {
+    const defaults = parseAutoOptimalPolicy({});
+    expect(defaults.strategy).toBe('leastPing');
+    expect(defaults.probeIntervalSec).toBe(1);
+    const cfg = JSON.parse(
+      buildXrayJson([vlessReality, vlessXhttp].map((e) => ({ ...e, relayCandidates: undefined })), {
+        bundle: 'balancer',
+        includeHysteria: true,
+        balancerStrategy: defaults.strategy,
+        probeIntervalSec: defaults.probeIntervalSec,
+        enableConcurrency: defaults.enableConcurrency,
+        fallbackToFirst: true,
+        fastFailover: true,
+      }),
+    );
+    expect(cfg.observatory.probeInterval).toBe('1s');
+    expect(cfg.observatory.enableConcurrency).toBe(true);
+    expect(cfg.burstObservatory).toBeUndefined();
+    expect(cfg.routing.balancers[0].strategy.type).toBe('leastPing');
     const policy = parseAutoOptimalPolicy({ thresholds: { minSuccessRate: 0.5, maxTtfbMs: 5000, minSpeedMbps: 0, freshnessSec: 900 } });
     const q = {
       '🇩🇪 Frankfurt · Reality': {
@@ -234,7 +251,7 @@ describe('Auto Optimal policy', () => {
         customDomainLists: { direct: [], proxy: ['youtube.com'], block: [] },
       }),
     );
-    expect(cfg.burstObservatory.pingConfig.interval).toBe('3s');
+    expect(cfg.burstObservatory.pingConfig.interval).toBe('10s');
     expect(cfg.routing.balancers[0].fallbackTag).toBe(endpointTag(direct.endpoint));
     const proxyRule = cfg.routing.rules.find((r: { domain?: string[] }) => r.domain?.includes('youtube.com'));
     expect(proxyRule.balancerTag).toBe('balancer-auto');

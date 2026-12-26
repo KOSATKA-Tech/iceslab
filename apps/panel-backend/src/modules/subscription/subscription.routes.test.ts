@@ -406,10 +406,11 @@ describe('GET /sub/:token - multi-format (slice 21)', () => {
     expect(arr[0]!.remarks).toBe('🌐 Auto · Optimal ⚡');
     const balancers = (arr[0]!.routing as { balancers?: Array<{ strategy?: { type?: string; settings?: unknown } }> }).balancers;
     expect(balancers).toHaveLength(1);
-    expect(balancers![0]!.strategy?.type).toBe('leastLoad');
-    expect(balancers![0]!.strategy?.settings).toEqual({ expected: 1, maxRTT: '5s', tolerance: 0.2 });
-    expect(arr[0]!.burstObservatory).toBeDefined();
-    expect(arr[0]!.observatory).toBeUndefined();
+    expect(balancers![0]!.strategy?.type).toBe('leastPing');
+    const observatory = arr[0]!.observatory as { probeInterval?: string; enableConcurrency?: boolean } | undefined;
+    expect(observatory?.probeInterval).toBe('1s');
+    expect(observatory?.enableConcurrency).toBe(true);
+    expect(arr[0]!.burstObservatory).toBeUndefined();
     // Every manual profile follows the Auto config: two xray configs and the
     // two hysteria profiles each createNode attached.
     expect(arr).toHaveLength(5);
