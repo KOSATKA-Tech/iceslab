@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildAutoCandidates, autoProtocolOf, parseAutoOptimalPolicy } from './auto-optimal.js';
 import { buildXrayJson } from './formats/xrayjson.js';
+import { endpointTag } from './endpoint-identity.js';
 import type { SubscriptionEndpoint } from './subscription.formats.js';
 
 const vlessReality: SubscriptionEndpoint = {
@@ -149,7 +150,10 @@ describe('Auto Optimal policy', () => {
     );
     expect(cfg.outbounds.some((o: { protocol: string }) => o.protocol === 'hysteria')).toBe(true);
     expect(cfg.outbounds.some((o: { protocol: string; streamSettings?: { finalmask?: unknown } }) => o.protocol === 'hysteria' && o.streamSettings?.finalmask)).toBe(true);
-    expect(cfg.burstObservatory.pingConfig.interval).toBe('5s');
+    // probe interval is capped at 3s and timeout 2s for <=5s failover.
+    expect(cfg.burstObservatory.pingConfig.interval).toBe('3s');
+    expect(cfg.burstObservatory.pingConfig.sampling).toBe(1);
+    expect(cfg.burstObservatory.pingConfig.timeout).toBe('2s');
     expect(cfg.routing.balancers[0].strategy.type).toBe('leastLoad');
     expect(cfg.routing.balancers[0].strategy.settings).toEqual({ expected: 1, maxRTT: '5s', tolerance: 0.2 });
     expect(cfg.routing.balancers[0].fallbackTag).toBeTruthy();
@@ -180,6 +184,59 @@ describe('Auto Optimal policy', () => {
     expect(res.candidates).toHaveLength(2);
     // 1h averages are used for thresholds: bad instantaneous values do not drop it.
     expect(res.excluded).toHaveLength(0);
+  });
+
+  it('uses preserved direct host/port for advertiseDirect candidates', () => {
+    const ep: SubscriptionEndpoint = {
+      ...vlessReality,
+      host: 'exit3.example',
+      port: 32043,
+      directHost: '62.133.63.41',
+      directPort: 2443,
+      relayCandidates: [
+        { id: 'r-lv', name: 'Riga', host: 'exit3.example', port: 32043, priority: 10, advertiseDirect: true },
+      ],
+    };
+    const res = buildAutoCandidates([ep], parseAutoOptimalPolicy({}));
+    expect(res.candidates).toHaveLength(2);
+    const relay = res.candidates.find((c) => c.relayId === 'r-lv')!;
+    const direct = res.candidates.find((c) => c.relayId === null)!;
+    expect([relay.endpoint.host, relay.endpoint.port]).toEqual(['exit3.example', 32043]);
+    expect([direct.endpoint.host, direct.endpoint.port]).toEqual(['62.133.63.41', 2443]);
+    expect(direct.id).toBe('host-de-reality');
+    expect(direct.endpoint.directHost).toBeUndefined();
+    expect(direct.endpoint.directPort).toBeUndefined();
+  });
+
+  it('targets the balancer for forced-proxy domains and prefers direct fallback', () => {
+    const ep: SubscriptionEndpoint = {
+      ...vlessReality,
+      host: 'exit3.example',
+      port: 32043,
+      directHost: '62.133.63.41',
+      directPort: 2443,
+      relayCandidates: [
+        { id: 'r-lv', name: 'Riga', host: 'exit3.example', port: 32043, priority: 10, advertiseDirect: true },
+      ],
+    };
+    const res = buildAutoCandidates([ep, vlessXhttp], parseAutoOptimalPolicy({ strategy: 'leastLoad' }));
+    const direct = res.candidates.find((c) => c.relayId === null)!;
+    const cfg = JSON.parse(
+      buildXrayJson(res.candidates.map((c) => c.endpoint), {
+        bundle: 'balancer',
+        includeHysteria: true,
+        balancerStrategy: 'leastLoad',
+        probeIntervalSec: 10,
+        fallbackToFirst: true,
+        fallbackEndpointKey: direct.endpoint.key,
+        customDomainLists: { direct: [], proxy: ['youtube.com'], block: [] },
+      }),
+    );
+    expect(cfg.burstObservatory.pingConfig.interval).toBe('3s');
+    expect(cfg.routing.balancers[0].fallbackTag).toBe(endpointTag(direct.endpoint));
+    const proxyRule = cfg.routing.rules.find((r: { domain?: string[] }) => r.domain?.includes('youtube.com'));
+    expect(proxyRule.balancerTag).toBe('balancer-auto');
+    expect(proxyRule.outboundTag).toBeUndefined();
   });
 
   it('excludes sustained low availability and uses averaged thresholds', () => {

@@ -24,9 +24,13 @@ describe('Auto relay candidates', () => {
     ]);
   });
 
-  it('keeps the direct candidate when a route advertises it', () => {
+  it('keeps the direct candidate with preserved host/port when a route advertises it', () => {
     const ep = {
       ...base,
+      host: 'exit3.kosatka.tech',
+      port: 32063,
+      directHost: '62.133.63.41',
+      directPort: 2443,
       relayCandidates: [
         { id: 'r-lv', name: 'LV relay', host: 'exit3.kosatka.tech', port: 32063, priority: 10, advertiseDirect: true },
       ],
@@ -34,8 +38,9 @@ describe('Auto relay candidates', () => {
     const out = autoRelayCandidates([ep]);
     expect(out.map((e) => [e.host, e.port])).toEqual([
       ['exit3.kosatka.tech', 32063],
-      ['exit7.kosatka.tech', 443],
+      ['62.133.63.41', 2443],
     ]);
+    expect(out.every((e) => e.directHost === undefined && e.directPort === undefined)).toBe(true);
   });
 
   it('leaves endpoints without relay routes untouched', () => {

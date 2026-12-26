@@ -15,9 +15,10 @@ export function autoRelayCandidates(endpoints: SubscriptionEndpoint[]): Subscrip
       out.push(e);
       continue;
     }
+    const { directHost, directPort, ...base } = e;
     for (const c of cands) {
       out.push({
-        ...e,
+        ...base,
         host: c.host,
         port: c.port,
         key: `${e.key ?? e.nodeId}:relay:${c.id}`,
@@ -25,7 +26,12 @@ export function autoRelayCandidates(endpoints: SubscriptionEndpoint[]): Subscrip
       });
     }
     if (cands.some((c) => c.advertiseDirect)) {
-      out.push({ ...e, relayCandidates: undefined });
+      out.push({
+        ...base,
+        host: directHost ?? e.host,
+        port: directPort ?? e.port,
+        relayCandidates: undefined,
+      });
     }
   }
   return out;

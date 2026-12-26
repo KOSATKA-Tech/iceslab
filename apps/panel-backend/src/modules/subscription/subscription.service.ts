@@ -1122,6 +1122,11 @@ export async function generateSubscription(
       // A-236 step 6. Spread only when set, so an endpoint of a host without
       // them is the object it always was (the golden files compare it).
       ...(relayCandidates.length > 0 ? { relayCandidates } : {}),
+      // Relay routes may advertise a direct candidate; keep the real direct
+      // host/port before `host`/`port` above (primary relay) shadow them.
+      ...(relayCandidates.some((r) => r.advertiseDirect)
+        ? { directHost: baseHost, directPort: basePort }
+        : {}),
       ...(hostOverrides?.obfuscationTemplate?.enabled
         ? {
             obfuscation: {
