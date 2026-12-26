@@ -107,6 +107,8 @@ export interface AutoCandidate {
   country: string;
   relayId: string | null;
   relayName: string | null;
+  /** Operator route priority (lower = preferred primary relay), null for direct. */
+  relayPriority: number | null;
   label: string;
   quality: AutoQualitySample | null;
 }
@@ -173,7 +175,14 @@ export function buildAutoCandidates(
   const excludedRelays = new Set(policy.excludedRelays);
   const allowedRelays = new Set(policy.allowedRelays);
 
-  const add = (e: SubscriptionEndpoint, protocol: AutoProtocol, id: string, relayId: string | null, relayName: string | null) => {
+  const add = (
+    e: SubscriptionEndpoint,
+    protocol: AutoProtocol,
+    id: string,
+    relayId: string | null,
+    relayName: string | null,
+    relayPriority: number | null = null,
+  ) => {
     const country = (e.countryCode ?? '').toUpperCase();
     const label = e.nodeName || id;
     if (!policy.enabled) {
@@ -233,6 +242,7 @@ export function buildAutoCandidates(
       country,
       relayId,
       relayName,
+      relayPriority,
       label,
       quality: q,
     });
@@ -257,6 +267,7 @@ export function buildAutoCandidates(
           id,
           c.id,
           c.name,
+          c.priority,
         );
       }
       if (relays.some((c) => c.advertiseDirect)) {
