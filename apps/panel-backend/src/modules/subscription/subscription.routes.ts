@@ -514,6 +514,16 @@ function downloadFilename(format: Format, username: string, node?: string): stri
 }
 
 export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
+  // Personalized subscription payloads contain credentials and their URL
+  // carries the subscription token. Keep them out of browser and proxy caches.
+  app.addHook('onSend', async (request, reply, payload) => {
+    const path = (request.url ?? '').split('?', 1)[0];
+    if (path.startsWith(`${config.SUBSCRIPTION_PATH_PREFIX}/`)) {
+      reply.header('Cache-Control', 'no-store');
+    }
+    return payload;
+  });
+
   // Secondary IP-only ceiling. The route's primary rate-limit is keyed on
   // (ip, token): legit, but an attacker rotates tokens to dodge it. This
   // hook caps total /sub hits per IP via a sliding Redis bucket, well

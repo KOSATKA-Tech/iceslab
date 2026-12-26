@@ -42,6 +42,9 @@ scrape_configs:
         labels: {host: istanbul, hostname: istanbul, node_id: exit-tr, country: tr, city: Istanbul, role: exit, provider: global-connectivity, protocol: xray,hysteria,amneziawg}
       - targets: ['10.77.0.13:9100']
         labels: {host: riga, hostname: riga, node_id: entry-lv, country: lv, city: Riga, role: entry, provider: cloud, protocol: xray,hysteria,amneziawg}
+    relabel_configs:
+      - target_label: monitor_path
+        replacement: internal_tunnel
   - job_name: blackbox_tcp
     metrics_path: /probe
     params:
@@ -85,6 +88,8 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: 10.77.0.13:3129
+      - target_label: monitor_path
+        replacement: internal_tunnel
   - job_name: blackbox_tcp_local
     metrics_path: /probe
     params:
@@ -115,6 +120,8 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: 127.0.0.1:9115
+      - target_label: monitor_path
+        replacement: public_bot_host
   # Subscription HTTP check runs from the bot host rather than through exit3:
   # sub.kosatka.tech is DNS-only at the panel and exit3 cannot reach panel:443
   # (its SYN-ACKs are filtered upstream).
@@ -141,6 +148,8 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: 10.77.0.13:3129
+      - target_label: monitor_path
+        replacement: internal_tunnel
   - job_name: blackbox_https_cert_local
     metrics_path: /probe
     params:
@@ -159,3 +168,5 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: 127.0.0.1:9115
+      - target_label: monitor_path
+        replacement: direct_panel_ip

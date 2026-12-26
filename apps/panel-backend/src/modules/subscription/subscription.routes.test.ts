@@ -141,6 +141,20 @@ afterAll(async () => {
 });
 
 describe('GET /sub/:token (default text/plain)', () => {
+  it('marks personalized subscription responses as no-store', async () => {
+    const user = await createUser('alice');
+    await createNode('eu-1', '10.0.0.1:8443');
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/sub/${user.subscriptionToken}`,
+      headers: { accept: 'text/plain' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
   it('returns base64-encoded URI list with one entry per active node', async () => {
     const user = await createUser('alice');
     await createNode('eu-1', '10.0.0.1:8443');

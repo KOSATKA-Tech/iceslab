@@ -102,6 +102,12 @@ ALERT_META = {
         "scope": "host",
         "dashboard": "kosatka-overview",
     },
+    "SubscriptionFrontDown": {
+        "problem": "недоступна публичная выдача подписок",
+        "impact": "клиенты не могут получить или обновить подписку без VPN; уже настроенные подключения могут работать",
+        "scope": "host",
+        "dashboard": "kosatka-overview",
+    },
     "BotContainerDown": {
         "problem": "остановлен контейнер Telegram-бота",
         "impact": "пользователи не получают ответы, счета и подписки",
