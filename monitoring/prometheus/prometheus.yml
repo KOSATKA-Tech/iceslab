@@ -106,6 +106,8 @@ scrape_configs:
     static_configs:
       - targets: ['https://panel.kosatka.tech/health']
         labels: {probe: panel-health, host: panel}
+      - targets: ['https://sub.kosatka.tech/']
+        labels: {probe: subscription-front, host: sub}
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -113,19 +115,9 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: 127.0.0.1:9115
-  - job_name: blackbox_http_remote
-    metrics_path: /probe
-    params:
-      module: [http_2xx]
-    static_configs:
-      - targets: ['https://sub.kosatka.tech/']
-        labels: {probe: subscription-front, host: sub}
-    relabel_configs:
-      - source_labels: [__address__]
-        target_label: __param_target
-      - target_label: instance
-      - target_label: __address__
-        replacement: 10.77.0.13:3129
+  # Subscription HTTP check runs from the bot host rather than through exit3:
+  # sub.kosatka.tech is DNS-only at the panel and exit3 cannot reach panel:443
+  # (its SYN-ACKs are filtered upstream).
 
   # TLS certificate probes, split by trust model:
   # - edge: DNS resolves to Cloudflare, validates the public edge certificate;
