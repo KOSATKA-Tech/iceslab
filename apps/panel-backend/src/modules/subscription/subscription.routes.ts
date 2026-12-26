@@ -119,8 +119,14 @@ async function buildAutoXrayConfig(
   const quality = await fetchAutoQuality();
   const built = buildAutoCandidates((opts.autoPool ?? served).filter(isAutoOptimalEndpoint), policy, quality.samples);
   if (built.candidates.length === 0) return null;
+  // Warm-up/all-dead fallback: prefer a relayed foreign candidate from the
+  // quality-ordered list. The direct Istanbul candidate is kept in the
+  // balancer, but it is unreachable from some RU networks (Rostelecom), so
+  // pinning fallbackTag to it turned the first connections after app start
+  // into 5s TLS hangs. Fallback must still be a foreign outbound, never
+  // direct/RU.
   const fallbackCandidate =
-    built.candidates.find((c) => c.relayId === null) ?? built.candidates[0];
+    built.candidates.find((c) => c.relayId !== null) ?? built.candidates[0];
   const text = buildXrayJson(
     built.candidates.map((c) => c.endpoint),
     {

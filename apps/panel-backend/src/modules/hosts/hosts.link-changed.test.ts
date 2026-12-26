@@ -174,12 +174,12 @@ describe('the node stamp', () => {
     await age();
     await call('PUT', `/api/nodes/${w.nodeId}`, { name: 'lc-node-2', countryCode: 'NL' });
     expect(await stampOf.node(w.nodeId)).toEqual(OLD);
-    for (const [field, value] of [['address', '203.0.113.8'], ['domain', 'self.example.com']] as const) {
+    for (const [field, value] of [['address', '203.0.113.8'], ['domain', 'self.example.com'], ['publicIp', '203.0.113.9']] as const) {
       await age();
       await call('PUT', `/api/nodes/${w.nodeId}`, { [field]: value });
       expect(moved(await stampOf.node(w.nodeId)), field).toBe(true);
     }
-    expect(NODE_LINK_FIELDS).toEqual(['address', 'domain']);
+    expect(NODE_LINK_FIELDS).toEqual(['address', 'publicIp', 'domain']);
 
     await age();
     await rotateHysteriaTls(w.nodeId);
