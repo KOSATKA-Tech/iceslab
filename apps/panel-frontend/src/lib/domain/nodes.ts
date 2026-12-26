@@ -75,6 +75,8 @@ export interface Node {
   id: string;
   name: string;
   address: string;
+  /** Static public ingress IP clients dial (IP-first); null = legacy DNS. */
+  publicIp?: string | null;
   protocol: NodeLabel;
   countryCode: string | null;
   status: string;
@@ -348,6 +350,7 @@ export interface NodesListResponse {
 export interface CreateNodeInput {
   name: string;
   address: string;
+  publicIp?: string | null;
   /** Метка установки, в паре со списком ядер (engineListForLabel). */
   protocol: NodeProtocol;
   countryCode?: string | null;
@@ -369,6 +372,7 @@ export interface CreateNodeInput {
 export interface UpdateNodeInput {
   name?: string;
   address?: string;
+  publicIp?: string | null;
   protocol?: NodeProtocol;
   countryCode?: string | null;
   consumptionMultiplier?: number;

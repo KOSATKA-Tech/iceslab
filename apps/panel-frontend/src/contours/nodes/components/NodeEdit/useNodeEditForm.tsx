@@ -204,6 +204,7 @@ export function useNodeEditForm() {
       return updateNode(id!, {
         name: form.values.name.trim(),
         address: `${form.values.host.trim()}:${port}`,
+        publicIp: form.values.publicIp.trim() || null,
         countryCode: form.values.countryCode || null,
         regionId: form.values.regionId || null,
         // A-057: only when changed, the server re-pushes the node on a new one.

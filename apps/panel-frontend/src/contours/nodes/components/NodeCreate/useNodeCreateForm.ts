@@ -59,6 +59,7 @@ export function useNodeCreateForm() {
     initialValues: {
       name: '',
       host: '',
+      publicIp: '',
       port: DEFAULT_NODE_PORT,
       protocol: 'xray',
       countryCode: '',
@@ -270,6 +271,7 @@ export function useNodeCreateForm() {
       const node: NodeWithPayload = await createNode({
         name: form.values.name.trim(),
         address: `${form.values.host.trim()}:${port}`,
+        publicIp: form.values.publicIp.trim() || null,
         countryCode: form.values.countryCode || null,
         // Step 1 refuses a value that does not parse (A-143); none is guessed here.
         ...multiplierPatch(form.values.consumptionMultiplier),

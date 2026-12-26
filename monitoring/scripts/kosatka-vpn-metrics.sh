@@ -122,38 +122,106 @@ IS_NODE=0
     echo "# TYPE kosatka_bot_payments gauge"
     bq "select status, count(*) from payments where created_at > now() - interval '24 hours' group by status" | while IFS='|' read -r st v; do [ -n "$st" ] && echo "kosatka_bot_payments{status=\"$st\"} $v"; done
   fi
-  # Certificate expiry (Unix seconds) for active TLS/ACME certs.
+  # Certificate expiry / validation / autorenew inventory for active files.
+  # Live chain/name/handshake checks are done separately by blackbox HTTPS
+  # probes and the HY2 profile probe; this is the on-host source-of-truth view.
   emit_cert() {
-    _name="$1"; _file="$2"
+    _name="$1"; _file="$2"; _mech="${3:-}"
     [ -r "$_file" ] || return 0
     _end=$(openssl x509 -in "$_file" -enddate -noout 2>/dev/null | sed 's/^notAfter=//')
     [ -n "$_end" ] || return 0
     _epoch=$(date -d "$_end" +%s 2>/dev/null) || return 0
     echo "kosatka_cert_expiry_timestamp_seconds{cert=\"$_name\"} $_epoch"
+    _host="${_name#*:}"
+    case "$_host" in
+      *.*)
+        if openssl x509 -in "$_file" -noout -checkhost "$_host" 2>/dev/null | grep -q 'does match'; then _m=1; else _m=0; fi
+        echo "kosatka_cert_file_hostname_match{cert=\"$_name\"} $_m"
+        ;;
+    esac
+    if [ -n "$_mech" ]; then
+      echo "kosatka_cert_autorenew_enabled{cert=\"$_name\",mechanism=\"$_mech\"} 1"
+    fi
   }
   echo "# HELP kosatka_cert_expiry_timestamp_seconds Certificate notAfter as Unix time"
   echo "# TYPE kosatka_cert_expiry_timestamp_seconds gauge"
+  echo "# HELP kosatka_cert_file_hostname_match On-disk certificate matches the name in its cert label"
+  echo "# TYPE kosatka_cert_file_hostname_match gauge"
+  echo "# HELP kosatka_cert_autorenew_enabled Certificate is covered by an automatic renewal mechanism"
+  echo "# TYPE kosatka_cert_autorenew_enabled gauge"
+  _certbot_timer=0
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet certbot.timer 2>/dev/null; then _certbot_timer=1; fi
   for _d in /etc/letsencrypt/live/*; do
     [ -d "$_d" ] || continue
-    emit_cert "le:$(basename "$_d")" "$_d/fullchain.pem"
+    _cname=$(basename "$_d")
+    emit_cert "le:$_cname" "$_d/fullchain.pem"
+    if [ -f "/etc/letsencrypt/renewal/$_cname.conf" ]; then
+      echo "kosatka_cert_autorenew_enabled{cert=\"le:$_cname\",mechanism=\"certbot\"} $_certbot_timer"
+    fi
   done
+  if [ -f /var/log/letsencrypt/letsencrypt.log ]; then
+    echo "# HELP kosatka_cert_autorenew_last_run_timestamp_seconds Last certbot activity timestamp"
+    echo "# TYPE kosatka_cert_autorenew_last_run_timestamp_seconds gauge"
+    echo "kosatka_cert_autorenew_last_run_timestamp_seconds{mechanism=\"certbot\"} $(stat -c %Y /var/log/letsencrypt/letsencrypt.log 2>/dev/null || echo 0)"
+  fi
   if [ -r /etc/hysteria/config.yaml ]; then
     _hcert=$(awk -F': *' '/^[[:space:]]*cert:/{print $2; exit}' /etc/hysteria/config.yaml | tr -d '"')
     case "$_hcert" in
-      /etc/letsencrypt/live/*) ;;  # already covered by the le: series
+      /etc/letsencrypt/live/*)
+        # Certbot issues this file; verify renewal actually restarts hysteria
+        # so the new certificate is served, not merely written to disk.
+        if [ -r "$_hcert" ]; then
+          _hdomain=$(basename "$(dirname "$_hcert")")
+          _hconf="/etc/letsencrypt/renewal/$_hdomain.conf"
+          _hook=0
+          if [ -r "$_hconf" ] && grep -qE '^renew_hook *=.*hysteria' "$_hconf"; then _hook=1; fi
+          echo "# HELP kosatka_cert_service_reload_hook Renewal hook reloads the consuming service"
+          echo "# TYPE kosatka_cert_service_reload_hook gauge"
+          echo "kosatka_cert_service_reload_hook{cert=\"le:$_hdomain\",service=\"hysteria\"} $_hook"
+        fi
+        ;;
       "") ;;
       *) emit_cert "hysteria:$(basename "$(dirname "$_hcert")")" "$_hcert" ;;
     esac
     if grep -qE '^[[:space:]]*acme:' /etc/hysteria/config.yaml 2>/dev/null; then
       for _f in /acme/certificates/*/*/*.crt; do
-        [ -f "$_f" ] && emit_cert "hysteria-acme:$(basename "$_f" .crt)" "$_f"
+        [ -f "$_f" ] && emit_cert "hysteria-acme:$(basename "$_f" .crt)" "$_f" hysteria-acme
       done
     fi
   fi
   emit_cert "singbox:self-signed" /etc/sing-box/cert.pem
+  _caddy_active=0
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet caddy 2>/dev/null; then _caddy_active=1; fi
   for _f in /var/lib/caddy/.local/share/caddy/certificates/*/*/*.crt; do
-    [ -f "$_f" ] && emit_cert "caddy:$(basename "$_f" .crt)" "$_f"
+    if [ -f "$_f" ]; then
+      _cn=$(basename "$_f" .crt)
+      emit_cert "caddy:$_cn" "$_f"
+      echo "kosatka_cert_autorenew_enabled{cert=\"caddy:$_cn\",mechanism=\"caddy\"} $_caddy_active"
+    fi
   done
+  # Live HTTPS certificate check against the local Caddy listener: verifies
+  # chain/name (no -k) and reads the certificate the running service actually
+  # presents, for panel/sub and the site origin on exit5.
+  if command -v curl >/dev/null 2>&1 && command -v openssl >/dev/null 2>&1 &&      command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet caddy 2>/dev/null &&      [ -r /etc/caddy/Caddyfile ]; then
+    echo "# HELP kosatka_cert_live_probe_success Local HTTPS probe validated the live certificate chain and name"
+    echo "# TYPE kosatka_cert_live_probe_success gauge"
+    echo "# HELP kosatka_cert_live_expiry_timestamp_seconds NotAfter of the certificate served by the live local service"
+    echo "# TYPE kosatka_cert_live_expiry_timestamp_seconds gauge"
+    for _h in $(grep -oE '^([a-zA-Z0-9.-]+\.)?kosatka\.tech[[:space:]]*\{' /etc/caddy/Caddyfile | awk '{print $1}' | sort -u); do
+      _res=$(curl -sS -m 6 --resolve "$_h:443:127.0.0.1" -o /dev/null -w '%{http_code} %{ssl_verify_result}' "https://$_h/" 2>/dev/null || echo '000 1')
+      _code=${_res%% *}; _verify=${_res##* }
+      _ok=0
+      case "$_code" in 2??|3??) [ "$_verify" = 0 ] && _ok=1 ;; esac
+      echo "kosatka_cert_live_probe_success{site=\"$_h\",service=\"caddy\"} $_ok"
+      _live=$(echo | timeout 5 openssl s_client -connect 127.0.0.1:443 -servername "$_h" 2>/dev/null | openssl x509 -enddate -noout 2>/dev/null | sed 's/^notAfter=//')
+      _lepoch=""
+      [ -n "$_live" ] && _lepoch=$(date -d "$_live" +%s 2>/dev/null)
+      [ -n "$_lepoch" ] && echo "kosatka_cert_live_expiry_timestamp_seconds{site=\"$_h\",service=\"caddy\"} $_lepoch"
+    done
+  fi
+  echo "# HELP kosatka_cert_inventory_timestamp_seconds Last certificate inventory refresh"
+  echo "# TYPE kosatka_cert_inventory_timestamp_seconds gauge"
+  echo "kosatka_cert_inventory_timestamp_seconds $(date +%s)"
 } > "$OUT"
 chmod 644 "$OUT"
 mv -f "$OUT" "$DIR/vpn.prom"

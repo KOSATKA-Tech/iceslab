@@ -25,6 +25,8 @@ scrape_configs:
         labels: {host: moscow, hostname: moscow, node_id: transit-ru-moscow, country: ru, city: Moscow, role: transit, provider: global-internet, protocol: xray}
       - targets: ['95.182.80.221:9100']
         labels: {host: riga2, hostname: riga2, node_id: exit13, country: lv, city: Riga, role: entry, provider: legacy-riga, protocol: xray,hysteria,amneziawg}
+      - targets: ['78.153.149.192:9100']
+        labels: {host: exit5, hostname: exit5, node_id: web-exit5, country: ru, city: Moscow, role: web, provider: ru5, protocol: web}
   # Foreign nodes are scraped through the monitoring relay on exit3 via the
   # mgmt WireGuard address (10.77.0.13:3129): the bot host can reach exit3
   # over mgmt, and exit3 reaches the foreign exit node_exporters. Same labels
@@ -124,3 +126,43 @@ scrape_configs:
       - target_label: instance
       - target_label: __address__
         replacement: 10.77.0.13:3129
+
+  # TLS certificate probes, split by trust model:
+  # - edge: DNS resolves to Cloudflare, validates the public edge certificate;
+  # - origin: direct panel IP with explicit SNI/Host, validates the origin cert.
+  # Origin site (exit5) is only reachable from localhost; its live probe is
+  # emitted by kosatka-vpn-metrics.sh on exit5 and scraped directly by bot.
+  - job_name: blackbox_https_cert
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ['https://sub.kosatka.tech/']
+        labels: {probe: cert-edge-sub, cert: edge:sub.kosatka.tech, layer: edge, host: cloudflare, service: cloudflare-edge}
+      - targets: ['https://kosatka.tech/']
+        labels: {probe: cert-edge-site, cert: edge:kosatka.tech, layer: edge, host: cloudflare, service: cloudflare-edge}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 10.77.0.13:3129
+  - job_name: blackbox_https_cert_local
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ['https://62.60.187.171/health']
+        labels: {probe: cert-origin-panel, layer: origin, host: panel, service: caddy, probe_module: http_2xx_panel_origin}
+      - targets: ['https://62.60.187.171/']
+        labels: {probe: cert-origin-sub, layer: origin, host: panel, service: caddy, probe_module: http_2xx_sub_origin}
+    relabel_configs:
+      - source_labels: [probe_module]
+        target_label: __param_module
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9115

@@ -286,3 +286,132 @@ groups:
           threshold: "7 дней"
           impact: "TLS/ACME-сервис узла может перестать работать для клиентов"
           description: "Срок действия сертификата {{ $labels.cert }} на узле {{ $labels.host }} истекает менее чем через 7 дней или уже истёк. Требуется ручное вмешательство."
+
+      - alert: KosatkaLiveTlsProbeFailed
+        expr: probe_success{job=~"blackbox_https_cert.*"} == 0
+        for: 5m
+        keep_firing_for: 5m
+        labels: {severity: critical, scope: certificate}
+        annotations:
+          summary: "TLS-проба {{ $labels.probe }} ({{ $labels.layer }}) не проходит"
+          problem: "не проходит live TLS-проверка цепочки/имени/доступности"
+          current: "probe_success = 0"
+          threshold: "probe_success = 1"
+          impact: "клиенты увидят ошибку сертификата или недоступность сервиса"
+          description: "Live TLS-проба {{ $labels.probe }} (слой {{ $labels.layer }}, {{ $labels.instance }}) не проходит дольше 5 минут."
+      - alert: KosatkaLiveTlsCertExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry{job=~"blackbox_https_cert.*"} - time()) < 21 * 86400 and (probe_ssl_earliest_cert_expiry{job=~"blackbox_https_cert.*"} - time()) >= 7 * 86400
+        for: 15m
+        labels: {severity: warning, scope: certificate}
+        annotations:
+          summary: "Live-сертификат {{ $labels.probe }} ({{ $labels.layer }}) истекает через {{ $value | humanizeDuration }}"
+          problem: "сертификат, который реально отдаёт сервис, истекает менее чем через 21 день"
+          current: "{{ $value | humanizeDuration }} до истечения"
+          threshold: "21 день"
+          impact: "после истечения live TLS-соединения начнут отклоняться"
+          description: "Сертификат, который отдаёт {{ $labels.probe }} (слой {{ $labels.layer }}), истекает менее чем через 21 день. Для edge проверьте Cloudflare, для origin — автопродление Caddy."
+      - alert: KosatkaLiveTlsCertExpiringCritical
+        expr: (probe_ssl_earliest_cert_expiry{job=~"blackbox_https_cert.*"} - time()) < 7 * 86400
+        for: 5m
+        labels: {severity: critical, scope: certificate}
+        annotations:
+          summary: "Live-сертификат {{ $labels.probe }} ({{ $labels.layer }}) истекает/истёк"
+          problem: "сертификат, который реально отдаёт сервис, истекает менее чем через 7 дней или истёк"
+          current: "{{ $value | humanizeDuration }} до истечения"
+          threshold: "7 дней"
+          impact: "live TLS-соединения к сервису перестанут проходить проверку"
+          description: "Live-сертификат {{ $labels.probe }} (слой {{ $labels.layer }}) истекает менее чем через 7 дней или уже истёк."
+      - alert: KosatkaCertLiveProbeFailed
+        expr: kosatka_cert_live_probe_success == 0
+        for: 5m
+        keep_firing_for: 5m
+        labels: {severity: critical, scope: certificate}
+        annotations:
+          summary: "Локальная live-проверка Caddy для {{ $labels.site }} не проходит"
+          problem: "работающий сервис отдаёт невалидный/просроченный сертификат или не отвечает"
+          current: "0"
+          threshold: "1"
+          impact: "пользователи получат ошибку TLS или недоступность"
+          description: "Локальная HTTPS-проверка {{ $labels.site }} с проверкой цепочки и имени не проходит дольше 5 минут."
+      - alert: KosatkaCertLiveExpiringSoon
+        expr: (kosatka_cert_live_expiry_timestamp_seconds - time()) < 21 * 86400 and (kosatka_cert_live_expiry_timestamp_seconds - time()) >= 7 * 86400
+        for: 30m
+        labels: {severity: warning, scope: certificate}
+        annotations:
+          summary: "Работающий сервис {{ $labels.site }} отдаёт сертификат, истекающий через {{ $value | humanizeDuration }}"
+          problem: "на диске сертификат может быть новее, но сервис отдаёт старый"
+          current: "{{ $value | humanizeDuration }} до истечения"
+          threshold: "21 день"
+          impact: "после истечения сервис сломается для клиентов"
+          description: "Live-сертификат, который отдаёт {{ $labels.site }} ({{ $labels.service }}), истекает менее чем через 21 день; проверьте перезагрузку/продление сервиса."
+      - alert: KosatkaCertLiveExpiringCritical
+        expr: (kosatka_cert_live_expiry_timestamp_seconds - time()) < 7 * 86400
+        for: 10m
+        labels: {severity: critical, scope: certificate}
+        annotations:
+          summary: "Работающий сервис {{ $labels.site }} отдаёт сертификат, истекающий/истёкший"
+          problem: "сервис отдаёт сертификат с истечением менее 7 дней"
+          current: "{{ $value | humanizeDuration }} до истечения"
+          threshold: "7 дней"
+          impact: "live TLS-соединения перестанут проходить проверку"
+          description: "Live-сертификат сервиса {{ $labels.site }} ({{ $labels.service }}) истекает менее чем через 7 дней или уже истёк."
+      - alert: KosatkaCertFileHostnameMismatch
+        expr: kosatka_cert_file_hostname_match == 0
+        for: 15m
+        keep_firing_for: 5m
+        labels: {severity: critical, scope: certificate}
+        annotations:
+          summary: "Сертификат {{ $labels.cert }} на {{ $labels.host }} не соответствует ожидаемому имени"
+          problem: "CN/SAN сертификата не совпадает с доменом"
+          current: "0"
+          threshold: "1"
+          impact: "клиенты отклонят сертификат или сервис не пройдёт проверку"
+          description: "On-disk сертификат {{ $labels.cert }} на {{ $labels.host }} не проходит проверку имени."
+      - alert: KosatkaCertReloadHookMissing
+        expr: kosatka_cert_service_reload_hook == 0
+        for: 10m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: certificate}
+        annotations:
+          summary: "У сертификата {{ $labels.cert }} на {{ $labels.host }} нет hook перезагрузки {{ $labels.service }}"
+          problem: "certbot обновит файл, но работающий сервис продолжит отдавать старый сертификат"
+          current: "0"
+          threshold: "1"
+          impact: "после продления возможна ошибка срока действия сертификата у сервиса"
+          description: "В renewal-конфиге {{ $labels.cert }} нет renew_hook, перезапускающего {{ $labels.service }}."
+      - alert: KosatkaCertAutoRenewDisabled
+        expr: kosatka_cert_autorenew_enabled == 0
+        for: 10m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: certificate}
+        annotations:
+          summary: "Автопродление для {{ $labels.cert }} ({{ $labels.mechanism }}) отключено"
+          problem: "механизм автопродления не активен"
+          current: "0"
+          threshold: "1"
+          impact: "сертификат не обновится автоматически"
+          description: "Для {{ $labels.cert }} на {{ $labels.host }} механизм {{ $labels.mechanism }} не активен."
+      - alert: KosatkaCertbotTimerStale
+        expr: time() - kosatka_cert_autorenew_last_run_timestamp_seconds{mechanism="certbot"} > 48 * 3600
+        for: 15m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: certificate}
+        annotations:
+          summary: "Certbot на {{ $labels.host }} давно не запускался"
+          problem: "журнал certbot не обновлялся более 48 часов"
+          current: "{{ $value | humanizeDuration }} с последнего запуска"
+          threshold: "48 часов"
+          impact: "проверки продления могли не выполняться"
+          description: "Файл /var/log/letsencrypt/letsencrypt.log на {{ $labels.host }} не обновлялся более 48 часов при активном certbot.timer."
+      - alert: KosatkaCertInventoryStale
+        expr: time() - kosatka_cert_inventory_timestamp_seconds > 900
+        for: 10m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: certificate}
+        annotations:
+          summary: "Инвентарь сертификатов на {{ $labels.host }} устарел"
+          problem: "метрики сертификатов не обновляются"
+          current: "> 15 минут"
+          threshold: "15 минут"
+          impact: "мониторинг сертификатов ослеп"
+          description: "kosatka-vpn-metrics.sh на {{ $labels.host }} не обновлял метрики сертификатов более 15 минут."

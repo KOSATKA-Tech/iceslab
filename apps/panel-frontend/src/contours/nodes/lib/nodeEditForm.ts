@@ -5,6 +5,7 @@ import { multiplierInput } from '@/contours/nodes/lib/nodeLimits';
 export interface FormValues {
   name: string;
   host: string;
+  publicIp: string;
   port: number | '';
   protocol: NodeProtocol;
   countryCode: string;
@@ -87,6 +88,7 @@ export function defaults(node: Node | null, decimalComma = false): FormValues {
   return {
     name: node?.name ?? '',
     host,
+    publicIp: node?.publicIp ?? '',
     port,
     protocol: formProtocolOf(node?.protocol),
     countryCode: node?.countryCode ?? '',

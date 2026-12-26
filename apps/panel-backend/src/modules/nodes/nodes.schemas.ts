@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import { CORE_COMPONENTS, ENGINE_NAMES } from '@iceslab/shared';
 
@@ -26,6 +27,15 @@ const DomainSchema = z
   .string()
   .max(255)
   .regex(/^[a-zA-Z0-9.-]+$/, 'Domain must be a bare FQDN (no scheme, no port)')
+  .nullish();
+
+// IP-first public ingress address. Bare IPv4/IPv6, no scheme/port; null/empty
+// keeps the legacy DNS hostname. SNI and HTTP Host are not changed by this.
+const PublicIpSchema = z
+  .string()
+  .trim()
+  .max(45)
+  .refine((v) => isIP(v) !== 0, 'Public IP must be a bare IPv4 or IPv6 address')
   .nullish();
 
 // G (Zashchita / hardening) - probe-resistance toggles persisted to
@@ -154,6 +164,7 @@ export const ConsumptionMultiplierSchema = z
 export const CreateNodeSchema = z.object({
   name: NameSchema,
   address: AddressSchema,
+  publicIp: PublicIpSchema,
   // The old form: heard only when `intendedEngines` is absent, as "the core it
   // runs on". Neither sent is the old default, xray.
   protocol: ProtocolSchema.optional(),
@@ -179,6 +190,7 @@ export type CreateNodeInput = z.infer<typeof CreateNodeSchema>;
 export const UpdateNodeSchema = z.object({
   name: NameSchema.optional(),
   address: AddressSchema.optional(),
+  publicIp: PublicIpSchema,
   // Accepted and ignored: the label is derived from the cores. Any string, not
   // the enum: an old screen that sends back the label it read gets no 400,
   // and a sing-box-only node's label is `singbox`, which the enum lacks.

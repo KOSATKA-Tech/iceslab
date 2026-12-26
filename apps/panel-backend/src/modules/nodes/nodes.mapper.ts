@@ -39,6 +39,8 @@ export interface PublicNodeDto {
   id: string;
   name: string;
   address: string;
+  /** Static public ingress IP clients dial (IP-first); null = legacy DNS. */
+  publicIp: string | null;
   /**
    * A label, derived from `intendedEngines` on every write (25.09): xray when
    * the node has it, else the first of its cores by ENGINE_NAMES, `none` for a
@@ -267,6 +269,7 @@ export function mapNodeToPublic(node: Node): PublicNodeDto {
     id: node.id,
     name: node.name,
     address: node.address,
+    publicIp: node.publicIp ?? null,
     protocol: node.protocol,
     countryCode: node.countryCode,
     status: node.status,
