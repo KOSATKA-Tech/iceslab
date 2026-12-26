@@ -124,6 +124,33 @@ IS_NODE=0
     echo "# HELP kosatka_bot_payments Payment attempts by status in last 24h"
     echo "# TYPE kosatka_bot_payments gauge"
     bq "select status, count(*) from payments where created_at > now() - interval '24 hours' group by status" | while IFS='|' read -r st v; do [ -n "$st" ] && echo "kosatka_bot_payments{status=\"$st\"} $v"; done
+    echo "# HELP kosatka_npd_receipts NPD receipt outbox rows by status"
+    echo "# TYPE kosatka_npd_receipts gauge"
+    bq "select status, count(*) from npd_receipts group by status" | while IFS='|' read -r st v; do [ -n "$st" ] && echo "kosatka_npd_receipts{status=\"$st\"} $v"; done
+    undelivered=$(bq "select count(*) from npd_receipts where status='registered' and receipt_url is not null and delivered_at is null")
+    echo "# HELP kosatka_npd_receipts_undelivered Registered receipts whose link has not been delivered to the client"
+    echo "# TYPE kosatka_npd_receipts_undelivered gauge"
+    [ -n "$undelivered" ] && echo "kosatka_npd_receipts_undelivered $undelivered"
+    exhausted=$(bq "select count(*) from npd_receipts where status='registered' and delivered_at is null and delivery_error is not null and delivery_next_attempt_at is null")
+    echo "# HELP kosatka_npd_delivery_exhausted Registered receipts with exhausted delivery retries"
+    echo "# TYPE kosatka_npd_delivery_exhausted gauge"
+    [ -n "$exhausted" ] && echo "kosatka_npd_delivery_exhausted $exhausted"
+    stuck=$(bq "select count(*) from npd_receipts where status in ('pending','retry','processing') and created_at < now() - interval '15 minutes'")
+    echo "# HELP kosatka_npd_receipts_stuck Receipts pending/retry/processing longer than 15 minutes"
+    echo "# TYPE kosatka_npd_receipts_stuck gauge"
+    [ -n "$stuck" ] && echo "kosatka_npd_receipts_stuck $stuck"
+    reconcile_exhausted=$(bq "select count(*) from npd_receipts where status='unknown' and next_attempt_at is null")
+    echo "# HELP kosatka_npd_receipts_reconcile_exhausted Ambiguous receipts with exhausted automatic FNS reconciliation"
+    echo "# TYPE kosatka_npd_receipts_reconcile_exhausted gauge"
+    [ -n "$reconcile_exhausted" ] && echo "kosatka_npd_receipts_reconcile_exhausted $reconcile_exhausted"
+    auth_required=$(bq "select coalesce((select case when context_json::jsonb->>'key'='npd_auth' and context_json::jsonb->>'status'='firing' then 1 else 0 end from system_alerts where source='NPD' order by id desc limit 1),0)")
+    echo "# HELP kosatka_npd_auth_required NPD worker requires owner re-authorization"
+    echo "# TYPE kosatka_npd_auth_required gauge"
+    [ -n "$auth_required" ] && echo "kosatka_npd_auth_required $auth_required"
+    last_reg=$(bq "select coalesce(extract(epoch from max(registered_at))::bigint,0) from npd_receipts where registered_at is not null")
+    echo "# HELP kosatka_npd_last_registered_timestamp_seconds Unix time of the latest registered NPD receipt"
+    echo "# TYPE kosatka_npd_last_registered_timestamp_seconds gauge"
+    [ -n "$last_reg" ] && echo "kosatka_npd_last_registered_timestamp_seconds $last_reg"
   fi
   # Certificate expiry / validation / autorenew inventory for active files.
   # Live chain/name/handshake checks are done separately by blackbox HTTPS

@@ -85,6 +85,66 @@ groups:
           current: "under-behind-app-1 не работает"
           threshold: "контейнер запущен"
           description: "Контейнер бота не работает на хосте bot дольше 2 минут."
+      - alert: KosatkaNpdAuthRequired
+        expr: kosatka_npd_auth_required == 1
+        for: 2m
+        keep_firing_for: 10m
+        labels: {severity: critical, scope: host}
+        annotations:
+          summary: "НПД: требуется повторная авторизация в «Мой налог»"
+          problem: "истекла или отозвана авторизация NPD Worker"
+          impact: "новые чеки НПД не регистрируются и не доставляются клиентам; оплаты, подписки и автопродления работают штатно"
+          current: "refresh-токен отсутствует или отклонён ФНС"
+          threshold: "сессия активна"
+          description: "NPD Worker не может обновить сессию «Мой налог». Владельцу нужно выполнить первичную/повторную авторизацию на bot-хосте: sudo python3 scripts/npd_auth.py --inn <ИНН> (или --phone), затем проверить --status."
+      - alert: KosatkaNpdReceiptsProblem
+        expr: kosatka_npd_receipts{status=~"failed|unknown"} > 0
+        for: 15m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: host}
+        annotations:
+          summary: "НПД: есть проблемные чеки ({{ $labels.status }})"
+          problem: "часть чеков НПД не зарегистрирована или требует сверки"
+          impact: "клиенты могут не получить чек; доход не учтён в «Мой налог» до разбора"
+          current: "{{ $value }} чек(ов) в статусе {{ $labels.status }}"
+          threshold: "0"
+          description: "В очереди npd_receipts есть чеки failed/unknown дольше 15 минут. Проверьте раздел «Налоговые чеки» в админке бота и сверку с ФНС."
+      - alert: KosatkaNpdDeliveryExhausted
+        expr: kosatka_npd_delivery_exhausted > 0
+        for: 5m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: host}
+        annotations:
+          summary: "НПД: чек зарегистрирован, но не доставлен клиенту"
+          problem: "исчерпаны попытки доставки ссылки на чек НПД"
+          impact: "клиент не получил ссылку на чек"
+          current: "{{ $value }} невыданных чек(ов)"
+          threshold: "0"
+          description: "Доставка ссылки на чек в Telegram не удалась после всех повторов. Проверьте бота и нажмите «Повторить доставку» в админке."
+      - alert: KosatkaNpdUndelivered
+        expr: kosatka_npd_receipts_undelivered > 0
+        for: 15m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: host}
+        annotations:
+          summary: "НПД: есть зарегистрированные, но невыданные чеки"
+          problem: "ссылки на чеки НПД не доставлены клиентам"
+          impact: "клиенты не получили ссылки на чеки"
+          current: "{{ $value }} невыданных чек(ов)"
+          threshold: "0"
+          description: "Зарегистрированные чеки без delivered_at висят дольше 15 минут."
+      - alert: KosatkaNpdQueueStuck
+        expr: kosatka_npd_receipts_stuck > 0
+        for: 5m
+        keep_firing_for: 10m
+        labels: {severity: warning, scope: host}
+        annotations:
+          summary: "НПД: очередь чеков зависла"
+          problem: "чеки НПД слишком долго находятся в ожидании/повторе/обработке"
+          impact: "чеки НПД не регистрируются вовремя"
+          current: "{{ $value }} чек(ов) старше 15 минут"
+          threshold: "0"
+          description: "В npd_receipts есть pending/retry/processing старше 15 минут. Проверьте контейнер npd-worker и его логи."
       - alert: RelayRouteHighLatency
         expr: avg_over_time(probe_duration_seconds{job="blackbox_tcp",probe=~"relay-.*"}[10m]) > 1.2 and on(instance, probe) avg_over_time(probe_success{job="blackbox_tcp",probe=~"relay-.*"}[10m]) > 0.8
         for: 15m
