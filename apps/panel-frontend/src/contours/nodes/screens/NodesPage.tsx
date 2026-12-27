@@ -993,114 +993,163 @@ export function NodesPage() {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {visibleNodes.map((n) => {
-                const accent = STATUS_ACCENT[n.status] ?? MIST;
-                const isOffline = n.status === 'offline' || n.status === 'unreachable';
-                const cascade = nodeCascadeMap.get(n.id);
-                return (
-                  <Table.Tr
-                    key={n.id}
-                    style={{
-                      backgroundColor: isOffline ? `${RED}08` : undefined,
-                      borderBottom: `1px solid ${HAIRLINE}`,
-                    }}
-                  >
-                    <Table.Td>
-                      <Group gap={6} wrap="nowrap">
-                        <span
-                          style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: '50%',
-                            backgroundColor: accent,
-                            boxShadow: `0 0 8px ${accent}99`,
-                            flexShrink: 0,
-                          }}
-                        />
-                        <Text fw={500} style={{ color: SNOW }}>{n.name}</Text>
-                        {cascade && (
-                          <Tooltip label={`${cascade.name} · ${cascade.role}`} withArrow>
-                            <span style={{ display: 'inline-flex', color: '#A78BFA', flexShrink: 0 }}>
-                              <IconRoute size={13} />
-                            </span>
-                          </Tooltip>
-                        )}
-                      </Group>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm" style={{ ...MONO, color: SNOW }}>{n.address}</Text>
-                    </Table.Td>
-                    <Table.Td>
-                      {n.countryCode ? (
-                        <Group gap={4} wrap="nowrap">
-                          <Text>{countryFlag(n.countryCode)}</Text>
-                          <Text size="sm" style={{ ...MONO, color: MIST }}>{n.countryCode}</Text>
+              {physicalGroups.flatMap((group) => {
+                const clientLabel = (state: string) => {
+                  const labels: Record<string, string> = {
+                    ok: t('nodes.physical.clientStatus.ok'),
+                    degraded: t('nodes.physical.clientStatus.degraded'),
+                    unknown: t('nodes.physical.clientStatus.unknown'),
+                    none: t('nodes.physical.clientStatus.none'),
+                    disabled: t('nodes.physical.clientStatus.disabled'),
+                  };
+                  return labels[state] ?? state;
+                };
+                const header = (
+                  <Table.Tr key={`${group.key}-header`} style={{ backgroundColor: GROUND, borderBottom: `1px solid ${HAIRLINE}` }}>
+                    <Table.Td colSpan={7}>
+                      <Group justify="space-between" gap={10} wrap="wrap">
+                        <Group gap={8} wrap="nowrap">
+                          <IconServer2 size={14} color={CYAN} />
+                          <Text fw={600} style={{ color: SNOW }}>
+                            {group.countryCode ? `${countryFlag(group.countryCode)} ` : ''}{group.label}
+                          </Text>
+                          <Text style={{ ...MONO, fontSize: 10, color: MIST }}>{group.publicIp ?? group.address}</Text>
+                          <Badge size="xs" variant="light" style={{ backgroundColor: `${CYAN}12`, color: CYAN, border: `1px solid ${CYAN}30`, ...MONO, fontSize: 9 }}>
+                            {t('nodes.physical.nodesCount', { count: group.items.length })}
+                          </Badge>
                         </Group>
-                      ) : (
-                        <Text style={{ color: MIST }}>-</Text>
-                      )}
-                    </Table.Td>
-                    <Table.Td>
-                      <Badge
-                        variant="light"
-                        style={{
-                          backgroundColor: `${accent}1A`,
-                          color: accent,
-                          border: `1px solid ${accent}33`,
-                          textTransform: 'uppercase',
-                          whiteSpace: 'nowrap',
-                          ...MONO,
-                          letterSpacing: '0.08em',
-                        }}
-                      >
-                        {n.status}
-                      </Badge>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm" style={{ ...MONO, color: SNOW }}>
-                        {n.overview?.inboundCount ?? 0}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm" style={{ ...MONO, color: SNOW }}>
-                        {n.overview ? formatBytes(n.overview.todayBytes) : '-'}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Group gap={4} wrap="nowrap">
-                        <Tooltip label={t('nodes.refreshBootstrap')}>
-                          <ActionIcon
-                            variant="outline"
-                            size="sm"
-                            loading={
-                              refreshBootstrapMutation.isPending &&
-                              refreshBootstrapMutation.variables?.id === n.id
-                            }
-                            onClick={() => handleRefreshBootstrap(n)}
-                            style={{ borderColor: `${CYAN}55`, color: CYAN }}
-                          >
-                            <IconKey size={14} />
-                          </ActionIcon>
-                        </Tooltip>
-                        <Tooltip label={t('common.edit')}>
-                          <ActionIcon
-                            variant="subtle"
-                            size="sm"
-                            onClick={() => navigate(`/nodes/${n.id}`)}
-                            style={{ color: MIST }}
-                          >
-                            <IconEdit size={14} />
-                          </ActionIcon>
-                        </Tooltip>
-                        <Tooltip label={t('common.delete')}>
-                          <ActionIcon variant="subtle" size="sm" color="red" onClick={() => handleDelete(n)}>
-                            <IconTrash size={14} />
-                          </ActionIcon>
-                        </Tooltip>
+                        <Group gap={10} wrap="wrap">
+                          {group.metrics ? (
+                            <Text style={{ ...MONO, fontSize: 9.5, color: MIST }}>
+                              CPU {group.metrics.cpu.usagePercent.toFixed(0)}% · RAM {group.metrics.memory.usedPercent.toFixed(0)}% · {t('nodes.physical.disk')} {group.metrics.disk.usedPercent.toFixed(0)}% · STEAL {group.cpuStealPercent === null ? '—' : `${group.cpuStealPercent.toFixed(1)}%`}
+                            </Text>
+                          ) : (
+                            <Text style={{ ...MONO, fontSize: 9.5, color: DIM }}>{t('nodes.physical.noMetrics')}</Text>
+                          )}
+                          <Text style={{ ...MONO, fontSize: 9.5, color: MIST }}>
+                            {t('nodes.physical.bindingsValue', { count: group.totalBindings })} · {t('nodes.physical.relaysValue', { count: group.totalRelays })}
+                          </Text>
+                        </Group>
                       </Group>
                     </Table.Td>
                   </Table.Tr>
                 );
+                const rows = group.items.map((item) => {
+                  const n = item.node;
+                  const accent = STATUS_ACCENT[n.status] ?? MIST;
+                  const clientTone = item.clientState === 'ok' ? MOSS : item.clientState === 'degraded' ? AMBER : MIST;
+                  const isOffline = n.status === 'offline' || n.status === 'unreachable' || n.status === 'disabled';
+                  return (
+                    <Table.Tr
+                      key={n.id}
+                      style={{
+                        backgroundColor: isOffline ? `${RED}08` : undefined,
+                        borderBottom: `1px solid ${HAIRLINE}`,
+                      }}
+                    >
+                      <Table.Td>
+                        <Group gap={6} wrap="nowrap">
+                          <span
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: '50%',
+                              backgroundColor: accent,
+                              boxShadow: `0 0 8px ${accent}99`,
+                              flexShrink: 0,
+                            }}
+                          />
+                          <Text fw={500} style={{ color: SNOW }}>{n.name}</Text>
+                          {item.cascadeLabel && (
+                            <Tooltip label={item.cascadeLabel} withArrow>
+                              <span style={{ display: 'inline-flex', color: '#A78BFA', flexShrink: 0 }}>
+                                <IconRoute size={13} />
+                              </span>
+                            </Tooltip>
+                          )}
+                        </Group>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" style={{ ...MONO, color: SNOW }}>{n.address}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        {n.countryCode ? (
+                          <Group gap={4} wrap="nowrap">
+                            <Text>{countryFlag(n.countryCode)}</Text>
+                            <Text size="sm" style={{ ...MONO, color: MIST }}>{n.countryCode}</Text>
+                          </Group>
+                        ) : (
+                          <Text style={{ color: MIST }}>-</Text>
+                        )}
+                      </Table.Td>
+                      <Table.Td>
+                        <Stack gap={3}>
+                          <Badge
+                            variant="light"
+                            style={{
+                              backgroundColor: `${accent}1A`,
+                              color: accent,
+                              border: `1px solid ${accent}33`,
+                              textTransform: 'uppercase',
+                              whiteSpace: 'nowrap',
+                              ...MONO,
+                              letterSpacing: '0.08em',
+                            }}
+                          >
+                            {t('nodes.physical.agent')}: {n.status}
+                          </Badge>
+                          <Text style={{ ...MONO, fontSize: 9.5, color: clientTone }}>
+                            {t('nodes.physical.clients')}: {clientLabel(item.clientState)}
+                          </Text>
+                        </Stack>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" style={{ ...MONO, color: SNOW }}>
+                          {item.overview?.inboundCount ?? 0}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" style={{ ...MONO, color: SNOW }}>
+                          {item.overview ? formatBytes(item.overview.todayBytes) : '-'}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Group gap={4} wrap="nowrap">
+                          <Tooltip label={t('nodes.refreshBootstrap')}>
+                            <ActionIcon
+                              variant="outline"
+                              size="sm"
+                              loading={
+                                refreshBootstrapMutation.isPending &&
+                                refreshBootstrapMutation.variables?.id === n.id
+                              }
+                              onClick={() => handleRefreshBootstrap(n)}
+                              style={{ borderColor: `${CYAN}55`, color: CYAN }}
+                            >
+                              <IconKey size={14} />
+                            </ActionIcon>
+                          </Tooltip>
+                          <Tooltip label={t('common.edit')}>
+                            <ActionIcon
+                              variant="subtle"
+                              size="sm"
+                              onClick={() => navigate(`/nodes/${n.id}`)}
+                              style={{ color: MIST }}
+                            >
+                              <IconEdit size={14} />
+                            </ActionIcon>
+                          </Tooltip>
+                          <Tooltip label={t('common.delete')}>
+                            <ActionIcon variant="subtle" size="sm" color="red" onClick={() => handleDelete(n)}>
+                              <IconTrash size={14} />
+                            </ActionIcon>
+                          </Tooltip>
+                        </Group>
+                      </Table.Td>
+                    </Table.Tr>
+                  );
+                });
+                return [header, ...rows];
               })}
             </Table.Tbody>
           </Table>
