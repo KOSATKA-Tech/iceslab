@@ -3,6 +3,8 @@ import { prisma } from '../../prisma.js';
 import { redis } from '../../lib/infra/redis.js';
 import { collectSystemMetrics, type SystemMetrics } from './system-metrics.js';
 import { readCachedNodeMetrics } from '../nodes/nodes.cron.js';
+import { config } from '../../config.js';
+import { physicalHostLabel, physicalServerKey } from './physical-server.js';
 
 // Dashboard overview is hit by every admin's browser every 10s. The aggregates
 // (groupBy on NodeUsageHistory + UserTraffic counts) cost a few hundred ms
@@ -49,6 +51,9 @@ export interface DashboardOverview {
   system: {
     onlineNodeCount: number;
     totalNodeCount: number;
+    /** Physical VPS count: several logical nodes (xray/xhttp/awg) share one box. */
+    totalPhysicalServerCount: number;
+    onlinePhysicalServerCount: number;
   };
   // Wave-14 #18: sidebar inventory counts so AppLayout doesn't fire 4 separate
   // count queries (listUsers/listProfiles/listSquads/listNodes, each pulling
@@ -249,6 +254,31 @@ async function trafficMetrics(): Promise<DashboardOverview['traffic']> {
   };
 }
 
+async function fetchCpuStealByHost(): Promise<Map<string, number>> {
+  const base = config.AUTO_PROMETHEUS_URL;
+  if (!base) return new Map();
+  const query = '100 * avg by(host)(rate(node_cpu_seconds_total{mode="steal"}[5m]))';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2500);
+  try {
+    const res = await fetch(`${base}/api/v1/query?query=${encodeURIComponent(query)}`, { signal: ctrl.signal });
+    if (!res.ok) return new Map();
+    const body = (await res.json()) as { status?: string; data?: { result?: { metric?: { host?: string }; value?: [number, string] }[] } };
+    if (body.status !== 'success') return new Map();
+    const out = new Map<string, number>();
+    for (const r of body.data?.result ?? []) {
+      const host = r.metric?.host?.toLowerCase();
+      const val = Number(r.value?.[1]);
+      if (host && Number.isFinite(val)) out.set(host, Math.round(val * 10) / 10);
+    }
+    return out;
+  } catch {
+    return new Map();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function nodeMetrics(): Promise<{
   nodes: DashboardOverview['nodes'];
   system: DashboardOverview['system'];
@@ -261,6 +291,7 @@ async function nodeMetrics(): Promise<{
       name: true,
       address: true,
       protocol: true,
+      publicIp: true,
       status: true,
       countryCode: true,
       lastStatusChange: true,
@@ -283,13 +314,17 @@ async function nodeMetrics(): Promise<{
     );
   }
 
-  const metricsByNode = await Promise.all(
-    nodes.map((n) => readCachedNodeMetrics(n.id)),
-  );
+  const [metricsByNode, stealByHost] = await Promise.all([
+    Promise.all(nodes.map((n) => readCachedNodeMetrics(n.id))),
+    fetchCpuStealByHost(),
+  ]);
 
   let onlineNodeCount = 0;
+  const physicalOnline = new Map<string, boolean>();
   const nodeRows: DashboardOverview['nodes'] = nodes.map((n, i) => {
     if (n.status === 'online') onlineNodeCount += 1;
+    const key = physicalServerKey(n);
+    physicalOnline.set(key, (physicalOnline.get(key) ?? false) || n.status === 'online');
     return {
       id: n.id,
       name: n.name,
@@ -300,6 +335,7 @@ async function nodeMetrics(): Promise<{
       lastStatusChange: n.lastStatusChange ? n.lastStatusChange.toISOString() : null,
       inboundCount: n._count.profileBindings,
       todayBytes: todayByNode.get(n.id) ?? 0,
+      cpuStealPercent: stealByHost.get(physicalHostLabel(n.name)) ?? null,
       metrics: metricsByNode[i],
     };
   });
@@ -309,6 +345,8 @@ async function nodeMetrics(): Promise<{
     system: {
       onlineNodeCount,
       totalNodeCount: nodes.length,
+      totalPhysicalServerCount: physicalOnline.size,
+      onlinePhysicalServerCount: Array.from(physicalOnline.values()).filter(Boolean).length,
     },
   };
 }

@@ -72,6 +72,8 @@ export interface DashboardOverview {
   system: {
     onlineNodeCount: number;
     totalNodeCount: number;
+    totalPhysicalServerCount?: number;
+    onlinePhysicalServerCount?: number;
   };
   inventory: {
     profileCount: number;
@@ -109,6 +111,7 @@ export interface DashboardOverview {
     lastStatusChange: string | null;
     inboundCount: number;
     todayBytes: number;
+    cpuStealPercent?: number | null;
     metrics: NodeHostMetrics | null;
   }[];
   byProtocol: {

@@ -29,13 +29,6 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { apiErrorMessage } from '@/lib/net/client';
 import { FleetEmpty } from '@/contours/nodes/components/FleetEmpty';
-import { refusalOf } from '@/lib/domain/syncRefusal';
-import { chainFacts } from '@/lib/domain/chainStatus';
-import { nodeGeoFacts } from '@/lib/domain/geoSets';
-import { nodeFieldKnown } from '@/lib/domain/nodeFields';
-import { policyBadgeFacts } from '@/contours/nodes/lib/policyReach';
-import { certAlarm } from '@/contours/nodes/lib/nodeCert';
-import { useNow } from '@/lib/ui/useNow';
 import {
   deleteNode,
   listAllNodes,
@@ -54,8 +47,10 @@ import { loadView } from '@/lib/ui/loadView';
 import { LoadFailedLine } from '@/ui/LoadFailed';
 import { showNodeDeleteFailed } from '@/contours/nodes/components/nodeDeleteToast';
 import { cascadeEntryNodeIds, cascadeMemberships } from '@/lib/domain/cascadeMembership';
-import { cardEngineSet } from '@/contours/nodes/lib/nodeCardEngines';
-import { NodeCard } from '@/contours/nodes/components/NodeCard';
+import { listRelays } from '@/lib/domain/relays';
+import { groupByPhysicalServer, physicalServerKey } from '@/contours/nodes/lib/physicalServers';
+import { buildPhysicalNodeCardData, relayCountsForNode } from '@/contours/nodes/components/physicalServerCardModel';
+import { PhysicalServerCard } from '@/contours/nodes/components/PhysicalServerCard';
 import { CascadesPanel } from '@/contours/nodes/components/CascadesPanel';
 import type { CascadeLayout } from '@/contours/nodes/components/CascadesView';
 import { countryFlag } from '@/lib/domain/countries';
@@ -412,8 +407,6 @@ type MembershipFilter = 'all' | 'standalone' | 'cascade';
 
 export function NodesPage() {
   const { t } = useTranslation();
-  // The clock the certificate badges are read against (certAlarm).
-  const now = useNow(60_000);
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [payload, setPayload] = useState<{
@@ -471,15 +464,8 @@ export function NodesPage() {
     // a faster tick would only re-read the same row.
     refetchInterval: 30_000,
   });
-  // Отдаёт ли сервер `geo` у нод (фаза 9): из `fields` конверта, по нодам
-  // только у сервера старше поля (E29).
-  const geoKnown = nodeFieldKnown(nodesQuery.data, 'geo');
   const regionsQuery = useQuery({ queryKey: ['regions'], queryFn: listRegions });
-  const regionsById = useMemo(() => {
-    const m = new Map<string, { code: string; name: string }>();
-    for (const r of regionsQuery.data?.regions ?? []) m.set(r.id, r);
-    return m;
-  }, [regionsQuery.data]);
+  const relaysQuery = useQuery({ queryKey: ['relays'], queryFn: listRelays, refetchInterval: 30_000 });
 
   // Pull live metrics from dashboard endpoint - already provides cpu/ram/disk
   // per node + today's traffic + inboundCount. Refetch every 15s to keep
@@ -551,14 +537,50 @@ export function NodesPage() {
   const fleetFacts = useMemo(() => {
     const hosts = enrichedNodes.reduce((sum, n) => sum + (n.overview?.inboundCount ?? 0), 0);
     const today = enrichedNodes.reduce((sum, n) => sum + (n.overview?.todayBytes ?? 0), 0);
+    const physical = groupByPhysicalServer(enrichedNodes);
     return {
-      vps: enrichedNodes.length,
-      online: enrichedNodes.filter((n) => n.status === 'online').length,
+      vps: physical.length,
+      logical: enrichedNodes.length,
+      online: physical.filter((g) => g.nodes.some((n) => n.status === 'online')).length,
       countries: new Set(enrichedNodes.map((n) => n.countryCode).filter(Boolean)).size,
       hosts,
       today,
     };
   }, [enrichedNodes]);
+
+  // Cards are grouped by physical VPS: CPU/RAM/disk/steal are one host fact,
+  // never summed across logical nodes living on the same box.
+  const physicalGroups = useMemo(() => {
+    const relays = relaysQuery.data ?? [];
+    return groupByPhysicalServer(visibleNodes).map((group) => {
+      const main = group.nodes[0];
+      const items = group.nodes.map((n) => {
+        const cascade = nodeCascadeMap.get(n.id);
+        return buildPhysicalNodeCardData(
+          n,
+          n.overview,
+          relayCountsForNode(relays, n.id),
+          cascade ? `${cascade.name} · ${cascade.role}` : null,
+        );
+      });
+      const overviews = group.nodes.map((n) => n.overview).filter(Boolean);
+      const metrics = overviews.find((o) => o?.metrics)?.metrics ?? null;
+      const cpuStealPercent = overviews.map((o) => o?.cpuStealPercent).find((v) => v !== null && v !== undefined) ?? null;
+      return {
+        key: group.key,
+        label: group.label,
+        countryCode: main.countryCode,
+        address: main.address,
+        publicIp: main.publicIp ?? null,
+        items,
+        metrics,
+        cpuStealPercent,
+        totalBindings: items.reduce((sum, i) => sum + (i.overview?.inboundCount ?? 0), 0),
+        totalRelays: items.reduce((sum, i) => sum + i.relayCount, 0),
+        totalTodayBytes: items.reduce((sum, i) => sum + (i.overview?.todayBytes ?? 0), 0),
+      };
+    });
+  }, [visibleNodes, relaysQuery.data, nodeCascadeMap]);
 
   // The crumb carries the fleet in two numbers. It follows the sub-view: the
   // cascades side counts cascades, not boxes.
@@ -577,7 +599,7 @@ export function NodesPage() {
         ? [t('pageMeta.noData')]
         : [
             t('pageMeta.vps', { count: fleetFacts.vps }),
-            t('pageMeta.nodeCountries', { count: fleetFacts.countries }),
+            t('pageMeta.logicalNodes', { count: fleetFacts.logical }),
           ],
   );
 
@@ -672,6 +694,8 @@ export function NodesPage() {
           {view === 'nodes' ? (
             <>
               <BarFact value={fact(fleetFacts.vps)} label={t('nodes.bar.vps')} />
+              <BarDot />
+              <BarFact value={fact(fleetFacts.logical)} label={t('nodes.bar.logical')} />
               <BarDot />
               <BarFact value={fact(fleetFacts.online)} label={t('nodes.bar.online')} accent={MOSS} />
               <BarDot soft="mid" />
@@ -927,87 +951,29 @@ export function NodesPage() {
           }
         />
       ) : layout === 'cards' ? (
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3, xl: 4 }} spacing="md">
-          {visibleNodes.map((n) => {
-            // Synthesise a DashboardNode shape if metrics haven't arrived yet -
-            // card still renders with status from /api/nodes, just shows
-            // metrics placeholder.
-            const dashNode = n.overview ?? {
-              id: n.id,
-              name: n.name,
-              status: n.status,
-              countryCode: n.countryCode,
-              lastStatusChange: n.lastStatusChange,
-              inboundCount: 0,
-              todayBytes: 0,
-              metrics: null,
-            };
-            const regionLabel = n.regionId
-              ? (regionsById.get(n.regionId)?.code ?? null)
-              : null;
-            const cascade = nodeCascadeMap.get(n.id);
-            return (
-              <NodeCard
-                key={n.id}
-                node={{
-                  ...dashNode,
-                  // Статус и его причина из одного ответа (/api/nodes), иначе
-                  // значок из обзора и причина из списка расходятся на тик
-                  // (E38). Обзор остаётся для своих счётчиков и метрик.
-                  status: n.status,
-                  lastStatusChange: n.lastStatusChange,
-                  rawId: n.id,
-                  address: n.address,
-                  regionLabel,
-                  cascadeLabel: cascade ? `${cascade.name} · ${cascade.role}` : null,
-                  coreVersion: n.coreVersion ?? null,
-                  // Все ядра ноды в углу карточки (E44): по отчёту, когда он
-                  // полный, иначе намерение (E45). Версии из отчёта.
-                  engines: cardEngineSet(n.intendedEngines, n.cores?.cores),
-                  cores: n.cores?.cores,
-                  // Restart tally + memory headroom of the core. Lives on
-                  // /api/nodes, not on the overview blob, so it refreshes on
-                  // the nodes query's own tick.
-                  coreRestarts: n.coreRestarts ?? null,
-                  // Отказ ядра берётся с /api/nodes, а не с обзорного блоба:
-                  // на обзоре его нет, и вывести его из статуса нельзя, потому
-                  // что нода с отвергнутым конфигом остаётся online.
-                  syncRefusal: refusalOf(n),
-                  // Цепь читается парой полей ноды, и эта же пара молчит у
-                  // всех, кому блок цепи не посылали.
-                  chain: chainFacts(n),
-                  // Гео: намерение против факта. Знает ли сервер поле, говорит
-                  // `fields` конверта (или ключ у ноды у сервера старше); не
-                  // знает - карточка молчит, а не пишет «нет данных» всему парку.
-                  geo: nodeGeoFacts(n, geoKnown),
-                  // `null` значит «карточке сказать нечего», и решает это одна
-                  // функция: «политики нет» и «политика не работает» слишком
-                  // легко спутать, чтобы разбирать их в разметке.
-                  policyReach: policyBadgeFacts(n),
-                  // Сертификат mTLS: значок только там, где горит (A-221).
-                  certAlarm: certAlarm(n, now),
-                  multiplier: n.consumptionMultiplier,
-                  // Причина статуса словами сервера, с /api/nodes.
-                  statusMessage: n.lastStatusMessage,
-                  protocol: n.protocol,
-                  maxUsers: n.maxUsers ?? null,
-                  // approxUsers: capacity bar source. Real per-node user
-                  // counter lands with slice 28; here we reuse the today's
-                  // bytes-driven inbound count as a placeholder so the bar
-                  // shows *something* meaningful - admins prefer "looks
-                  // approximately right" over "shows nothing".
-                  approxUsers: dashNode.inboundCount ?? 0,
-                }}
-                onEdit={() => navigate(`/nodes/${n.id}`)}
-                onDelete={() => handleDelete(n)}
-                onRefreshBootstrap={() => handleRefreshBootstrap(n)}
-                refreshLoading={
-                  refreshBootstrapMutation.isPending &&
-                  refreshBootstrapMutation.variables?.id === n.id
-                }
-              />
-            );
-          })}
+        <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
+          {physicalGroups.map((group) => (
+            <PhysicalServerCard
+              key={group.key}
+              label={group.label}
+              countryCode={group.countryCode}
+              address={group.address}
+              publicIp={group.publicIp}
+              items={group.items}
+              metrics={group.metrics ?? null}
+              cpuStealPercent={group.cpuStealPercent}
+              totalBindings={group.totalBindings}
+              totalRelays={group.totalRelays}
+              totalTodayBytes={group.totalTodayBytes}
+              formatBytes={formatBytes}
+              onEdit={(node) => navigate(`/nodes/${node.id}`)}
+              onDelete={handleDelete}
+              onRefreshBootstrap={handleRefreshBootstrap}
+              refreshLoadingId={
+                refreshBootstrapMutation.isPending ? refreshBootstrapMutation.variables?.id ?? null : null
+              }
+            />
+          ))}
         </SimpleGrid>
       ) : (
         <Table.ScrollContainer

@@ -186,6 +186,8 @@ export const common = {
     overviewRefresh: 'refresh {{n}}s',
     vps_one: '{{count}} VPS',
     vps_other: '{{count}} VPS',
+    logicalNodes_one: '{{count}} logical node',
+    logicalNodes_other: '{{count}} logical nodes',
     nodeCountries_one: '{{count}} country',
     nodeCountries_other: '{{count}} countries',
     cascades_one: '{{count}} cascade',

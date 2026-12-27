@@ -371,16 +371,20 @@ function DashboardContent({ data }: { data: DashboardOverview }) {
         />
         <StatCard
           icon={<IconServer2 size={20} />}
-          accent={system.onlineNodeCount === system.totalNodeCount ? MOSS : AMBER}
-          label={t('dashboard.hero.nodesOnline')}
-          value={`${system.onlineNodeCount}`}
-          unit={`/ ${system.totalNodeCount}`}
-          hint={
-            system.onlineNodeCount === system.totalNodeCount
-              ? t('dashboard.hero.allNodesUp')
-              : t('dashboard.hero.someNodesDown')
+          accent={
+            (system.onlinePhysicalServerCount ?? system.onlineNodeCount) ===
+            (system.totalPhysicalServerCount ?? system.totalNodeCount)
+              ? MOSS
+              : AMBER
           }
-          hintColor={system.onlineNodeCount === system.totalNodeCount ? MOSS : AMBER}
+          label={t('dashboard.hero.serversOnline')}
+          value={`${system.onlinePhysicalServerCount ?? system.onlineNodeCount}`}
+          unit={`/ ${system.totalPhysicalServerCount ?? system.totalNodeCount}`}
+          hint={t('dashboard.hero.logicalNodesHint', {
+            online: system.onlineNodeCount,
+            total: system.totalNodeCount,
+          })}
+          hintColor={MOSS}
         />
       </SimpleGrid>
 
