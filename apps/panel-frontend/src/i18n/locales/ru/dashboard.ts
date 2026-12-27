@@ -12,6 +12,8 @@ export const dashboard = {
       trafficNoData: 'нет данных за вчера',
       activeUsers: 'Действующих аккаунтов',
       ofTotal: 'из {{total}} всего',
+      serversOnline: 'Серверов онлайн',
+      logicalNodesHint: 'Логических нод: {{online}} / {{total}}',
       nodesOnline: 'Ноды онлайн',
       allNodesUp: 'Все ноды отвечают',
       someNodesDown: 'Часть нод недоступна',

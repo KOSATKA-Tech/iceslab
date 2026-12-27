@@ -12,6 +12,8 @@ export const dashboard = {
       trafficNoData: 'no data yet',
       activeUsers: 'Valid accounts',
       ofTotal: 'of {{total}} total',
+      serversOnline: 'Servers online',
+      logicalNodesHint: 'Logical nodes: {{online}} / {{total}}',
       nodesOnline: 'Nodes online',
       allNodesUp: 'All nodes responding',
       someNodesDown: 'Some nodes unreachable',

@@ -57,6 +57,8 @@ const overviewResponseSchema = {
       properties: {
         onlineNodeCount: { type: 'number' },
         totalNodeCount: { type: 'number' },
+        totalPhysicalServerCount: { type: 'number' },
+        onlinePhysicalServerCount: { type: 'number' },
       },
     },
     inventory: {
@@ -86,6 +88,7 @@ const overviewResponseSchema = {
           lastStatusChange: nullableStr,
           inboundCount: { type: 'number' },
           todayBytes: { type: 'number' },
+          cpuStealPercent: { type: ['number', 'null'] },
           metrics: { type: ['object', 'null'], additionalProperties: true },
         },
       },
