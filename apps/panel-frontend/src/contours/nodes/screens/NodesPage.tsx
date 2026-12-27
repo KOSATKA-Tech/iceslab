@@ -48,7 +48,7 @@ import { LoadFailedLine } from '@/ui/LoadFailed';
 import { showNodeDeleteFailed } from '@/contours/nodes/components/nodeDeleteToast';
 import { cascadeEntryNodeIds, cascadeMemberships } from '@/lib/domain/cascadeMembership';
 import { listRelays } from '@/lib/domain/relays';
-import { groupByPhysicalServer, physicalServerKey } from '@/contours/nodes/lib/physicalServers';
+import { groupByPhysicalServer } from '@/contours/nodes/lib/physicalServers';
 import { buildPhysicalNodeCardData, relayCountsForNode } from '@/contours/nodes/components/physicalServerCardModel';
 import { PhysicalServerCard } from '@/contours/nodes/components/PhysicalServerCard';
 import { CascadesPanel } from '@/contours/nodes/components/CascadesPanel';
