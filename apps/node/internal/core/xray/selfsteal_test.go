@@ -2,12 +2,21 @@ package xray
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -194,5 +203,110 @@ func TestBuildSelfStealHandler_UpstreamErrorFallsBackToStatic(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if !strings.Contains(rec.Body.String(), "It works!") {
 		t.Errorf("expected static fallback on upstream error, got %q", rec.Body.String())
+	}
+}
+
+// writeTestLineage writes a PEM cert/key pair under root/<domain>, mimicking
+// certbot's /etc/letsencrypt/live layout, with the given issuer organization.
+func writeTestLineage(t *testing.T, root, domain, org string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 96))
+	if err != nil {
+		t.Fatalf("serial: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: domain, Organization: []string{org}},
+		DNSNames:              []string{domain},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(90 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatalf("create cert: %v", err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatalf("marshal key: %v", err)
+	}
+	dir := filepath.Join(root, domain)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	if err := os.WriteFile(filepath.Join(dir, "fullchain.pem"), certPEM, 0o600); err != nil {
+		t.Fatalf("write cert: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "privkey.pem"), keyPEM, 0o600); err != nil {
+		t.Fatalf("write key: %v", err)
+	}
+}
+
+// TestSelfSteal_UsesLetsEncryptCertAndReloads verifies that a certbot lineage
+// is preferred over the generated self-signed cert and that a renewal on disk
+// is served without restarting the fallback (the certbot deploy hook only
+// renews files; the running agent must not keep the old cert).
+func TestSelfSteal_UsesLetsEncryptCertAndReloads(t *testing.T) {
+	root := t.TempDir()
+	origRoot := selfStealCertRoot
+	selfStealCertRoot = root
+	defer func() { selfStealCertRoot = origRoot }()
+	writeTestLineage(t, root, "node.example.com", "Let's Encrypt Test")
+
+	var boundAddr string
+	orig := selfStealListen
+	selfStealListen = func(_ string) (net.Listener, error) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, err
+		}
+		boundAddr = ln.Addr().String()
+		return ln, nil
+	}
+	defer func() { selfStealListen = orig }()
+
+	srv, err := startSelfSteal(selfStealAddr, []selfStealSite{{names: []string{"node.example.com"}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("startSelfSteal: %v", err)
+	}
+	defer func() { _ = srv.stop(context.Background()) }()
+
+	orgOf := func() string {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 500 * time.Millisecond}, "tcp", boundAddr,
+				&tls.Config{InsecureSkipVerify: true, ServerName: "node.example.com"})
+			if err == nil {
+				defer conn.Close()
+				st := conn.ConnectionState()
+				if len(st.PeerCertificates) == 0 || len(st.PeerCertificates[0].Subject.Organization) == 0 {
+					t.Fatalf("no organization in peer cert")
+				}
+				return st.PeerCertificates[0].Subject.Organization[0]
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("tls dial: %v", err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	if got := orgOf(); got != "Let's Encrypt Test" {
+		t.Fatalf("served cert org = %q, want Let's Encrypt Test (LE lineage must win over self-signed)", got)
+	}
+	// Simulate a deploy-hook renewal changing the lineage files in place.
+	time.Sleep(10 * time.Millisecond)
+	writeTestLineage(t, root, "node.example.com", "Let's Encrypt Renewed 2027")
+	if got := orgOf(); got != "Let's Encrypt Renewed 2027" {
+		t.Fatalf("served cert org after renewal = %q, want reloaded lineage", got)
 	}
 }
