@@ -26,7 +26,7 @@ import { buildSubscriptionPage } from './subscription.page.js';
 import { subscriptionUrl } from './subscription.link.js';
 import { linkWithDescription } from './subscription.description.js';
 import { endpointsForFormat, isPlainXray, withoutDescription, type SubscriptionEndpoint } from './subscription.formats.js';
-import { buildAutoCandidates } from './auto-optimal.js';
+import { buildAutoCandidates, pickAutoFallbackCandidate } from './auto-optimal.js';
 import { fetchAutoQuality } from './auto-quality.js';
 import { publicAppCatalog } from './app-catalog.js';
 import { endpointId, pickServer } from './endpoint-identity.js';
@@ -119,16 +119,14 @@ async function buildAutoXrayConfig(
   const quality = await fetchAutoQuality();
   const built = buildAutoCandidates((opts.autoPool ?? served).filter(isAutoOptimalEndpoint), policy, quality.samples);
   if (built.candidates.length === 0) return null;
-  // Warm-up/all-dead fallback: prefer a relayed foreign candidate on the
-  // operator's primary (lowest numeric priority) relay route, taken from the
-  // quality-ordered candidates. Direct Istanbul is unreachable from some RU
-  // networks, and the TCP entry on exit3 is blocked from Rostelecom, so taking
-  // whichever candidate happened to sort first turned the first connection
-  // after app start into a 5s TLS hang. Fallback stays foreign; never direct/RU.
-  const byPriority = built.candidates
-    .filter((c) => c.relayId !== null && c.relayPriority !== null)
-    .sort((a, b) => (a.relayPriority! - b.relayPriority!));
-  const fallbackCandidate = byPriority[0] ?? built.candidates.find((c) => c.relayId !== null) ?? built.candidates[0];
+  // Warm-up/all-dead fallback: pick a relayed foreign candidate on a DIFFERENT
+  // ingress host than the primary lowest-priority relay group. The old choice
+  // was the lowest-priority relay itself (exit3); when exit3 was blackholed
+  // before the client started, the first request hit that dead fallbackTag and
+  // hung until connect timeout, even though the Moscow ingress was healthy.
+  // With one ingress only the old choice is kept; fallback stays foreign and
+  // never direct/RU.
+  const fallbackCandidate = pickAutoFallbackCandidate(built.candidates);
   const text = buildXrayJson(
     built.candidates.map((c) => c.endpoint),
     {
