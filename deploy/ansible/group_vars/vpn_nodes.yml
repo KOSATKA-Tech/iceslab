@@ -1,6 +1,15 @@
 # Defaults for the VPN fleet. Per-host facts (address, role, engines, mgmt
 # address, TCP forwarding) live in the inventory.
 
+# ───── Kernel sysctl ─────
+# Disable client-side TCP Fast Open on VPN exits: Xray emits
+# sockopt.tcpFastOpen=true, and on the Istanbul upstream TFO SYNs were
+# intermittently dropped (captured SYN retransmits), turning a ~1 s retransmit
+# into a 3 s stall for every protocol behind exit6. Kernel-level 0 overrides
+# the socket option without touching the node-agent config.
+kosatka_sysctl_settings:
+  net.ipv4.tcp_fastopen: 0
+
 # ───── Node agent ─────
 node_repo_dir: "/opt/iceslab-node"
 node_mtls_port: 1337
@@ -30,9 +39,9 @@ node_panel_ips_arg: "{{ kosatka_panel_public_ips | join(',') }}"
 # provision-node.yml sets this to true and needs a fresh bootstrap token.
 node_install_agent: false
 # sha256 of /usr/local/bin/iceslab-node the fleet is expected to run. Empty
-# means "do not check". Production nodes run
-# 643bb072ec6a76ce4d4b07ebe5f27811c74ef4aad965936373aa16eb509b1ef0.
-node_agent_binary_sha256: "643bb072ec6a76ce4d4b07ebe5f27811c74ef4aad965936373aa16eb509b1ef0"
+# means "do not check". Production nodes run the self-steal LE lineage build
+# (PR #62): 14397a9d4365114e1f689cb681d4c252e7a249690ed456060faafad529484df9.
+node_agent_binary_sha256: "14397a9d4365114e1f689cb681d4c252e7a249690ed456060faafad529484df9"
 
 # ───── Management WireGuard ─────
 # Only the node side is managed here. The hub side on the panel lives in

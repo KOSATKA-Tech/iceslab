@@ -19,20 +19,18 @@ scrape_configs:
     static_configs:
       - targets: ['127.0.0.1:9100']
         labels: {host: bot, hostname: bot, node_id: mgmt-bot, country: ru, city: Novosibirsk, role: management, provider: global-internet, protocol: management}
-      - targets: ['10.78.0.1:9100']
+      - targets: ['62.60.187.171:9100']
         labels: {host: panel, hostname: panel, node_id: mgmt-panel, country: ru, city: Kemerovo, role: panel, provider: global-internet, protocol: management}
       - targets: ['157.22.241.34:9100']
         labels: {host: moscow, hostname: moscow, node_id: transit-ru-moscow, country: ru, city: Moscow, role: transit, provider: global-internet, protocol: xray}
-      - targets: ['95.182.80.221:9100']
-        labels: {host: riga2, hostname: riga2, node_id: exit13, country: lv, city: Riga, role: entry, provider: legacy-riga, protocol: xray,hysteria,amneziawg}
       - targets: ['78.153.149.192:9100']
         labels: {host: exit5, hostname: exit5, node_id: web-exit5, country: ru, city: Moscow, role: web, provider: ru5, protocol: web}
   # Foreign nodes are scraped through the monitoring relay on exit3 via the
-  # mgmt WireGuard address (10.77.0.13:3129): the bot host can reach exit3
+  # mgmt WireGuard address (62.60.187.171:3129): the bot host can reach exit3
   # over mgmt, and exit3 reaches the foreign exit node_exporters. Same labels
   # and alerts as the local job.
   - job_name: node_remote
-    proxy_url: http://10.77.0.13:3129
+    proxy_url: http://62.60.187.171:3129
     static_configs:
       - targets: ['132.243.160.174:9100']
         labels: {host: frankfurt, hostname: frankfurt, node_id: exit-de, country: de, city: Frankfurt, role: exit, provider: edge-core, protocol: xray,hysteria,amneziawg}
@@ -42,6 +40,8 @@ scrape_configs:
         labels: {host: istanbul, hostname: istanbul, node_id: exit-tr, country: tr, city: Istanbul, role: exit, provider: global-connectivity, protocol: xray,hysteria,amneziawg}
       - targets: ['10.77.0.13:9100']
         labels: {host: riga, hostname: riga, node_id: entry-lv, country: lv, city: Riga, role: entry, provider: cloud, protocol: xray,hysteria,amneziawg}
+      - targets: ['95.182.80.221:9100']
+        labels: {host: riga2, hostname: riga2, node_id: exit13, country: lv, city: Riga, role: entry, provider: legacy-riga, protocol: xray,hysteria,amneziawg}
     relabel_configs:
       - target_label: monitor_path
         replacement: internal_tunnel
@@ -54,40 +54,17 @@ scrape_configs:
         labels: {probe: de-reality-raw, host: frankfurt, country: de}
       - targets: ['exit7.kosatka.tech:2053']
         labels: {probe: de-tls-vision, host: frankfurt, country: de}
-      - targets: ['exit7.kosatka.tech:31043']
-        labels: {probe: nl-reality-via-de, host: netherlands, country: nl}
-      - targets: ['exit3.kosatka.tech:32043']
-        labels: {probe: tr-reality-via-lv, host: istanbul, country: tr}
-      - targets: ['exit3.kosatka.tech:32053']
-        labels: {probe: tr-xhttp-via-lv, host: istanbul, country: tr}
       - targets: ['exit3.kosatka.tech:443']
         labels: {probe: lv-reality-raw, host: riga, country: lv}
       - targets: ['exit3.kosatka.tech:8444']
         labels: {probe: lv-xhttp, host: riga, country: lv}
-      # Declarative relay routes (Riga entries → DE/NL/TR exits).
-      - targets: ['exit3.kosatka.tech:32063']
-        labels: {probe: relay-riga-de-reality, host: riga, country: lv, via: riga, exit: de}
-      - targets: ['exit3.kosatka.tech:32064']
-        labels: {probe: relay-riga-nl-reality, host: riga, country: lv, via: riga, exit: nl}
-      - targets: ['exit3.kosatka.tech:32065']
-        labels: {probe: relay-riga-de-tls, host: riga, country: lv, via: riga, exit: de}
-      - targets: ['exit3.kosatka.tech:32043']
-        labels: {probe: relay-riga-tr-reality, host: riga, country: lv, via: riga, exit: tr}
-      - targets: ['exit13.kosatka.tech:32163']
-        labels: {probe: relay-riga2-de-reality, host: riga2, country: lv, via: riga2, exit: de}
-      - targets: ['exit13.kosatka.tech:32164']
-        labels: {probe: relay-riga2-nl-reality, host: riga2, country: lv, via: riga2, exit: nl}
-      - targets: ['exit13.kosatka.tech:32165']
-        labels: {probe: relay-riga2-de-tls, host: riga2, country: lv, via: riga2, exit: de}
-      - targets: ['exit13.kosatka.tech:32143']
-        labels: {probe: relay-riga2-tr-reality, host: riga2, country: lv, via: riga2, exit: tr}
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
       - source_labels: [__param_target]
         target_label: instance
       - target_label: __address__
-        replacement: 10.77.0.13:3129
+        replacement: 62.60.187.171:3129
       - target_label: monitor_path
         replacement: internal_tunnel
   - job_name: blackbox_tcp_local
@@ -97,6 +74,11 @@ scrape_configs:
     static_configs:
       - targets: ['127.0.0.1:2222']
         labels: {probe: bot-ssh, host: bot}
+      # Moscow ingress TCP listeners probed from the bot host (RU network).
+      - targets: ['157.22.241.34:33163']
+        labels: {probe: moscow-frankfurt-reality, host: moscow, country: ru, via: moscow, exit: de}
+      - targets: ['157.22.241.34:33165']
+        labels: {probe: moscow-frankfurt-tls, host: moscow, country: ru, via: moscow, exit: de}
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -147,7 +129,7 @@ scrape_configs:
       - source_labels: [__param_target]
         target_label: instance
       - target_label: __address__
-        replacement: 10.77.0.13:3129
+        replacement: 62.60.187.171:3129
       - target_label: monitor_path
         replacement: internal_tunnel
   - job_name: blackbox_https_cert_local

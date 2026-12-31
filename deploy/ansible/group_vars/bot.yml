@@ -34,7 +34,10 @@ ssh_allow_agent_forwarding: false
 # are reached from the bot's Docker network, and roles/bot adds that rule once
 # compose has created the network and its subnet is known.
 kosatka_ufw_rules_from_sources:
-  - {port: "{{ kosatka_ssh_port }}", proto: tcp, action: limit, sources: "{{ kosatka_ssh_allowlist }}"}
+  # Explicit allow (not limit) for the trusted admin allowlist: ufw limit
+  # rejects after 6 new connections per 30 s, which broke SSH/Ansible bursts
+  # through the exit13 jump host. fail2ban still protects pubkey auth.
+  - {port: "{{ kosatka_ssh_port }}", proto: tcp, action: allow, sources: "{{ kosatka_ssh_allowlist }}"}
   # Grafana is bound to the management address and proxied by the panel.
   - {port: 3000, proto: tcp, action: allow, sources: ["{{ kosatka_mgmt_panel_network }}"]}
   # Panel's Auto · Optimal server quality filter reads Prometheus over mon0.

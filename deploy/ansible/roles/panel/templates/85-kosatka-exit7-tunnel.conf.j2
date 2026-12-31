@@ -1,0 +1,10 @@
+Match User kosatka-exit7-tunnel
+    AllowTcpForwarding yes
+    GatewayPorts clientspecified
+    PermitOpen 127.0.0.1:443
+    PermitListen 172.18.0.1:31337 172.18.0.1:31437 172.18.0.1:31438 172.18.0.1:31439 172.18.0.1:31440 172.18.0.1:31441 172.18.0.1:31442
+    MaxSessions 0
+    AuthenticationMethods publickey
+    AllowStreamLocalForwarding no
+    PermitTunnel no
+Match all

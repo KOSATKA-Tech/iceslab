@@ -1,0 +1,24 @@
+---
+# Moscow RU ingress relay (PR overnight 2026-12-30/31), moved into Ansible.
+exit11_relay_enabled: true
+exit11_relay_xray_version: "26.11.9"
+exit11_relay_xray_zip_url: "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip"
+exit11_relay_xray_zip_sha256: "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
+exit11_relay_xray_binary_sha256: "e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d"
+exit11_relay_hy2_auth: "{{ vault_exit11_relay_hy2_auth }}"
+exit11_relay_salamander_password: "{{ vault_exit11_relay_salamander_password }}"
+exit11_relay_legacy_units:
+  - kosatka-relay.service
+  - kosatka-riga-hy2-relay.service
+  - kosatka-auto-private-egress.service
+  - kosatka-auto-sealed-route.service
+
+# RU-network probe on exit11 (Moscow vantage) checks the exit3 ingress.
+ru_ingress_probe_enabled: true
+ru_ingress_probe_vantage: "moscow"
+ru_ingress_probe_targets: "exit3"
+ru_ingress_probe_xray_bin: "/usr/local/bin/xray-26.11.9"
+
+# Temporary scoped admin SSH from the owner's home (same as UFW on host).
+# Keep in host_vars so Ansible does not drift; remove when home IP changes.
+# (Existing operator rule; not a secret.)

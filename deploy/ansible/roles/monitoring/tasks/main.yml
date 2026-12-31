@@ -212,3 +212,9 @@
     enabled: true
     state: started
     daemon_reload: true
+
+# ───── RU-network ingress probe (Novosibirsk vantage -> Moscow ingress) ─────
+
+- name: Configure the RU-network ingress probe
+  ansible.builtin.import_tasks: ru_ingress_probe.yml
+  when: ru_probe_enabled | default(true) | bool

@@ -1,0 +1,116 @@
+---
+# Moscow ingress relay: versioned Xray 26.11.9, Hysteria2 FinalMask tunnel to
+# Frankfurt (and the unused NL outbound kept for parity with the panel), local
+# loopback-only listeners 10.77.0.1:443/2053 that the panel node-agent DNATs
+# from public 33163/33165. All secrets come from vault variables.
+- name: Refuse to run without the exit11 relay secrets
+  ansible.builtin.assert:
+    that:
+      - exit11_relay_hy2_auth | default('') | length > 0
+      - exit11_relay_salamander_password | default('') | length > 0
+      - "'REPLACE_ME' not in (exit11_relay_hy2_auth | string)"
+      - "'REPLACE_ME' not in (exit11_relay_salamander_password | string)"
+    fail_msg: >-
+      Нужны vault-переменные vault_exit11_relay_hy2_auth и
+      vault_exit11_relay_salamander_password (см. secrets.example.yml).
+
+- name: Create the exit11 relay directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/kosatka-exit11-relay
+    - /opt/kosatka-exit11-relay
+
+- name: Download the pinned Xray zip for exit11
+  ansible.builtin.get_url:
+    url: "{{ exit11_relay_xray_zip_url }}"
+    dest: "/opt/kosatka-exit11-relay/xray-{{ exit11_relay_xray_version }}.zip"
+    checksum: "sha256:{{ exit11_relay_xray_zip_sha256 }}"
+    mode: "0644"
+
+- name: Unpack the pinned Xray for exit11
+  ansible.builtin.unarchive:
+    src: "/opt/kosatka-exit11-relay/xray-{{ exit11_relay_xray_version }}.zip"
+    dest: "/opt/kosatka-exit11-relay/xray-{{ exit11_relay_xray_version }}"
+    remote_src: true
+    creates: "/opt/kosatka-exit11-relay/xray-{{ exit11_relay_xray_version }}/xray"
+
+- name: Install the versioned exit11 Xray binary
+  ansible.builtin.copy:
+    src: "/opt/kosatka-exit11-relay/xray-{{ exit11_relay_xray_version }}/xray"
+    dest: "/usr/local/bin/xray-{{ exit11_relay_xray_version }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  register: exit11_relay_binary
+
+- name: Verify the installed Xray binary checksum
+  ansible.builtin.command: "sha256sum /usr/local/bin/xray-{{ exit11_relay_xray_version }}"
+  changed_when: false
+  check_mode: false
+  register: exit11_relay_binary_sum
+
+- name: Refuse to run with a wrong Xray binary
+  ansible.builtin.assert:
+    that:
+      - exit11_relay_binary_sum.stdout.split()[0] == exit11_relay_xray_binary_sha256
+    fail_msg: >-
+      /usr/local/bin/xray-{{ exit11_relay_xray_version }} has
+      {{ exit11_relay_binary_sum.stdout.split()[0] }}, expected
+      {{ exit11_relay_xray_binary_sha256 }}.
+
+- name: Render the exit11 relay config
+  ansible.builtin.template:
+    src: exit11-relay-xray.json.j2
+    dest: /etc/kosatka-exit11-relay/xray.json
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: vpn_node restart exit11 relay
+
+- name: Install the exit11 relay unit
+  ansible.builtin.template:
+    src: kosatka-exit11-relay.service.j2
+    dest: /etc/systemd/system/kosatka-exit11-relay.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: vpn_node reload systemd
+
+- name: Disable the superseded exit11 legacy units
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop: "{{ exit11_relay_legacy_units | default([]) }}"
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Enable and start the exit11 relay
+  ansible.builtin.systemd:
+    name: kosatka-exit11-relay.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Open the exit11 relay ports in UFW (idempotent)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    changed=0
+    for rule in "443/tcp" "2053/tcp"; do
+      out="$(ufw allow "$rule" 2>&1 || true)"
+      case "$out" in *"Skipping adding existing rule"*) ;; *) changed=1 ;; esac
+    done
+    echo "ufw_changed=${changed}"
+  args:
+    executable: /bin/bash
+  register: exit11_relay_ufw
+  changed_when: "'ufw_changed=1' in exit11_relay_ufw.stdout"
+  when: not ansible_check_mode

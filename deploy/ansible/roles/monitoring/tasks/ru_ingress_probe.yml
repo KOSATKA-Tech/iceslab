@@ -1,0 +1,85 @@
+---
+# Novosibirsk vantage probe (bot host, RU network): checks Moscow ingress ->
+# Frankfurt route (Reality 33163 + TLS 33165) every 60 seconds.
+- name: Create the RU ingress probe directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /opt/kosatka-ru-probe
+    - /etc/kosatka-ru-probe
+
+- name: Check the RU probe subscription URL file
+  ansible.builtin.stat:
+    path: /etc/kosatka-ru-probe/sub_url
+  register: monitoring_ru_probe_sub
+
+- name: Refuse to enable the RU probe without a subscription URL
+  ansible.builtin.assert:
+    that:
+      - monitoring_ru_probe_sub.stat.exists
+    fail_msg: >-
+      Нет /etc/kosatka-ru-probe/sub_url. Ссылка подписки содержит токен и
+      кладётся вручную (0600 root), как /etc/kosatka-probe/sub_url.
+
+- name: Download the pinned Xray zip for the RU probe
+  ansible.builtin.get_url:
+    url: "{{ probe_xray_url }}"
+    dest: "/opt/kosatka-ru-probe/xray-{{ probe_xray_version }}.zip"
+    checksum: "sha256:{{ probe_xray_sha256 }}"
+    mode: "0644"
+
+- name: Unpack the pinned Xray for the RU probe
+  ansible.builtin.unarchive:
+    src: "/opt/kosatka-ru-probe/xray-{{ probe_xray_version }}.zip"
+    dest: "/opt/kosatka-ru-probe/xray-{{ probe_xray_version }}"
+    remote_src: true
+    creates: "/opt/kosatka-ru-probe/xray-{{ probe_xray_version }}/xray"
+
+- name: Install the RU probe Xray binary
+  ansible.builtin.copy:
+    src: "/opt/kosatka-ru-probe/xray-{{ probe_xray_version }}/xray"
+    dest: "/opt/kosatka-ru-probe/xray-26.11.9"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the RU ingress probe script
+  ansible.builtin.copy:
+    src: "{{ kosatka_repo_root }}/monitoring/scripts/kosatka-ru-ingress-probe.py"
+    dest: /opt/kosatka-ru-probe/kosatka-ru-ingress-probe.py
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render the RU ingress probe environment
+  ansible.builtin.template:
+    src: ru-ingress-probe.env.j2
+    dest: /etc/kosatka-ru-probe/env
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Install the RU ingress probe units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - kosatka-ru-ingress-probe.service
+    - kosatka-ru-ingress-probe.timer
+  notify: monitoring reload systemd
+
+- name: Enable the RU ingress probe timer
+  ansible.builtin.systemd:
+    name: kosatka-ru-ingress-probe.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode

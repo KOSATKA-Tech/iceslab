@@ -2,3 +2,8 @@
 - name: panel reload systemd
   ansible.builtin.systemd:
     daemon_reload: true
+
+- name: panel reload sshd
+  ansible.builtin.service:
+    name: ssh
+    state: reloaded

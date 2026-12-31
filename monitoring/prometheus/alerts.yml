@@ -2,7 +2,7 @@ groups:
   - name: kosatka-infrastructure
     rules:
       - alert: NodeExporterDown
-        expr: up{job=~"node|node_remote"} == 0
+        expr: (up{job="node"} == 0 or (up{job="node_remote"} == 0 and on() max(up{job="node_remote"}) == 1)) unless on(host) (ALERTS{alertname="PanelHealthDown",alertstate="firing"} == 1)
         for: 2m
         keep_firing_for: 5m
         labels: {severity: warning, scope: host}
@@ -13,6 +13,18 @@ groups:
           current: "node_exporter недоступен"
           threshold: "up == 1"
           description: "Prometheus не может опросить node_exporter на {{ $labels.host }} дольше 2 минут."
+      - alert: MonitoringRelayDown
+        expr: max(up{job="node_remote"}) == 0 unless on() ALERTS{alertname="PanelHealthDown",alertstate="firing"}
+        for: 2m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: monitor, host: panel}
+        annotations:
+          summary: "Недоступен relay мониторинга внешних узлов"
+          problem: "Prometheus не может опросить ни один внешний узел через relay мониторинга"
+          current: "все цели node_remote недоступны"
+          threshold: "хотя бы одна цель up"
+          impact: "метрики внешних узлов и часть blackbox-проверок не собираются; это сбой мониторинга, не обязательно VPN"
+          description: "Все цели job=node_remote недоступны. Проверьте relay на panel (10.78.0.1:3129) и цепочку panel→exit13:43129→exit3:3129. Индивидуальные алерты внешних узлов подавлены, чтобы не плодить ложные срабатывания."
       - alert: VpnServiceDown
         expr: kosatka_service_up{host!="moscow"} == 0 and on(instance) up{job=~"node|node_remote"} == 1
         for: 3m
@@ -38,7 +50,7 @@ groups:
           threshold: "процесс запущен"
           description: "Ядро {{ $labels.process }} не запущено на {{ $labels.host }} дольше 3 минут."
       - alert: VpnEndpointProbeFailed
-        expr: probe_success{job="blackbox_tcp"} == 0
+        expr: probe_success{job="blackbox_tcp"} == 0 and on() max(up{job="node_remote"}) == 1
         for: 5m
         keep_firing_for: 5m
         labels: {severity: warning, scope: relay}
@@ -158,7 +170,7 @@ groups:
           impact: "подключение через маршрут работает медленно"
           description: "Средняя задержка TCP-проверки {{ $labels.probe }} выше 1.2 с дольше 15 минут."
       - alert: VpnProbeStale
-        expr: time() - max(kosatka_vpn_probe_timestamp_seconds) > 1800 or absent(kosatka_vpn_probe_timestamp_seconds)
+        expr: (time() - max(kosatka_vpn_probe_timestamp_seconds) > 1800 or (absent(kosatka_vpn_probe_timestamp_seconds) and on() max(kosatka_vpn_probe_run_success) == 1)) and on() max(up{job="node_remote"}) == 1
         for: 5m
         keep_firing_for: 5m
         labels: {severity: warning, scope: probe}
@@ -262,7 +274,7 @@ groups:
   - name: kosatka-incident-triage
     rules:
       - alert: RelayHostDegraded
-        expr: count by(host) (probe_success{job="blackbox_tcp",probe=~"relay-.*"} == 0) >= 2
+        expr: count by(host) (probe_success{job="blackbox_tcp",probe=~"relay-.*"} == 0) >= 2 and on() max(up{job="node_remote"}) == 1
         for: 5m
         keep_firing_for: 5m
         labels: {severity: critical, scope: relay}
@@ -309,6 +321,44 @@ groups:
           threshold: "30% от baseline (≤ 0.3×)"
           impact: "медленная загрузка и обрывы у абонентов"
           description: "Средняя скорость профиля {{ $labels.label }} ({{ $labels.profile }}) ниже 30% от его индивидуального baseline дольше 30 минут."
+      # RU-network ingress probes (bot Novosibirsk -> Moscow -> Frankfurt;
+      # exit11 Moscow -> exit3 Riga). Each route carries its own timestamp;
+      # alerts are evaluated only while the individual series is fresh.
+      - alert: RuIngressProbeFailed
+        expr: kosatka_ru_ingress_success == 0 and (time() - kosatka_ru_ingress_timestamp_seconds < 300)
+        for: 5m
+        keep_firing_for: 5m
+        labels: {severity: warning, scope: ingress}
+        annotations:
+          summary: "RU-проба: ingress {{ $labels.ingress }} ({{ $labels.route }}) недоступен из {{ $labels.vantage }}"
+          problem: "клиентская доступность ingress {{ $labels.ingress }} из российской сети не подтверждается"
+          impact: "клиенты из данной российской сети не могут подключиться к ingress {{ $labels.ingress }}"
+          current: "0"
+          threshold: "1"
+          description: "Проба {{ $labels.vantage }} -> {{ $labels.ingress }} ({{ $labels.route }}) не проходит дольше 5 минут; exit IP не совпал или запрос не прошёл."
+      - alert: MoscowFrankfurtProbeFailed
+        expr: kosatka_ru_ingress_success{ingress="moscow"} == 0 and (time() - kosatka_ru_ingress_timestamp_seconds < 300)
+        for: 3m
+        keep_firing_for: 5m
+        labels: {severity: critical, scope: ingress, route: moscow-frankfurt}
+        annotations:
+          summary: "Маршрут Moscow → Frankfurt ({{ $labels.route }}) не проходит проверку"
+          problem: "независимый резервный маршрут через Москву недоступен"
+          impact: "при отказе exit3 резервный ingress не подхватит трафик"
+          current: "0"
+          threshold: "1"
+          description: "Проба из Новосибирска ({{ $labels.vantage }}) через Moscow → Frankfurt ({{ $labels.route }}) не проходит дольше 3 минут."
+      - alert: RuIngressProbeStale
+        expr: time() - kosatka_ru_ingress_timestamp_seconds > 900
+        for: 5m
+        labels: {severity: warning, scope: ingress}
+        annotations:
+          summary: "RU-проба ingress устарела: {{ $labels.vantage }}/{{ $labels.ingress }}"
+          problem: "метрики клиентской доступности ingress не обновляются"
+          impact: "контроль ingress из российской сети отсутствует"
+          current: "старше 15 минут"
+          threshold: "обновление каждые 60 с"
+          description: "Последняя запись kosatka_ru_ingress_timestamp_seconds для {{ $labels.vantage }}/{{ $labels.route }} старше 15 минут."
       # Optional external probe agents. Data is evaluated only while fresh
       # (timestamp newer than 20 minutes); absent/stale agent = no metrics =
       # no alert. There is intentionally no stale-agent alert.
@@ -360,7 +410,7 @@ groups:
           description: "Срок действия сертификата {{ $labels.cert }} на узле {{ $labels.host }} истекает менее чем через 7 дней или уже истёк. Требуется ручное вмешательство."
 
       - alert: KosatkaLiveTlsProbeFailed
-        expr: probe_success{job=~"blackbox_https_cert.*"} == 0
+        expr: probe_success{job=~"blackbox_https_cert.*"} == 0 unless on(host) (ALERTS{alertname="PanelHealthDown",alertstate="firing"} == 1)
         for: 5m
         keep_firing_for: 5m
         labels: {severity: critical, scope: certificate}

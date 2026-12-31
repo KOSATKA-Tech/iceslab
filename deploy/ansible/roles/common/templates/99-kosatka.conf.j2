@@ -1,0 +1,4 @@
+# Managed by Ansible (KOSATKA). Do not edit on the host.
+{% for key, value in kosatka_sysctl_settings | dictsort %}
+{{ key }} = {{ value }}
+{% endfor %}
