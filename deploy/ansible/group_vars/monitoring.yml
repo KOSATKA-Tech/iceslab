@@ -50,3 +50,11 @@ kosatka_required_vars:
   - probe_hysteria_sha256
   - node_exporter_version
   - node_exporter_sha256_amd64
+
+# ───── RU-network ingress probe (bot host, Novosibirsk) ─────
+# Checks Moscow ingress -> Frankfurt (Reality 33163 + TLS 33165) every 60 s
+# from a Russian network; writes ru_ingress_probe.prom to the textfile dir.
+ru_probe_enabled: true
+ru_probe_vantage: "novosibirsk"
+ru_probe_targets: "moscow"
+ru_probe_xray_bin: "/opt/kosatka-ru-probe/xray-26.11.9"

@@ -1,0 +1,12 @@
+---
+# Raw-TLS certificate sync from certbot to the panel profile (overnight
+# 2026-12-31). The token is a scoped profiles:read+write API token kept in
+# vault, never in Git.
+exit7_cert_sync_enabled: true
+exit7_cert_sync_profile_id: "a42ab455-6173-492b-baee-62524bc32f65"
+exit7_cert_sync_cert: "/etc/letsencrypt/live/exit7.kosatka.tech/fullchain.pem"
+exit7_cert_sync_key: "/etc/letsencrypt/live/exit7.kosatka.tech/privkey.pem"
+exit7_cert_sync_panel_domain: "panel.kosatka.tech"
+exit7_cert_sync_panel_host: "62.60.187.171"
+exit7_cert_sync_tunnel_user: "kosatka-exit7-tunnel"
+exit7_cert_sync_token: "{{ vault_exit7_cert_sync_token }}"

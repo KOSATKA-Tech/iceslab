@@ -1,0 +1,19 @@
+[Unit]
+Description=KOSATKA exit11 ingress relay over Hysteria2 tunnel
+After=network-online.target wg-quick@{{ node_mgmt_interface }}.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/xray-{{ exit11_relay_xray_version }} run -c /etc/kosatka-exit11-relay/xray.json
+Restart=always
+RestartSec=2
+LimitNOFILE=65535
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/etc/kosatka-exit11-relay
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,25 @@
+#!/usr/bin/python3
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+
+path = Path('/etc/hysteria/config.yaml')
+original = path.read_bytes()
+marker = b'# KOSATKA tracker ACL\n'
+if marker in original:
+    raise SystemExit(0)
+if re.search(rb'^\s*acl\s*:', original, re.M):
+    raise SystemExit('Existing Hysteria ACL requires a policy merge')
+info = path.stat()
+with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+    temporary = Path(handle.name)
+    try:
+        handle.write(original.rstrip() + b'\n\n' + marker + b'acl:\n  file: /etc/hysteria/kosatka-tracker.acl\n')
+        handle.flush()
+        os.fchown(handle.fileno(), info.st_uid, info.st_gid)
+        os.fchmod(handle.fileno(), stat.S_IMODE(info.st_mode))
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)

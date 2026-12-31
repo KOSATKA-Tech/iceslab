@@ -1,0 +1,68 @@
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [
+    {
+      "tag": "reality-443",
+      "listen": "10.77.0.1",
+      "port": 443,
+      "protocol": "dokodemo-door",
+      "settings": {"address": "127.0.0.1", "port": 443, "network": "tcp", "timeout": 0},
+      "sniffing": {"enabled": true, "destOverride": ["tls"], "routeOnly": true}
+    },
+    {
+      "tag": "tls-2053",
+      "listen": "10.77.0.1",
+      "port": 2053,
+      "protocol": "dokodemo-door",
+      "settings": {"address": "127.0.0.1", "port": 2053, "network": "tcp", "timeout": 0}
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "hy-de",
+      "protocol": "hysteria",
+      "settings": {"version": 2, "address": "132.243.160.174", "port": 443},
+      "streamSettings": {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": {"serverName": "exit7.kosatka.tech"},
+        "hysteriaSettings": {"version": 2, "auth": {{ exit11_relay_hy2_auth | to_json }}},
+        "finalmask": {"udp": [
+          {"type": "salamander", "settings": {"password": {{ exit11_relay_salamander_password | to_json }}}},
+          {"type": "noise", "settings": {"noise": [
+            {"type": "exp", "delay": "5-15", "packet": "<b 0x01><r 4><t><b 0x00ffff00fefefefefdfdfdfd12345678><r 8>"},
+            {"type": "exp", "delay": "5-15", "packet": "<b 0x05><b 0x00ffff00fefefefefdfdfdfd12345678><b 0x0b><r 24>"}
+          ], "reset": "30-60"}}
+        ]}
+      }
+    },
+    {
+      "tag": "hy-nl",
+      "protocol": "hysteria",
+      "settings": {"version": 2, "address": "62.133.61.239", "port": 443},
+      "streamSettings": {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": {"serverName": "exit12.kosatka.tech"},
+        "hysteriaSettings": {"version": 2, "auth": {{ exit11_relay_hy2_auth | to_json }}},
+        "finalmask": {"udp": [
+          {"type": "salamander", "settings": {"password": {{ exit11_relay_salamander_password | to_json }}}},
+          {"type": "noise", "settings": {"noise": [
+            {"type": "exp", "delay": "5-15", "packet": "<b 0x01><r 4><t><b 0x00ffff00fefefefefdfdfdfd12345678><r 8>"},
+            {"type": "exp", "delay": "5-15", "packet": "<b 0x05><b 0x00ffff00fefefefefdfdfdfd12345678><b 0x0b><r 24>"}
+          ], "reset": "30-60"}}
+        ]}
+      }
+    },
+    {"tag": "direct", "protocol": "freedom"},
+    {"tag": "block", "protocol": "blackhole"}
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {"type": "field", "inboundTag": ["reality-443"], "domain": ["full:exit12.kosatka.tech"], "outboundTag": "hy-nl"},
+      {"type": "field", "inboundTag": ["reality-443"], "outboundTag": "hy-de"},
+      {"type": "field", "inboundTag": ["tls-2053"], "outboundTag": "hy-de"}
+    ]
+  }
+}

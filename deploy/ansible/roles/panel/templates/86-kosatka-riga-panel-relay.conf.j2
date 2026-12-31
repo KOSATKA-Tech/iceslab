@@ -1,0 +1,9 @@
+Match User kosatka-riga-panel-relay
+    AllowTcpForwarding remote
+    GatewayPorts clientspecified
+    PermitListen 172.18.0.1:31340 172.18.0.1:31341 172.18.0.1:31342 172.18.0.1:31343 172.18.0.1:31344
+    MaxSessions 0
+    AuthenticationMethods publickey
+    AllowStreamLocalForwarding no
+    PermitTunnel no
+Match all

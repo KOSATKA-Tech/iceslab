@@ -1,0 +1,5 @@
+---
+# Riga-2 Hysteria tracker ACL restore hook (the node-agent rewrites
+# /etc/hysteria/config.yaml on inbound pushes; the ExecStartPre policy hook
+# re-adds the acl block before hysteria starts).
+exit13_hy2_tracker_acl_enabled: true
