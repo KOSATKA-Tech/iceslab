@@ -30,7 +30,10 @@ try:
     if not wait_port(18443,tunnel): sys.exit('panel tunnel failed')
     p=api('GET','/api/profiles/'+PROFILE_ID)
     cfg=p.get('config') or {}
-    if cfg.get('tlsCert')==cert and cfg.get('tlsKey')==key:
+    # A restricted profiles:read token cannot read tlsKey (the panel redacts it),
+    # so compare the public tlsCert only; on a real renewal tlsCert changes
+    # and the PUT below sends both the new cert and key.
+    if cfg.get('tlsCert')==cert:
         print('certificate unchanged; nothing to sync'); sys.exit(0)
     cfg['tlsCert']=cert; cfg['tlsKey']=key
     api('PUT','/api/profiles/'+PROFILE_ID,{'config':cfg})
