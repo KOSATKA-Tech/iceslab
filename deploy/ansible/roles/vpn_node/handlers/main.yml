@@ -4,3 +4,13 @@
     name: "wg-quick@{{ node_mgmt_interface }}"
     state: restarted
     daemon_reload: true
+
+- name: vpn_node reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: vpn_node restart exit11 relay
+  ansible.builtin.systemd:
+    name: kosatka-exit11-relay.service
+    state: restarted
+    daemon_reload: true

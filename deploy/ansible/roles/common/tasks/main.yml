@@ -26,6 +26,12 @@
   when: common_timezone_current.stdout | trim != common_timezone
   changed_when: true
 
+# ───── Kernel sysctl ─────
+
+- name: Apply kernel sysctl settings
+  ansible.builtin.import_tasks: sysctl.yml
+  when: kosatka_sysctl_settings | default({}) | length > 0
+
 # ───── SSH ─────
 
 - name: Read the effective sshd configuration

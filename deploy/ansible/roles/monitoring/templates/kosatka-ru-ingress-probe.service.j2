@@ -1,0 +1,14 @@
+[Unit]
+Description=KOSATKA RU-network ingress availability probe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Nice=10
+EnvironmentFile=/etc/kosatka-ru-probe/env
+ExecStart=/usr/bin/python3 /opt/kosatka-ru-probe/kosatka-ru-ingress-probe.py
+
+[Install]
+WantedBy=multi-user.target

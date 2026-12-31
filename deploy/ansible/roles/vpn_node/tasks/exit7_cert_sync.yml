@@ -1,0 +1,52 @@
+---
+# Frankfurt raw-TLS certificate sync: certbot deploy hook -> panel API via the
+# restricted SSH local-forward user. Token has scopes profiles:read/write only.
+- name: Refuse to run without the exit7 cert-sync token
+  ansible.builtin.assert:
+    that:
+      - exit7_cert_sync_token | default('') | length > 0
+      - "'REPLACE_ME' not in (exit7_cert_sync_token | string)"
+    fail_msg: >-
+      Нужна vault-переменная vault_exit7_cert_sync_token (scoped profiles:read
+      + profiles:write). См. secrets.example.yml.
+
+- name: Create the cert-sync token directory
+  ansible.builtin.file:
+    path: /etc/kosatka-cert-sync
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the scoped cert-sync token
+  ansible.builtin.copy:
+    content: "{{ exit7_cert_sync_token }}"
+    dest: /etc/kosatka-cert-sync/token
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Install the cert-sync helper
+  ansible.builtin.template:
+    src: kosatka-cert-sync.py.j2
+    dest: /usr/local/sbin/kosatka-cert-sync.py
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create the certbot deploy hook directory
+  ansible.builtin.file:
+    path: /etc/letsencrypt/renewal-hooks/deploy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the certbot deploy hook for exit7 raw-tls
+  ansible.builtin.template:
+    src: kosatka-raw-tls-sync.sh.j2
+    dest: /etc/letsencrypt/renewal-hooks/deploy/kosatka-raw-tls-sync.sh
+    owner: root
+    group: root
+    mode: "0755"

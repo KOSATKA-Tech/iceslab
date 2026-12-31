@@ -107,6 +107,28 @@
     group: root
     mode: "0755"
 
+# ───── Restricted SSH tunnel drop-ins ─────
+# exit7 cert-sync needs local forwarding to 127.0.0.1:443 only; exit13's panel
+# relay needs remote listeners on the Docker gateway. Both are limited to one
+# dedicated nologin user each and never allow arbitrary forwarding.
+
+- name: Install restricted SSH tunnel drop-ins
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/ssh/sshd_config.d/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - 85-kosatka-exit7-tunnel.conf
+    - 86-kosatka-riga-panel-relay.conf
+  notify: panel reload sshd
+
+- name: Validate the sshd configuration
+  ansible.builtin.command: sshd -t
+  changed_when: false
+  check_mode: false
+
 # ───── Stack ─────
 
 - name: Read the running panel containers

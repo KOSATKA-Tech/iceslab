@@ -107,3 +107,21 @@
     name: iceslab-node
     enabled: true
     state: started
+
+# ───── Overnight 2026-12-30/31 operational components ─────
+
+- name: Configure the Moscow exit11 ingress relay
+  ansible.builtin.import_tasks: exit11_relay.yml
+  when: exit11_relay_enabled | default(false) | bool
+
+- name: Configure the Frankfurt raw-TLS cert sync
+  ansible.builtin.import_tasks: exit7_cert_sync.yml
+  when: exit7_cert_sync_enabled | default(false) | bool
+
+- name: Configure the Hysteria tracker ACL restore hook
+  ansible.builtin.import_tasks: hy2_acl.yml
+  when: exit13_hy2_tracker_acl_enabled | default(false) | bool
+
+- name: Configure the RU-network ingress probe
+  ansible.builtin.import_tasks: ru_ingress_probe.yml
+  when: ru_ingress_probe_enabled | default(false) | bool

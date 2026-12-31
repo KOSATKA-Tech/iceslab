@@ -1,0 +1,40 @@
+---
+# Restore the Hysteria tracker ACL after a node-agent config rewrite. The
+# policy script is idempotent and runs before every hysteria start.
+- name: Install the Hysteria tracker ACL file
+  ansible.builtin.copy:
+    src: kosatka-tracker.acl
+    dest: /etc/hysteria/kosatka-tracker.acl
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the Hysteria ACL policy hook
+  ansible.builtin.copy:
+    src: kosatka-hy2-tracker-policy
+    dest: /usr/local/sbin/kosatka-hy2-tracker-policy
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create the Hysteria systemd drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/hysteria.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the Hysteria ACL drop-in
+  ansible.builtin.template:
+    src: zz-kosatka-tracker-policy.conf.j2
+    dest: /etc/systemd/system/hysteria.service.d/zz-kosatka-tracker-policy.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: vpn_node reload systemd
+
+- name: Apply the Hysteria ACL before the next start
+  ansible.builtin.command: /usr/local/sbin/kosatka-hy2-tracker-policy
+  changed_when: false
+  when: not ansible_check_mode

@@ -1,0 +1,21 @@
+---
+# Kernel sysctl settings for this host. VPN nodes disable TCP Fast Open
+# (client side) because Xray's hardcoded sockopt.tcpFastOpen=true caused
+# 1-3 s SYN retransmits on some exit upstreams (Istanbul 4VPS); with
+# net.ipv4.tcp_fastopen=0 Xray's sockets fall back to a plain SYN.
+- name: Render kernel sysctl settings
+  ansible.builtin.template:
+    src: 99-kosatka.conf.j2
+    dest: /etc/sysctl.d/99-kosatka.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: common_sysctl_file
+  when: kosatka_sysctl_settings | default({}) | length > 0
+
+- name: Apply kernel sysctl settings
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/99-kosatka.conf
+  changed_when: common_sysctl_file.changed
+  when:
+    - kosatka_sysctl_settings | default({}) | length > 0
+    - not ansible_check_mode
