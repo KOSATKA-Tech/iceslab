@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-import json,os,socket,ssl,subprocess,sys,time,urllib.request
+import json,os,socket,subprocess,sys,time
 PROFILE_ID={{ exit7_cert_sync_profile_id | to_json }}
 CERT={{ exit7_cert_sync_cert | to_json }}
 KEY={{ exit7_cert_sync_key | to_json }}
 TOKEN_FILE='/etc/kosatka-cert-sync/token'
 BASE='https://{{ exit7_cert_sync_panel_domain }}:18443'
+EXPECTED_DOMAIN=os.path.basename(os.path.dirname(CERT))
+
 def wait_port(port,proc):
     for _ in range(50):
         if proc.poll() is not None: return False
@@ -12,6 +14,7 @@ def wait_port(port,proc):
             s=socket.create_connection(('127.0.0.1',port),0.2); s.close(); return True
         except OSError: time.sleep(0.1)
     return False
+
 def api(method,path,body=None):
     data=json.dumps(body) if body is not None else None
     cmd=['curl','-fsS','-m','30','--resolve','{{ exit7_cert_sync_panel_domain }}:18443:127.0.0.1','-X',method,
@@ -21,15 +24,38 @@ def api(method,path,body=None):
     r=subprocess.run(cmd,capture_output=True,text=True,timeout=40)
     if r.returncode!=0: raise RuntimeError(r.stderr.strip()[:200])
     return json.loads(r.stdout or '{}')
-cert=open(CERT).read(); key=open(KEY).read()
-cpub=subprocess.run(['openssl','x509','-noout','-pubkey'],input=cert,capture_output=True,text=True,check=True).stdout
-kpub=subprocess.run(['openssl','pkey','-pubout'],input=key,capture_output=True,text=True,check=True).stdout
-if cpub.strip()!=kpub.strip(): sys.exit('cert/key mismatch')
+
+def openssl(args, data):
+    r=subprocess.run(['openssl']+args,input=data,capture_output=True,text=True)
+    if r.returncode!=0:
+        raise RuntimeError((r.stderr or r.stdout).strip()[:200])
+    return r.stdout
+
+try:
+    cert=open(CERT).read(); key=open(KEY).read()
+    if not cert.strip() or not key.strip():
+        raise RuntimeError('empty certificate or key file')
+    cpub=openssl(['x509','-noout','-pubkey'],cert)
+    kpub=openssl(['pkey','-pubout'],key)
+    if cpub.strip()!=kpub.strip():
+        raise RuntimeError('cert/key mismatch')
+    # Refuse a malformed, expired, or wrong-name certificate before touching the
+    # working panel profile. certbot normally only calls this hook after a
+    # successful renewal; these checks make a broken manual/partial file harmless.
+    openssl(['x509','-noout','-checkend','86400'],cert)
+    host=openssl(['x509','-noout','-checkhost',EXPECTED_DOMAIN],cert)
+    if f'Hostname {EXPECTED_DOMAIN} does match' not in host:
+        raise RuntimeError(f'certificate hostname does not match {EXPECTED_DOMAIN}: {host.strip()[:160]}')
+except Exception as exc:
+    sys.exit('certificate validation failed: '+str(exc))
+
 tunnel=subprocess.Popen(['ssh','-F','/dev/null','-NT','-i','/etc/kosatka-exit7-control/id_ed25519','-o','IdentitiesOnly=yes','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile=/etc/kosatka-exit7-control/known_hosts','-o','ExitOnForwardFailure=yes','-L','127.0.0.1:18443:127.0.0.1:443','{{ exit7_cert_sync_tunnel_user }}@{{ exit7_cert_sync_panel_host }}'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 try:
     if not wait_port(18443,tunnel): sys.exit('panel tunnel failed')
     p=api('GET','/api/profiles/'+PROFILE_ID)
     cfg=p.get('config') or {}
+    if not isinstance(cfg,dict) or not cfg:
+        sys.exit('profile config missing or empty; refusing to overwrite it')
     # A restricted profiles:read token cannot read tlsKey (the panel redacts it),
     # so compare the public tlsCert only; on a real renewal tlsCert changes
     # and the PUT below sends both the new cert and key.
@@ -37,6 +63,9 @@ try:
         print('certificate unchanged; nothing to sync'); sys.exit(0)
     cfg['tlsCert']=cert; cfg['tlsKey']=key
     api('PUT','/api/profiles/'+PROFILE_ID,{'config':cfg})
+    check=(api('GET','/api/profiles/'+PROFILE_ID).get('config') or {}).get('tlsCert')
+    if check!=cert:
+        sys.exit('panel did not persist the renewed certificate')
     print('raw-tls profile updated from renewed certificate')
 finally:
     tunnel.terminate()

@@ -93,7 +93,11 @@ func safeCertDomain(domain string) bool {
 }
 
 // load returns a valid Let's Encrypt certificate for domain if one is on disk.
-// Negative results are not cached, so a cert that appears later is picked up.
+// The last certificate that loaded successfully stays cached: a transient
+// missing/partial/mismatched renewal file keeps serving the previous valid
+// certificate instead of downgrading the fallback to self-signed until the
+// next handshake. Negative results without any cached cert are not cached, so
+// a cert that appears later is picked up.
 func (l *selfStealCertLoader) load(domain string) (tls.Certificate, bool) {
 	d := strings.TrimSuffix(strings.ToLower(domain), ".")
 	if !safeCertDomain(d) {
@@ -102,28 +106,37 @@ func (l *selfStealCertLoader) load(domain string) (tls.Certificate, bool) {
 	base := filepath.Join(l.root, d)
 	certPath := filepath.Join(base, "fullchain.pem")
 	keyPath := filepath.Join(base, "privkey.pem")
-	ci, err := os.Stat(certPath)
-	if err != nil || !ci.Mode().IsRegular() {
-		return tls.Certificate{}, false
-	}
-	ki, err := os.Stat(keyPath)
-	if err != nil || !ki.Mode().IsRegular() {
-		return tls.Certificate{}, false
-	}
 	l.mu.Lock()
 	cached, ok := l.cache[d]
 	l.mu.Unlock()
+	// keepLastGood is used on every reload failure after a certificate has
+	// already been served once. It deliberately leaves the cache entry intact
+	// so the next handshake retries the new files.
+	keepLastGood := func() (tls.Certificate, bool) {
+		if ok {
+			return cached.cert, true
+		}
+		return tls.Certificate{}, false
+	}
+	ci, err := os.Stat(certPath)
+	if err != nil || !ci.Mode().IsRegular() {
+		return keepLastGood()
+	}
+	ki, err := os.Stat(keyPath)
+	if err != nil || !ki.Mode().IsRegular() {
+		return keepLastGood()
+	}
 	if ok && cached.certMod.Equal(ci.ModTime()) && cached.certSize == ci.Size() &&
 		cached.keyMod.Equal(ki.ModTime()) && cached.keySize == ki.Size() {
 		return cached.cert, true
 	}
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
-		return tls.Certificate{}, false
+		return keepLastGood()
 	}
 	leaf, err := x509.ParseCertificate(cert.Certificate[0])
 	if err != nil || leaf.VerifyHostname(d) != nil {
-		return tls.Certificate{}, false
+		return keepLastGood()
 	}
 	cert.Leaf = leaf
 	l.mu.Lock()

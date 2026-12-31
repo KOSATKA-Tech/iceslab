@@ -13,11 +13,11 @@ kosatka_repo_root: "{{ playbook_dir }}/../.."
 
 # ───── Panel: pinned code ─────
 iceslab_repo_url: "https://github.com/KOSATKA-Tech/iceslab.git"
-# Production runs commit 66284d7b (merge PR #23: IaC docs, Auto probe 10s,
-# Prometheus bind), which is not a tag itself. The installer cannot clone an arbitrary
-# commit, so roles/panel creates the checkout at this commit itself and then
-# hands the installer an existing checkout.
-panel_ref_sha: "66284d7bcaaf94f3e9632190650eb2e9b0ad6f8e"
+# Production runs main at 8a430ca2 (merge PR #67: ACME HTTP-01 port 80 and
+# certbot timer), which is not a tag itself. The installer cannot clone an
+# arbitrary commit, so roles/panel creates the checkout at this commit itself
+# and then hands the installer an existing checkout.
+panel_ref_sha: "8a430ca2bbf3691dfaef9219ee76009464364cbd"
 # The branch the pinned commit must be reachable from. Used only for the
 # fetch; the checkout is verified against panel_ref_sha.
 panel_ref_branch: "main"
@@ -28,6 +28,11 @@ panel_ref_branch: "main"
 # pinned too, otherwise a re-pointed tag installs something else.
 node_agent_ref: "v0.3.1"
 node_agent_ref_sha: "5db461a9bb486d67992abec21a69ee7e04ab7950"   # v0.3.1 tag commit
+# KNOWN PIN GAP: production nodes run the self-steal LE build from main after
+# PR #62 (binary sha256 pinned in group_vars/vpn_nodes.yml), but no release tag
+# contains it yet. provision-node.yml from v0.3.1 would build the older binary
+# and then fail the binary sha256 assert. Pin a release tag (or add commit-ref
+# support to the installer) before provisioning a new node from this tree.
 
 # ───── Bot: pinned code ─────
 bot_repo_url: "https://github.com/KOSATKA-Tech/under-behind.git"
@@ -53,7 +58,7 @@ kosatka_mgmt_panel_network: "10.78.0.0/24"   # panel + bot, interface mon0
 kosatka_mgmt_nodes_network: "10.77.0.0/24"   # VPN nodes, interface mgmt
 # UDP port the management WireGuard listens on. Not verifiable from this
 # repository: take it from the running nodes (`wg show mgmt`).
-kosatka_mgmt_wg_port: "REPLACE_ME"
+kosatka_mgmt_wg_port: "{{ vault_kosatka_mgmt_wg_port | default('REPLACE_ME') }}"
 # monitoring/docker-compose.yml binds Grafana to this address literally, so the
 # monitoring role refuses to start when the host does not have it.
 kosatka_grafana_bind_address: "10.78.0.2"
