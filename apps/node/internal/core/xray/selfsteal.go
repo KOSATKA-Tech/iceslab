@@ -18,7 +18,9 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,6 +44,99 @@ import (
 // SNI-IP-mismatch detection vector, which is the one RU-DPI actually uses. An
 // operator wanting stronger probe-resistance can point dest at a real
 // nginx+LE site instead; this is the zero-install default.
+
+// selfStealCertRoot is where certbot keeps live lineage directories
+// (<root>/<domain>/fullchain.pem + privkey.pem). The self-steal fallback loads
+// a valid Let's Encrypt certificate from there when present, so a prober sees a
+// publicly trusted certificate instead of a self-signed one; missing/invalid
+// files fall back to the generated self-signed cert. The certificate is loaded
+// on each handshake with an mtime/size cache, so certbot renewal (deploy hook)
+// is picked up without restarting the agent.
+var selfStealCertRoot = "/etc/letsencrypt/live"
+
+type selfStealCachedCert struct {
+	cert     tls.Certificate
+	certMod  time.Time
+	keyMod   time.Time
+	certSize int64
+	keySize  int64
+}
+
+type selfStealCertLoader struct {
+	root  string
+	mu    sync.Mutex
+	cache map[string]selfStealCachedCert
+}
+
+func newSelfStealCertLoader(root string) *selfStealCertLoader {
+	return &selfStealCertLoader{root: root, cache: make(map[string]selfStealCachedCert)}
+}
+
+// safeCertDomain rejects anything that could escape the lineage directory via
+// SNI. Hostnames are LDH labels; a trailing dot is accepted.
+func safeCertDomain(domain string) bool {
+	d := strings.TrimSuffix(strings.ToLower(domain), ".")
+	if d == "" || len(d) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(d, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// load returns a valid Let's Encrypt certificate for domain if one is on disk.
+// Negative results are not cached, so a cert that appears later is picked up.
+func (l *selfStealCertLoader) load(domain string) (tls.Certificate, bool) {
+	d := strings.TrimSuffix(strings.ToLower(domain), ".")
+	if !safeCertDomain(d) {
+		return tls.Certificate{}, false
+	}
+	base := filepath.Join(l.root, d)
+	certPath := filepath.Join(base, "fullchain.pem")
+	keyPath := filepath.Join(base, "privkey.pem")
+	ci, err := os.Stat(certPath)
+	if err != nil || !ci.Mode().IsRegular() {
+		return tls.Certificate{}, false
+	}
+	ki, err := os.Stat(keyPath)
+	if err != nil || !ki.Mode().IsRegular() {
+		return tls.Certificate{}, false
+	}
+	l.mu.Lock()
+	cached, ok := l.cache[d]
+	l.mu.Unlock()
+	if ok && cached.certMod.Equal(ci.ModTime()) && cached.certSize == ci.Size() &&
+		cached.keyMod.Equal(ki.ModTime()) && cached.keySize == ki.Size() {
+		return cached.cert, true
+	}
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return tls.Certificate{}, false
+	}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil || leaf.VerifyHostname(d) != nil {
+		return tls.Certificate{}, false
+	}
+	cert.Leaf = leaf
+	l.mu.Lock()
+	l.cache[d] = selfStealCachedCert{
+		cert:     cert,
+		certMod:  ci.ModTime(),
+		keyMod:   ki.ModTime(),
+		certSize: ci.Size(),
+		keySize:  ki.Size(),
+	}
+	l.mu.Unlock()
+	return cert, true
+}
 
 // selfStealAddr is where the local TLS fallback listens. Loopback only - it's
 // reachable solely by the node's own xray process (REALITY's dest dial), never
@@ -242,6 +337,7 @@ func startSelfSteal(addr string, sites []selfStealSite, logger *slog.Logger) (*s
 			}
 		}
 	}
+	loader := newSelfStealCertLoader(selfStealCertRoot)
 	siteOf := func(sni string) int {
 		if i, ok := byName[strings.ToLower(sni)]; ok {
 			return i
@@ -260,7 +356,26 @@ func startSelfSteal(addr string, sites []selfStealSite, logger *slog.Logger) (*s
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS13,
 			GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-				return &certs[siteOf(hello.ServerName)], nil
+				idx := siteOf(hello.ServerName)
+				names := sites[idx].names
+				// Prefer a valid lineage cert for the exact SNI the client asked
+				// for (when declared on this site), then the site's primary name.
+				if hello.ServerName != "" {
+					for _, n := range names {
+						if strings.EqualFold(n, hello.ServerName) {
+							if cert, ok := loader.load(n); ok {
+								return &cert, nil
+							}
+							break
+						}
+					}
+				}
+				if len(names) > 0 {
+					if cert, ok := loader.load(names[0]); ok {
+						return &cert, nil
+					}
+				}
+				return &certs[idx], nil
 			},
 		},
 		ReadHeaderTimeout: 5 * time.Second,
