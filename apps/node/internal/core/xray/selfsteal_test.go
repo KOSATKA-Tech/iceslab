@@ -310,3 +310,97 @@ func TestSelfSteal_UsesLetsEncryptCertAndReloads(t *testing.T) {
 		t.Fatalf("served cert org after renewal = %q, want reloaded lineage", got)
 	}
 }
+
+// TestSelfSteal_KeepsLastGoodWhenRenewalFilesBreak covers the failure half of a
+// hot reload: certbot has already written new files but one is missing,
+// partial, or belongs to another name. The fallback must keep serving the last
+// valid certificate rather than silently downgrading to the generated
+// self-signed cert, and must pick up the next complete valid lineage.
+func TestSelfSteal_KeepsLastGoodWhenRenewalFilesBreak(t *testing.T) {
+	root := t.TempDir()
+	origRoot := selfStealCertRoot
+	selfStealCertRoot = root
+	defer func() { selfStealCertRoot = origRoot }()
+	writeTestLineage(t, root, "node.example.com", "Let's Encrypt Good")
+
+	var boundAddr string
+	orig := selfStealListen
+	selfStealListen = func(_ string) (net.Listener, error) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, err
+		}
+		boundAddr = ln.Addr().String()
+		return ln, nil
+	}
+	defer func() { selfStealListen = orig }()
+
+	srv, err := startSelfSteal(selfStealAddr, []selfStealSite{{names: []string{"node.example.com"}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("startSelfSteal: %v", err)
+	}
+	defer func() { _ = srv.stop(context.Background()) }()
+
+	orgOf := func() string {
+		t.Helper()
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 500 * time.Millisecond}, "tcp", boundAddr,
+			&tls.Config{InsecureSkipVerify: true, ServerName: "node.example.com"})
+		if err != nil {
+			t.Fatalf("tls dial: %v", err)
+		}
+		defer conn.Close()
+		leaf := conn.ConnectionState().PeerCertificates[0]
+		if len(leaf.Subject.Organization) == 0 {
+			return ""
+		}
+		return leaf.Subject.Organization[0]
+	}
+	if got := orgOf(); got != "Let's Encrypt Good" {
+		t.Fatalf("initial cert org = %q, want Let's Encrypt Good", got)
+	}
+
+	dir := filepath.Join(root, "node.example.com")
+	certPath := filepath.Join(dir, "fullchain.pem")
+	keyPath := filepath.Join(dir, "privkey.pem")
+
+	// A new mtime with a broken file: keep the last valid cert.
+	time.Sleep(15 * time.Millisecond)
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nbroken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := orgOf(); got != "Let's Encrypt Good" {
+		t.Fatalf("broken renewal cert org = %q, want last good Let's Encrypt Good (self-signed is %q)", got, "")
+	}
+
+	// A valid key/cert pair for another domain under this lineage: keep last good.
+	writeTestLineage(t, root, "other.example.com", "Wrong Domain")
+	for _, name := range []string{"fullchain.pem", "privkey.pem"} {
+		body, err := os.ReadFile(filepath.Join(root, "other.example.com", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(15 * time.Millisecond)
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := orgOf(); got != "Let's Encrypt Good" {
+		t.Fatalf("wrong-name renewal cert org = %q, want last good Let's Encrypt Good", got)
+	}
+
+	// Missing file mid-renewal: keep last good.
+	if err := os.Remove(certPath); err != nil {
+		t.Fatal(err)
+	}
+	if got := orgOf(); got != "Let's Encrypt Good" {
+		t.Fatalf("missing renewal cert org = %q, want last good Let's Encrypt Good", got)
+	}
+
+	// The next complete valid lineage must be picked up immediately.
+	time.Sleep(15 * time.Millisecond)
+	writeTestLineage(t, root, "node.example.com", "Let's Encrypt Renewed")
+	if got := orgOf(); got != "Let's Encrypt Renewed" {
+		t.Fatalf("renewed cert org = %q, want Let's Encrypt Renewed", got)
+	}
+	_ = keyPath
+}
