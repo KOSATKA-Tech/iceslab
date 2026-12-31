@@ -314,3 +314,31 @@ export function buildAutoCandidates(
 
   return { candidates, excluded, qualityAvailable: hasQuality };
 }
+
+/**
+ * Pick the warm-up / all-dead fallback outbound for the Auto balancer.
+ *
+ * The client observatory needs up to one probe cycle before leastPing has a
+ * healthy member. Until then Xray dials the balancer's `fallbackTag`; if that
+ * points at the same ingress that just went down (the old lowest-priority
+ * behaviour when exit3 was blackholed), the first connection hangs on a dead
+ * route instead of failing over.
+ *
+ * Choose a relayed candidate on a DIFFERENT ingress host than the primary
+ * lowest-priority relay group, preferring the lowest priority on that
+ * alternate ingress. When only one ingress exists, keep the old choice
+ * (lowest-priority relay, then any relay, then the first candidate). Direct
+ * candidates and RU exits never enter Auto, so the fallback always stays
+ * foreign.
+ */
+export function pickAutoFallbackCandidate(candidates: AutoCandidate[]): AutoCandidate | undefined {
+  if (candidates.length === 0) return undefined;
+  const relayed = candidates
+    .filter((c) => c.relayId !== null && c.relayPriority !== null)
+    .sort((a, b) => (a.relayPriority! - b.relayPriority!));
+  if (relayed.length === 0) return candidates.find((c) => c.relayId !== null) ?? candidates[0];
+  const primary = relayed[0]!;
+  const primaryHost = (primary.endpoint.host ?? '').trim().toLowerCase();
+  const alternate = relayed.find((c) => (c.endpoint.host ?? '').trim().toLowerCase() !== primaryHost);
+  return alternate ?? primary;
+}

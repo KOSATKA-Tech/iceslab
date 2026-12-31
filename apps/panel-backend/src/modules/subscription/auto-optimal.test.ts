@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildAutoCandidates, autoProtocolOf, parseAutoOptimalPolicy } from './auto-optimal.js';
+import { buildAutoCandidates, autoProtocolOf, parseAutoOptimalPolicy, pickAutoFallbackCandidate } from './auto-optimal.js';
 import { buildXrayJson } from './formats/xrayjson.js';
 import { endpointTag } from './endpoint-identity.js';
 import type { SubscriptionEndpoint } from './subscription.formats.js';
@@ -202,6 +202,39 @@ describe('Auto Optimal policy', () => {
     expect(res.candidates).toHaveLength(2);
     // 1h averages are used for thresholds: bad instantaneous values do not drop it.
     expect(res.excluded).toHaveLength(0);
+  });
+
+  it('picks the fallback from a different ingress than the lowest-priority relay', () => {
+    const primary: SubscriptionEndpoint = {
+      ...vlessReality,
+      relayCandidates: [
+        { id: 'r-lv', name: 'Riga', host: 'exit3.example', port: 32063, priority: 100, advertiseDirect: false },
+        { id: 'r-lv-xhttp', name: 'Riga XHTTP', host: 'exit3.example', port: 32064, priority: 120, advertiseDirect: false },
+      ],
+    };
+    const moscow: SubscriptionEndpoint = {
+      ...vlessReality,
+      key: 'host-de-reality-moscow',
+      host: 'moscow.example',
+      port: 33163,
+      relayCandidates: [
+        { id: 'r-msk', name: 'Moscow', host: 'moscow.example', port: 33163, priority: 200, advertiseDirect: false },
+      ],
+    };
+    const res = buildAutoCandidates([primary, moscow], parseAutoOptimalPolicy({}));
+    const fallback = pickAutoFallbackCandidate(res.candidates);
+    expect(fallback?.relayName).toBe('Moscow');
+    expect(fallback?.endpoint.host).toBe('moscow.example');
+
+    // A single ingress keeps the legacy lowest-priority relay choice.
+    const single = buildAutoCandidates([primary], parseAutoOptimalPolicy({}));
+    expect(pickAutoFallbackCandidate(single.candidates)?.relayName).toBe('Riga');
+    // Direct-only candidates still resolve to a foreign candidate.
+    const direct = buildAutoCandidates(
+      [{ ...vlessReality, relayCandidates: undefined }],
+      parseAutoOptimalPolicy({}),
+    );
+    expect(pickAutoFallbackCandidate(direct.candidates)?.endpoint.key).toBe('host-de-reality');
   });
 
   it('uses preserved direct host/port for advertiseDirect candidates', () => {
