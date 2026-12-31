@@ -1,6 +1,15 @@
 # Defaults for the VPN fleet. Per-host facts (address, role, engines, mgmt
 # address, TCP forwarding) live in the inventory.
 
+# Hosts running certbot standalone HTTP-01 for exitN.kosatka.tech (Hysteria and
+# self-steal TLS fallback). TCP/80 stays open and certbot.timer enabled there.
+kosatka_acme_http01_hosts:
+  - exit3
+  - exit6
+  - exit7
+  - exit12
+  - exit13
+
 # ───── Kernel sysctl ─────
 # Disable client-side TCP Fast Open on VPN exits: Xray emits
 # sockopt.tcpFastOpen=true, and on the Istanbul upstream TFO SYNs were

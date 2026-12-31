@@ -1,0 +1,44 @@
+---
+# ACME HTTP-01 for nodes whose certbot standalone issues certificates for
+# exitN.kosatka.tech (used by Hysteria and by the self-steal TLS fallback).
+# TCP/80 must be reachable from Let's Encrypt; certbot binds standalone only
+# during renewal.
+- name: Ensure certbot is installed
+  ansible.builtin.apt:
+    name: certbot
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian'
+
+- name: Open TCP/80 for ACME HTTP-01 (idempotent)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    out="$(ufw allow 80/tcp 2>&1 || true)"
+    case "$out" in *"Skipping adding existing rule"*) echo "ufw_changed=0" ;; *) echo "ufw_changed=1" ;; esac
+  args:
+    executable: /bin/bash
+  register: vpn_node_acme_ufw
+  changed_when: "'ufw_changed=1' in vpn_node_acme_ufw.stdout"
+  when: not ansible_check_mode
+
+- name: Enable and start the certbot renewal timer
+  ansible.builtin.systemd:
+    name: certbot.timer
+    enabled: true
+    state: started
+  when: not ansible_check_mode
+
+- name: Assert the expected certbot lineage exists
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ inventory_hostname }}.kosatka.tech/fullchain.pem"
+  register: vpn_node_acme_lineage
+  failed_when: false
+
+- name: Report missing lineage when the domain still needs an initial issue
+  ansible.builtin.debug:
+    msg: >-
+      /etc/letsencrypt/live/{{ inventory_hostname }}.kosatka.tech/fullchain.pem
+      отсутствует; выполни certbot certonly --standalone -d {{ inventory_hostname }}.kosatka.tech
+      (TCP/80 уже открыт) — иначе self-steal fallback останется self-signed.
+  when: not vpn_node_acme_lineage.stat.exists

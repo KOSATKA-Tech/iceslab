@@ -125,3 +125,7 @@
 - name: Configure the RU-network ingress probe
   ansible.builtin.import_tasks: ru_ingress_probe.yml
   when: ru_ingress_probe_enabled | default(false) | bool
+
+- name: Configure ACME HTTP-01 renewal support
+  ansible.builtin.import_tasks: acme_http01.yml
+  when: inventory_hostname in (kosatka_acme_http01_hosts | default([]))
