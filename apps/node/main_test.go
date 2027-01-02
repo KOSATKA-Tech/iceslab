@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -90,5 +91,35 @@ func TestARegisteredEngineGetsNoStandIn(t *testing.T) {
 	}
 	if len(out) != len(knownEngines) {
 		t.Fatalf("got %d rows, want %d", len(out), len(knownEngines))
+	}
+}
+
+// A dedicated XHTTP agent shares the node binary with the primary agent on
+// the same host. It must not register the default amneziawg adapter: both
+// would read /etc/amnezia/amneziawg/awg3.state.json and the XHTTP-only push
+// would idle the primary agent's awg3 interface.
+func TestAmneziawgAdapterCanBeDisabledForDedicatedXhttpAgent(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	dir := t.TempDir()
+	awg := filepath.Join(dir, "awg")
+	if err := os.WriteFile(awg, []byte("stand-in"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AMNEZIAWG_BIN", awg)
+	t.Setenv("AMNEZIAWG_DISABLED", "")
+	var before []string
+	for _, a := range buildAdapters(logger) {
+		if a.Engine() == "amneziawg" && !core.IsAbsent(a) {
+			before = append(before, a.Engine())
+		}
+	}
+	if len(before) != 1 {
+		t.Fatalf("control: expected one real amneziawg adapter when not disabled, got %v", before)
+	}
+	t.Setenv("AMNEZIAWG_DISABLED", "1")
+	for _, a := range buildAdapters(logger) {
+		if a.Engine() == "amneziawg" && !core.IsAbsent(a) {
+			t.Fatalf("AMNEZIAWG_DISABLED=1 still registered the real amneziawg adapter: %T %+v", a, a)
+		}
 	}
 }
