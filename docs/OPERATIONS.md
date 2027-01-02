@@ -125,7 +125,7 @@ Grafana доступна через панель: `/api/monitoring/grafana/`.
 | `VpnProfileMassFailure` | три и больше профилей не проходят сквозную пробу | подписка, ядра, сеть |
 | `VpnSpeedDegraded` | средняя скорость ниже 2 Мбит/с | канал, нагрузка, лимиты |
 | `ExternalProbeProfileDown` / `ExternalProbeMassFailure` | профиль(и) не проходят проверку опционального внешнего агента, данные свежие (<20 мин) | внешняя сеть/агент; при отсутствии агента алертов нет |
-| `HighCpuSteal`, `HighCpuUsage`, `HighLoadAverage` | steal выше 15 %, загрузка выше 90 %, load выше 2 | хостер, соседи по гипервизору |
+| `HighCpuSteal`, `BurstableCpuThrottled`, `HighCpuUsage`, `HighLoadAverage` | `HighCpuSteal`: steal выше 20 % на узлах с выделенным CPU; `BurstableCpuThrottled` (info): steal выше 30 % на burstable-тарифе; `HighCpuUsage`: загрузка выше 90 %; `HighLoadAverage`: load выше 2 при steal ниже 30 % | хостер, квота burstable-тарифа, нагрузка и клиентские VPN-пробы |
 | `LowMemoryAvailable` | свободной памяти меньше 10 % | утечки, лимиты контейнеров |
 | `DiskAlmostFull` | диск заполнен больше чем на 85 % | логи, образы Docker, бэкапы |
 

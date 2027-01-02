@@ -50,7 +50,7 @@ inhibit_rules:
   - source_matchers:
       - alertname="NodeExporterDown"
     target_matchers:
-      - alertname=~"VpnServiceDown|VpnCoreProcessDown|VpnEndpointProbeFailed|HighCpuSteal|HighCpuUsage|HighLoadAverage|LowMemoryAvailable|DiskAlmostFull"
+      - alertname=~"VpnServiceDown|VpnCoreProcessDown|VpnEndpointProbeFailed|HighCpuSteal|BurstableCpuThrottled|HighCpuUsage|HighLoadAverage|LowMemoryAvailable|DiskAlmostFull"
     equal: ['host']
   # Mass profile failure is one incident; individual profile warnings stay
   # inhibited while the mass card lists the affected profiles.
@@ -70,4 +70,10 @@ inhibit_rules:
       - alertname="RelayHostDegraded"
     target_matchers:
       - alertname=~"VpnEndpointProbeFailed|RelayRouteHighLatency"
+    equal: ['host']
+  # Panel health down explains origin TLS probe failures on the same host.
+  - source_matchers:
+      - alertname="PanelHealthDown"
+    target_matchers:
+      - alertname="KosatkaLiveTlsProbeFailed"
     equal: ['host']

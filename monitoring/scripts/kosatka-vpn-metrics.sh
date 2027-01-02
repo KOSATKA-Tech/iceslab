@@ -8,6 +8,7 @@ IS_NODE=0
 [ -f /etc/systemd/system/iceslab-node.service ] && IS_NODE=1
 {
   if [ "$IS_NODE" = 1 ]; then
+    SS_LISTEN=$(ss -lntH 2>/dev/null || true)
     echo "# HELP kosatka_service_up systemd unit active (1 yes / 0 no)"
     echo "# TYPE kosatka_service_up gauge"
     for svc in iceslab-node iceslab-xhttp hysteria; do
@@ -24,18 +25,25 @@ IS_NODE=0
       pgrep -x xray >/dev/null 2>&1 && x=1 || x=0
       echo "kosatka_process_up{process=\"xray\"} $x"
     fi
-    if [ -f /etc/amnezia/amneziawg/awg3.conf ] || [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
-      if pgrep -f 'amneziawg-go' >/dev/null 2>&1 || (command -v awg >/dev/null 2>&1 && awg show awg3 >/dev/null 2>&1); then a=1; else a=0; fi
-      echo "kosatka_process_up{process=\"amneziawg\"} $a"
-    fi
+    declare -A _listening=()
+    while read -r _state _recvq _sendq _addr _peer; do
+      [ -n "${_addr:-}" ] || continue
+      _listening["${_addr##*:}"]=1
+    done <<< "$SS_LISTEN"
     echo "# HELP kosatka_tcp_port_up listener present on TCP port"
     echo "# TYPE kosatka_tcp_port_up gauge"
     for p in 443 2053 2443 8443 8444 9443 1337 1338; do
-      if ss -lnt 2>/dev/null | grep -q "[:.]$p[[:space:]]"; then v=1; else v=0; fi
+      if [ -n "${_listening[$p]:-}" ]; then v=1; else v=0; fi
       echo "kosatka_tcp_port_up{port=\"$p\"} $v"
     done
-    if command -v awg >/dev/null 2>&1 && awg show awg3 >/dev/null 2>&1; then
-      n=$(awg show awg3 2>/dev/null | grep -c '^peer:' || true)
+    AWG_OUT=""
+    if [ -f /etc/amnezia/amneziawg/awg3.conf ] || [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
+      if command -v awg >/dev/null 2>&1; then AWG_OUT=$(awg show awg3 2>/dev/null || true); fi
+      if pgrep -f 'amneziawg-go' >/dev/null 2>&1 || [ -n "$AWG_OUT" ]; then a=1; else a=0; fi
+      echo "kosatka_process_up{process=\"amneziawg\"} $a"
+    fi
+    if [ -n "$AWG_OUT" ]; then
+      n=$(printf '%s\n' "$AWG_OUT" | grep -c '^peer:' || true)
       echo "# HELP kosatka_awg_peers configured peers on awg3"
       echo "# TYPE kosatka_awg_peers gauge"
       echo "kosatka_awg_peers{interface=\"awg3\"} ${n:-0}"
@@ -95,8 +103,14 @@ IS_NODE=0
       q "select regexp_replace(lower(name), '[^a-z0-9_-]', '_', 'g') || '|' || extract(epoch from cert_not_after)::bigint from nodes where deleted_at is null and cert_not_after is not null" | while IFS='|' read -r name v; do [ -n "$name" ] && [ -n "$v" ] && echo "kosatka_node_cert_expiry_timestamp_seconds{node=\"$name\"} $v"; done
     )
   fi
-  # Bot host Docker application container state.
-  if command -v docker >/dev/null 2>&1 && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^under-behind-app-1$'; then
+  # Bot host Docker application container state and database metrics.
+  # Probe Docker only on the bot host; on VPN nodes the directory is absent and
+  # this skips two Docker CLI calls every minute.
+  BOT_CONTAINERS=""
+  if [ -d /home/bot/under-behind ] && command -v docker >/dev/null 2>&1; then
+    BOT_CONTAINERS=$(docker ps -a --format '{{.Names}}' 2>/dev/null || true)
+  fi
+  if [ -n "$BOT_CONTAINERS" ] && printf '%s\n' "$BOT_CONTAINERS" | grep -qx 'under-behind-app-1'; then
     st=$(docker inspect -f '{{.State.Running}}' under-behind-app-1 2>/dev/null)
     [ "$st" = "true" ] && b=1 || b=0
     echo "# HELP kosatka_bot_container_up Telegram bot application container running"
@@ -104,7 +118,7 @@ IS_NODE=0
     echo "kosatka_bot_container_up{container=\"under-behind-app-1\"} $b"
   fi
   # Bot database commercial metrics (on the bot host only).
-  if command -v docker >/dev/null 2>&1 && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^under-behind-db-1$'; then
+  if [ -n "$BOT_CONTAINERS" ] && printf '%s\n' "$BOT_CONTAINERS" | grep -qx 'under-behind-db-1'; then
     bq() { docker exec under-behind-db-1 sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1"' sh "$1" 2>/dev/null; }
     paying=$(bq "select count(distinct user_id) from payments where status='succeeded' and amount>0")
     active_subs=$(bq "select count(*) from subscriptions where status='active' and expires_at > now()")
@@ -155,18 +169,41 @@ IS_NODE=0
   # Certificate expiry / validation / autorenew inventory for active files.
   # Live chain/name/handshake checks are done separately by blackbox HTTPS
   # probes and the HY2 profile probe; this is the on-host source-of-truth view.
+  declare -A _cert_end_cache=() _cert_epoch_cache=() _cert_match_cache=()
   emit_cert() {
     _name="$1"; _file="$2"; _mech="${3:-}"
     [ -r "$_file" ] || return 0
-    _end=$(openssl x509 -in "$_file" -enddate -noout 2>/dev/null | sed 's/^notAfter=//')
-    [ -n "$_end" ] || return 0
-    _epoch=$(date -d "$_end" +%s 2>/dev/null) || return 0
-    echo "kosatka_cert_expiry_timestamp_seconds{cert=\"$_name\"} $_epoch"
     _host="${_name#*:}"
+    _cache_key="$_file|$_host"
+    if [ -n "${_cert_end_cache[$_cache_key]:-}" ]; then
+      _end="${_cert_end_cache[$_cache_key]}"
+      _epoch="${_cert_epoch_cache[$_cache_key]}"
+      _match="${_cert_match_cache[$_cache_key]:-}"
+    else
+      case "$_host" in
+        *.*)
+          _ossl=$(openssl x509 -in "$_file" -noout -enddate -checkhost "$_host" 2>/dev/null || true)
+          _end_line="${_ossl%%$'\n'*}"
+          case "$_end_line" in notAfter=*) _end="${_end_line#notAfter=}";; *) _end="";; esac
+          case "$_ossl" in *"does match"*) _match=1;; *) _match=0;; esac
+          ;;
+        *)
+          _ossl=$(openssl x509 -in "$_file" -noout -enddate 2>/dev/null || true)
+          _end_line="${_ossl%%$'\n'*}"
+          case "$_end_line" in notAfter=*) _end="${_end_line#notAfter=}";; *) _end="";; esac
+          _match=""
+          ;;
+      esac
+      [ -n "$_end" ] || return 0
+      _epoch=$(date -d "$_end" +%s 2>/dev/null) || return 0
+      _cert_end_cache[$_cache_key]="$_end"
+      _cert_epoch_cache[$_cache_key]="$_epoch"
+      _cert_match_cache[$_cache_key]="$_match"
+    fi
+    echo "kosatka_cert_expiry_timestamp_seconds{cert=\"$_name\"} $_epoch"
     case "$_host" in
       *.*)
-        if openssl x509 -in "$_file" -noout -checkhost "$_host" 2>/dev/null | grep -q 'does match'; then _m=1; else _m=0; fi
-        echo "kosatka_cert_file_hostname_match{cert=\"$_name\"} $_m"
+        echo "kosatka_cert_file_hostname_match{cert=\"$_name\"} $_match"
         ;;
     esac
     if [ -n "$_mech" ]; then

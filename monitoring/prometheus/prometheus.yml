@@ -39,9 +39,9 @@ scrape_configs:
       - targets: ['62.133.63.41:9100']
         labels: {host: istanbul, hostname: istanbul, node_id: exit-tr, country: tr, city: Istanbul, role: exit, provider: global-connectivity, protocol: xray,hysteria,amneziawg}
       - targets: ['10.77.0.13:9100']
-        labels: {host: riga, hostname: riga, node_id: entry-lv, country: lv, city: Riga, role: entry, provider: cloud, protocol: xray,hysteria,amneziawg}
+        labels: {host: riga, hostname: riga, node_id: entry-lv, country: lv, city: Riga, role: entry, provider: cloud, protocol: xray,hysteria,amneziawg, cpu_class: burstable}
       - targets: ['95.182.80.221:9100']
-        labels: {host: riga2, hostname: riga2, node_id: exit13, country: lv, city: Riga, role: entry, provider: legacy-riga, protocol: xray,hysteria,amneziawg}
+        labels: {host: riga2, hostname: riga2, node_id: exit13, country: lv, city: Riga, role: entry, provider: legacy-riga, protocol: xray,hysteria,amneziawg, cpu_class: burstable}
     relabel_configs:
       - target_label: monitor_path
         replacement: internal_tunnel
