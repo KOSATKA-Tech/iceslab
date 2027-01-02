@@ -48,9 +48,9 @@ node_panel_ips_arg: "{{ kosatka_panel_public_ips | join(',') }}"
 # provision-node.yml sets this to true and needs a fresh bootstrap token.
 node_install_agent: false
 # sha256 of /usr/local/bin/iceslab-node the fleet is expected to run. Empty
-# means "do not check". Production nodes run the self-steal LE lineage build
-# (PR #62): 14397a9d4365114e1f689cb681d4c252e7a249690ed456060faafad529484df9.
-node_agent_binary_sha256: "14397a9d4365114e1f689cb681d4c252e7a249690ed456060faafad529484df9"
+# means "do not check". Release v0.4.0-rc.2 (linux/amd64, deterministic flags):
+# be7def09e44776f8c0a310f2ed6575c516f8e66a4b4fc4a6a403567db7023c87.
+node_agent_binary_sha256: "be7def09e44776f8c0a310f2ed6575c516f8e66a4b4fc4a6a403567db7023c87"
 
 # ───── Management WireGuard ─────
 # Only the node side is managed here. The hub side on the panel lives in

@@ -23,16 +23,11 @@ panel_ref_sha: "8a430ca2bbf3691dfaef9219ee76009464364cbd"
 panel_ref_branch: "main"
 
 # ───── Node agent: pinned code ─────
-# scripts/install-iceslab-node.sh defaults to tag v0.3.1 and hands over to the
-# installer of the ref it is asked for. The commit behind the tag has to be
-# pinned too, otherwise a re-pointed tag installs something else.
-node_agent_ref: "v0.3.1"
-node_agent_ref_sha: "5db461a9bb486d67992abec21a69ee7e04ab7950"   # v0.3.1 tag commit
-# KNOWN PIN GAP: production nodes run the self-steal LE build from main after
-# PR #62 (binary sha256 pinned in group_vars/vpn_nodes.yml), but no release tag
-# contains it yet. provision-node.yml from v0.3.1 would build the older binary
-# and then fail the binary sha256 assert. Pin a release tag (or add commit-ref
-# support to the installer) before provisioning a new node from this tree.
+# Release v0.4.0-rc.2 contains PR #62/#68 (self-steal LE + last-good cert) and
+# PR #69 (dedicated XHTTP agent no longer tears down AWG); the installer builds
+# it with the same deterministic flags as release.yml.
+node_agent_ref: "v0.4.0-rc.2"
+node_agent_ref_sha: "d8947bdabb2204aee2c659071f233abb05ce4a69"
 
 # ───── Bot: pinned code ─────
 bot_repo_url: "https://github.com/KOSATKA-Tech/under-behind.git"
