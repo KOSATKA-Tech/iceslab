@@ -129,3 +129,6 @@
 - name: Configure ACME HTTP-01 renewal support
   ansible.builtin.import_tasks: acme_http01.yml
   when: inventory_hostname in (kosatka_acme_http01_hosts | default([]))
+
+- name: Keep the dedicated XHTTP agent out of AmneziaWG
+  ansible.builtin.import_tasks: xhttp_agent.yml

@@ -1,0 +1,33 @@
+---
+# Some entry nodes run a second dedicated node-agent (iceslab-xhttp) on port
+# 1338 for XHTTP only. It shares /usr/local/bin/iceslab-node, and without the
+# explicit opt-out it registers the default amneziawg adapter too: it loads the
+# primary agent's awg3 state and its XHTTP-only push idles awg3, taking the live
+# interface/state down. Keep AmneziaWG owned by iceslab-node only.
+- name: Check whether the dedicated XHTTP agent exists
+  ansible.builtin.stat:
+    path: /etc/systemd/system/iceslab-xhttp.service
+  register: vpn_node_xhttp_unit
+
+- name: Create the XHTTP agent systemd drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/iceslab-xhttp.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: vpn_node_xhttp_unit.stat.exists
+
+- name: Disable the AmneziaWG adapter in the dedicated XHTTP agent
+  ansible.builtin.copy:
+    content: |
+      [Service]
+      Environment=AMNEZIAWG_DISABLED=1
+    dest: /etc/systemd/system/iceslab-xhttp.service.d/20-disable-amneziawg.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: vpn_node_xhttp_unit.stat.exists
+  notify:
+    - vpn_node reload systemd
+    - vpn_node restart xhttp agent

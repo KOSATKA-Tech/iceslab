@@ -14,3 +14,9 @@
     name: kosatka-exit11-relay.service
     state: restarted
     daemon_reload: true
+
+- name: vpn_node restart xhttp agent
+  ansible.builtin.systemd:
+    name: iceslab-xhttp.service
+    state: restarted
+    daemon_reload: true

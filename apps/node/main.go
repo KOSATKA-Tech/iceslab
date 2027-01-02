@@ -311,7 +311,15 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 	// but not applied live`. Hence the explicit registration here.
 	awgBinPath := getenv("AMNEZIAWG_BIN", "/usr/bin/awg")
 	awgQuickBinPath := getenv("AMNEZIAWG_QUICK_BIN", "/usr/bin/awg-quick")
-	if _, err := os.Stat(awgBinPath); err == nil {
+	// A dedicated XHTTP agent shares /usr/local/bin/iceslab-node with the
+	// primary agent on hosts that run both services. Without this opt-out it
+	// also registers the AWG adapter on the default awg0/awg3 paths, loads
+	// the primary agent's awg3 state and, on its first XHTTP-only push, idles
+	// awg3 and removes the live interface/state out from under iceslab-node.
+	// Services that do not own AmneziaWG set AMNEZIAWG_DISABLED=1.
+	if os.Getenv("AMNEZIAWG_DISABLED") == "1" {
+		logger.Info("amneziawg adapter disabled", "reason", "AMNEZIAWG_DISABLED=1")
+	} else if _, err := os.Stat(awgBinPath); err == nil {
 		awgCfg := amneziawg.Config{
 			AwgBin:          awgBinPath,
 			AwgQuickBin:     awgQuickBinPath,
