@@ -210,7 +210,10 @@ groups:
   - name: kosatka-host-resources
     rules:
       - alert: HighCpuSteal
-        expr: avg by(host) (rate(node_cpu_seconds_total{mode="steal"}[10m])) * 100 > 20
+        # Burstable VMs are throttled by their tariff CPU quota; that is
+        # expected capacity limiting, not a hypervisor fault. They are covered
+        # by BurstableCpuThrottled below and by client-facing VPN alerts.
+        expr: avg by(host) (rate(node_cpu_seconds_total{cpu_class!="burstable",mode="steal"}[10m])) * 100 > 20
         for: 10m
         keep_firing_for: 20m
         labels: {severity: warning, scope: host}
@@ -220,7 +223,22 @@ groups:
           current: "{{ printf \"%.1f\" $value }}%"
           threshold: "20%"
           impact: "задержки и просадка скорости VPN на узле"
-          description: "Гипервизор забирает больше 20% CPU у {{ $labels.host }} дольше 10 минут. Хронический CPU steal остаётся видимым."
+          description: "Гипервизор забирает больше 20% CPU у {{ $labels.host }} дольше 10 минут. Хронический CPU steal остаётся видимым для узлов с выделенным CPU."
+      - alert: BurstableCpuThrottled
+        # Informational: the hosting tariff quota limits vCPU and raises steal.
+        # Real client degradation is reported by VpnEndpointProbeFailed,
+        # VpnProfileUnavailable, VpnExitMismatch and VpnSpeedDegraded.
+        expr: avg by(host) (rate(node_cpu_seconds_total{cpu_class="burstable",mode="steal"}[30m])) * 100 > 30
+        for: 30m
+        keep_firing_for: 30m
+        labels: {severity: info, scope: host}
+        annotations:
+          summary: "CPU ограничен квотой burstable-тарифа на {{ $labels.host }}: steal {{ printf \"%.1f\" $value }}%"
+          problem: "CPU ограничен квотой burstable-тарифа"
+          current: "{{ printf \"%.1f\" $value }}% steal (среднее за 30 минут)"
+          threshold: "30%"
+          impact: "во время ограничения возможны задержки и просадка скорости; деградация клиентских подключений контролируется отдельными VPN-алертами"
+          description: "Хостер ограничивает vCPU квотой burstable-тарифа: высокий steal здесь штатный ограничитель, а не неисправность гипервизора. Для снятия ограничения снизьте нагрузку или перейдите на тариф с гарантированным CPU."
       - alert: HighCpuUsage
         # Guest CPU usage only: steal is the hypervisor's time and has its own
         # HighCpuSteal alert; counting it here duplicated the host CPU incident.
@@ -236,7 +254,12 @@ groups:
           impact: "возможны задержки VPN и сетевых сервисов"
           description: "CPU загружен больше 90% на {{ $labels.host }} дольше 15 минут."
       - alert: HighLoadAverage
-        expr: node_load1 / on(instance) group_left() count by(instance) (node_cpu_seconds_total{mode="idle"}) > 2
+        # On burstable VMs quota throttling inflates load average because
+        # runnable tasks wait for the limited vCPU. Alert only when load is
+        # high without heavy steal (real saturation); heavy steal is covered
+        # by HighCpuSteal for fixed hosts and BurstableCpuThrottled for
+        # burstable hosts.
+        expr: (node_load1 / on(instance) group_left() count by(instance) (node_cpu_seconds_total{mode="idle"}) > 2) and on(instance) (avg by(instance) (rate(node_cpu_seconds_total{mode="steal"}[10m])) < 0.3)
         for: 15m
         keep_firing_for: 5m
         labels: {severity: warning, scope: host}

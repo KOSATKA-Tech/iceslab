@@ -13,6 +13,14 @@
     group: root
     mode: "0755"
 
+# The observe helper is a manual diagnostic script and is not deployed by any
+# role. A leftover cron entry calls a missing file every two minutes and only
+# generates cron/syslog noise and a short Python startup on the node.
+- name: Remove the stale kosatka-observe cron entry
+  ansible.builtin.file:
+    path: /etc/cron.d/kosatka-observe
+    state: absent
+
 - name: Install the host metrics unit
   ansible.builtin.template:
     src: kosatka-metrics.service.j2
